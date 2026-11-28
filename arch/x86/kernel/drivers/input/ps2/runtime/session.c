@@ -26,6 +26,7 @@
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/vfs/vfs.h"
+#include "kernel/net/net.h"
 #include "kernel/security/random.h"
 #include "kernel/diagnostics/log.h"
 #ifdef KERNEL_AP_TASKS
@@ -107,6 +108,7 @@ int x86_ps2_after_dispatch(void)
     x86_shell_bridge_dispatch();
 #endif
     (void)x86_xhci_poll();
+    kernel_net_try_poll();
 #ifdef KERNEL_AP_TASKS
     x86_remote_service();
 #endif

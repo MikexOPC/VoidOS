@@ -42,6 +42,34 @@ int knet_enter_internal(void)
     return 0;
 }
 
+// ====== knet_try_enter_internal ======
+
+int knet_try_enter_internal(void)
+{
+    if (!knet_state.Ready || !knet_state.Lock.Ready)
+        return 0;
+    uint64_t saved_if = ks_irq_save();
+    KERNEL_LOCK_CONTEXT *context = kernel_lock_current_context();
+    if (!context) {
+        ks_irq_restore(saved_if);
+        return 0;
+    }
+    KERNEL_LOCK_GUARD guard = {0};
+    if (!kernel_lock_acquire(&knet_state.Lock, context, &guard)) {
+        ks_irq_restore(saved_if);
+        return 0;
+    }
+    int acquired = 0;
+    if (knet_state.Ready && !knet_state.IoBusy) {
+        knet_state.IoBusy = 1U;
+        acquired = 1;
+    }
+    if (!kernel_lock_release(context, &guard))
+        ks_fail_stop("NET_LOCK_RELEASE_FAILED");
+    ks_irq_restore(saved_if);
+    return acquired;
+}
+
 // ====== knet_leave_internal ======
 
 void knet_leave_internal(void)
@@ -57,6 +85,15 @@ void knet_leave_internal(void)
     if (!kernel_lock_release(context, &guard))
         ks_fail_stop("NET_LOCK_RELEASE_FAILED");
     ks_irq_restore(saved_if);
+}
+
+// ====== knet_yield_wait_internal ======
+
+int knet_yield_wait_internal(void)
+{
+    knet_leave_internal();
+    knet_wait_rx_internal();
+    return knet_enter_internal();
 }
 
 // ====== knet_ticks_for_ms_internal ======
@@ -202,6 +239,17 @@ static int arp_lookup_private(uint32_t ip, uint8_t mac_out[6])
     return 0;
 }
 
+// ====== arp_waiting_for_private ======
+
+static int arp_waiting_for_private(uint32_t ip)
+{
+    for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+        if (knet_state.ArpWaiters[i].Active && knet_state.ArpWaiters[i].TargetIp == ip)
+            return 1;
+    }
+    return 0;
+}
+
 // ====== send_eth_private ======
 
 static int send_eth_private(const uint8_t dst_mac[6], uint16_t ethertype, const uint8_t *payload, uint32_t len)
@@ -254,8 +302,7 @@ static void handle_frame_private(const uint8_t *frame, uint32_t len)
             (!knet_state.Configured ||
              (arp.SenderIp != knet_state.Ip &&
               (arp.SenderIp & knet_state.Mask) == (knet_state.Ip & knet_state.Mask)));
-        if (arp.Opcode == 2U && valid_sender &&
-            knet_state.ArpWaitActive && arp.SenderIp == knet_state.ArpWaitIp) {
+        if (arp.Opcode == 2U && valid_sender && arp_waiting_for_private(arp.SenderIp)) {
             arp_store_private(arp.SenderIp, arp.SenderMac);
         } else if (arp.Opcode == 1U && valid_sender &&
                    knet_state.Configured && arp.TargetIp == knet_state.Ip) {
@@ -293,10 +340,15 @@ static void handle_frame_private(const uint8_t *frame, uint32_t len)
             );
             if (rlen)
                 (void)knet_send_ipv4_mac_internal(eth.Src, knet_state.Ip, ip.SrcIp, KNET_IP_PROTO_ICMP, reply, rlen);
-        } else if (icmp.IcmpType == KNET_ICMP_ECHO_REPLY && knet_state.PingWaitActive &&
-                   ip.SrcIp == knet_state.PingWaitIp &&
-                   icmp.Id == knet_state.PingWaitId && icmp.Seq == knet_state.PingWaitSeq) {
-            knet_state.PingReplyReceived = 1U;
+        } else if (icmp.IcmpType == KNET_ICMP_ECHO_REPLY) {
+            for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+                KNET_PING_WAITER *w = &knet_state.PingWaiters[i];
+                if (w->Active && !w->Received && ip.SrcIp == w->TargetIp &&
+                    icmp.Id == w->Id && icmp.Seq == w->Seq) {
+                    w->Received = 1U;
+                    break;
+                }
+            }
         }
         return;
     }
@@ -305,19 +357,22 @@ static void handle_frame_private(const uint8_t *frame, uint32_t len)
         KNET_UDP_INFO udp;
         if (!knet_udp_parse(l4, l4_len, &udp))
             return;
-        if (knet_state.UdpWaitActive && udp.DstPort == knet_state.UdpWaitPort &&
-            !knet_state.UdpWaitReceived &&
-            (!knet_state.UdpWaitSrcPort || udp.SrcPort == knet_state.UdpWaitSrcPort) &&
-            (!knet_state.UdpWaitSrcIp ||
-             (ip.SrcIp == knet_state.UdpWaitSrcIp &&
-              (!knet_state.Configured || ip.DstIp == knet_state.Ip)))) {
+        for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+            KNET_UDP_WAITER *w = &knet_state.UdpWaiters[i];
+            if (!w->Active || w->Received || udp.DstPort != w->DstPort)
+                continue;
+            if (w->SrcPort && udp.SrcPort != w->SrcPort)
+                continue;
+            if (w->SrcIp && (ip.SrcIp != w->SrcIp || (knet_state.Configured && ip.DstIp != knet_state.Ip)))
+                continue;
             uint32_t copy_len = udp.PayloadLen;
             if (copy_len > KNET_UDP_WAIT_CAP)
                 copy_len = KNET_UDP_WAIT_CAP;
-            for (uint32_t i = 0; i < copy_len; ++i)
-                knet_state.UdpWaitData[i] = l4[8U + i];
-            knet_state.UdpWaitLen = copy_len;
-            knet_state.UdpWaitReceived = 1U;
+            for (uint32_t k = 0; k < copy_len; ++k)
+                w->Data[k] = l4[8U + k];
+            w->Len = copy_len;
+            w->Received = 1U;
+            break;
         }
         return;
     }
@@ -349,8 +404,9 @@ uint32_t knet_poll_locked_internal(void)
 
 void knet_wait_rx_internal(void)
 {
-    if (knet_state.Dev && knet_state.Dev->Ops && knet_state.Dev->Ops->WaitEvent)
-        knet_state.Dev->Ops->WaitEvent(knet_state.Dev->Context, 10U);
+    KERNEL_NET_DEVICE *dev = knet_state.Dev;
+    if (dev && dev->Ops && dev->Ops->WaitEvent)
+        dev->Ops->WaitEvent(dev->Context, 10U);
     else
         ks_pause();
 }
@@ -360,6 +416,16 @@ void knet_wait_rx_internal(void)
 void kernel_net_poll(void)
 {
     if (!knet_enter_internal())
+        return;
+    (void)knet_poll_locked_internal();
+    knet_leave_internal();
+}
+
+// ====== kernel_net_try_poll ======
+
+void kernel_net_try_poll(void)
+{
+    if (!knet_try_enter_internal())
         return;
     (void)knet_poll_locked_internal();
     knet_leave_internal();
@@ -386,15 +452,16 @@ static int dhcp_exchange_private(void)
     if (!ulen)
         return 0;
 
+    KNET_UDP_WAITER *w = &knet_state.UdpWaiters[0];
     KNET_DHCP_REPLY offer = {0};
     int got_offer = 0;
     for (uint32_t attempt = 0; attempt < 3U && !got_offer; ++attempt) {
-        knet_state.UdpWaitActive = 1U;
-        knet_state.UdpWaitSrcIp = 0U;
-        knet_state.UdpWaitPort = KNET_DHCP_CLIENT_PORT;
-        knet_state.UdpWaitSrcPort = KNET_DHCP_SERVER_PORT;
-        knet_state.UdpWaitLen = 0U;
-        knet_state.UdpWaitReceived = 0U;
+        w->Active = 1U;
+        w->SrcIp = 0U;
+        w->DstPort = KNET_DHCP_CLIENT_PORT;
+        w->SrcPort = KNET_DHCP_SERVER_PORT;
+        w->Len = 0U;
+        w->Received = 0U;
 
         (void)knet_send_ipv4_mac_internal(KNET_BCAST_MAC, 0U, 0xFFFFFFFFU, KNET_IP_PROTO_UDP, udp_tx, ulen);
 
@@ -404,22 +471,22 @@ static int dhcp_exchange_private(void)
         uint32_t limit = knet_ticks_for_ms_internal(1000U);
         for (uint32_t spin = 0; spin < 200000U; ++spin) {
             uint32_t rx = knet_poll_locked_internal();
-            if (knet_state.UdpWaitReceived) {
+            if (w->Received) {
                 KNET_DHCP_REPLY rep;
-                if (knet_dhcp_parse_reply(knet_state.UdpWaitData, knet_state.UdpWaitLen, &rep) &&
+                if (knet_dhcp_parse_reply(w->Data, w->Len, &rep) &&
                     rep.Xid == xid && rep.MsgType == KNET_DHCP_OFFER && rep.YourIp != 0U) {
                     offer = rep;
                     got_offer = 1;
                     break;
                 }
-                knet_state.UdpWaitReceived = 0U;
+                w->Received = 0U;
             }
             if (knet_state.HasClock && kernel_clock_elapsed(&knet_state.Clock, start) >= limit)
                 break;
             if (!rx)
                 knet_wait_rx_internal();
         }
-        knet_state.UdpWaitActive = 0U;
+        w->Active = 0U;
     }
     if (!got_offer)
         return 0;
@@ -439,12 +506,12 @@ static int dhcp_exchange_private(void)
     KNET_DHCP_REPLY ack = {0};
     int got_ack = 0;
     for (uint32_t attempt = 0; attempt < 3U && !got_ack; ++attempt) {
-        knet_state.UdpWaitActive = 1U;
-        knet_state.UdpWaitSrcIp = server_ip;
-        knet_state.UdpWaitPort = KNET_DHCP_CLIENT_PORT;
-        knet_state.UdpWaitSrcPort = KNET_DHCP_SERVER_PORT;
-        knet_state.UdpWaitLen = 0U;
-        knet_state.UdpWaitReceived = 0U;
+        w->Active = 1U;
+        w->SrcIp = server_ip;
+        w->DstPort = KNET_DHCP_CLIENT_PORT;
+        w->SrcPort = KNET_DHCP_SERVER_PORT;
+        w->Len = 0U;
+        w->Received = 0U;
 
         (void)knet_send_ipv4_mac_internal(KNET_BCAST_MAC, 0U, 0xFFFFFFFFU, KNET_IP_PROTO_UDP, udp_tx, ulen);
 
@@ -454,22 +521,22 @@ static int dhcp_exchange_private(void)
         uint32_t limit = knet_ticks_for_ms_internal(1000U);
         for (uint32_t spin = 0; spin < 200000U; ++spin) {
             uint32_t rx = knet_poll_locked_internal();
-            if (knet_state.UdpWaitReceived) {
+            if (w->Received) {
                 KNET_DHCP_REPLY rep;
-                if (knet_dhcp_parse_reply(knet_state.UdpWaitData, knet_state.UdpWaitLen, &rep) &&
+                if (knet_dhcp_parse_reply(w->Data, w->Len, &rep) &&
                     rep.Xid == xid && rep.MsgType == KNET_DHCP_ACK && rep.YourIp != 0U) {
                     ack = rep;
                     got_ack = 1;
                     break;
                 }
-                knet_state.UdpWaitReceived = 0U;
+                w->Received = 0U;
             }
             if (knet_state.HasClock && kernel_clock_elapsed(&knet_state.Clock, start) >= limit)
                 break;
             if (!rx)
                 knet_wait_rx_internal();
         }
-        knet_state.UdpWaitActive = 0U;
+        w->Active = 0U;
     }
     if (!got_ack)
         return 0;
@@ -562,7 +629,7 @@ int kernel_net_info(KERNEL_NET_INFO *out)
 
 // ====== knet_arp_resolve_locked_internal ======
 
-int knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uint32_t timeout_ms)
+int knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uint32_t timeout_ms, int *lock_held)
 {
     if (!knet_state.Dev || !knet_state.Configured || !mac_out || !target_ip)
         return KERNEL_NET_ERR_PARAM;
@@ -582,6 +649,16 @@ int knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uin
     if (arp_lookup_private(next_hop, mac_out))
         return KERNEL_NET_OK;
 
+    int wslot = -1;
+    for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+        if (!knet_state.ArpWaiters[i].Active) {
+            wslot = (int)i;
+            break;
+        }
+    }
+    if (wslot < 0)
+        return KERNEL_NET_ERR_FULL;
+
     uint8_t arp[28];
     uint32_t alen = knet_arp_build(
         arp, sizeof(arp), 1U,
@@ -591,13 +668,13 @@ int knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uin
     if (!alen)
         return KERNEL_NET_ERR_PARAM;
 
+    knet_state.ArpWaiters[wslot].TargetIp = next_hop;
+    knet_state.ArpWaiters[wslot].Active = 1U;
+
     uint32_t start = 0U;
     if (knet_state.HasClock)
         (void)kernel_clock_now(&knet_state.Clock, &start);
     uint32_t limit = knet_ticks_for_ms_internal(timeout_ms ? timeout_ms : 1000U);
-
-    knet_state.ArpWaitActive = 1U;
-    knet_state.ArpWaitIp = next_hop;
 
     for (uint32_t attempt = 0; attempt < 2U; ++attempt) {
         (void)send_eth_private(KNET_BCAST_MAC, KNET_ETHERTYPE_ARP, arp, alen);
@@ -610,21 +687,23 @@ int knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uin
         for (uint32_t spin = 0; !knet_wait_expired_internal(step_start, step_limit, spin, 100000U); ++spin) {
             uint32_t rx = knet_poll_locked_internal();
             if (arp_lookup_private(next_hop, mac_out)) {
-                knet_state.ArpWaitActive = 0U;
-                knet_state.ArpWaitIp = 0U;
+                knet_state.ArpWaiters[wslot].Active = 0U;
                 return KERNEL_NET_OK;
             }
-            if (!rx)
-                knet_wait_rx_internal();
+            if (!rx) {
+                if (!knet_yield_wait_internal()) {
+                    if (lock_held)
+                        *lock_held = 0;
+                    return KERNEL_NET_ERR_IO;
+                }
+            }
         }
         if (knet_state.HasClock && kernel_clock_elapsed(&knet_state.Clock, start) >= limit) {
-            knet_state.ArpWaitActive = 0U;
-            knet_state.ArpWaitIp = 0U;
+            knet_state.ArpWaiters[wslot].Active = 0U;
             return KERNEL_NET_ERR_TIMEOUT;
         }
     }
-    knet_state.ArpWaitActive = 0U;
-    knet_state.ArpWaitIp = 0U;
+    knet_state.ArpWaiters[wslot].Active = 0U;
     return KERNEL_NET_ERR_TIMEOUT;
 }
 
@@ -636,8 +715,10 @@ int kernel_net_arp_resolve(uint32_t target_ip, uint8_t mac_out[6], uint32_t time
         return KERNEL_NET_ERR_PARAM;
     if (!knet_enter_internal())
         return KERNEL_NET_ERR_IO;
-    int rc = knet_arp_resolve_locked_internal(target_ip, mac_out, timeout_ms);
-    knet_leave_internal();
+    int lock_held = 1;
+    int rc = knet_arp_resolve_locked_internal(target_ip, mac_out, timeout_ms, &lock_held);
+    if (lock_held)
+        knet_leave_internal();
     return rc;
 }
 
@@ -647,11 +728,13 @@ int kernel_net_send_ipv4(uint32_t dst_ip, uint8_t proto, const uint8_t *payload,
 {
     if (!knet_enter_internal())
         return KERNEL_NET_ERR_IO;
+    int lock_held = 1;
     uint8_t dst_mac[6];
-    int rc = knet_arp_resolve_locked_internal(dst_ip, dst_mac, 1000U);
+    int rc = knet_arp_resolve_locked_internal(dst_ip, dst_mac, 1000U, &lock_held);
     if (rc == KERNEL_NET_OK)
         rc = knet_send_ipv4_mac_internal(dst_mac, knet_state.Ip, dst_ip, proto, payload, payload_len);
-    knet_leave_internal();
+    if (lock_held)
+        knet_leave_internal();
     return rc;
 }
 
@@ -663,6 +746,7 @@ int kernel_net_ping(uint32_t target_ip, uint32_t timeout_ms, uint32_t *rtt_ms_ou
         return KERNEL_NET_ERR_PARAM;
     if (!knet_enter_internal())
         return KERNEL_NET_ERR_IO;
+    int lock_held = 1;
 
     if (!knet_state.Dev || !knet_state.Configured) {
         knet_leave_internal();
@@ -670,10 +754,23 @@ int kernel_net_ping(uint32_t target_ip, uint32_t timeout_ms, uint32_t *rtt_ms_ou
     }
 
     uint8_t dst_mac[6];
-    int rc = knet_arp_resolve_locked_internal(target_ip, dst_mac, 1000U);
+    int rc = knet_arp_resolve_locked_internal(target_ip, dst_mac, 1000U, &lock_held);
     if (rc != KERNEL_NET_OK) {
-        knet_leave_internal();
+        if (lock_held)
+            knet_leave_internal();
         return rc;
+    }
+
+    int wslot = -1;
+    for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+        if (!knet_state.PingWaiters[i].Active) {
+            wslot = (int)i;
+            break;
+        }
+    }
+    if (wslot < 0) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_FULL;
     }
 
     uint16_t id = (uint16_t)knet_random_u64_internal();
@@ -688,11 +785,11 @@ int kernel_net_ping(uint32_t target_ip, uint32_t timeout_ms, uint32_t *rtt_ms_ou
         return KERNEL_NET_ERR_PARAM;
     }
 
-    knet_state.PingWaitActive = 1U;
-    knet_state.PingWaitIp = target_ip;
-    knet_state.PingWaitId = id;
-    knet_state.PingWaitSeq = seq;
-    knet_state.PingReplyReceived = 0U;
+    knet_state.PingWaiters[wslot].TargetIp = target_ip;
+    knet_state.PingWaiters[wslot].Id = id;
+    knet_state.PingWaiters[wslot].Seq = seq;
+    knet_state.PingWaiters[wslot].Received = 0U;
+    knet_state.PingWaiters[wslot].Active = 1U;
 
     uint32_t start = 0U;
     if (knet_state.HasClock)
@@ -700,7 +797,7 @@ int kernel_net_ping(uint32_t target_ip, uint32_t timeout_ms, uint32_t *rtt_ms_ou
 
     rc = knet_send_ipv4_mac_internal(dst_mac, knet_state.Ip, target_ip, KNET_IP_PROTO_ICMP, icmp, ilen);
     if (rc != KERNEL_NET_OK) {
-        knet_state.PingWaitActive = 0U;
+        knet_state.PingWaiters[wslot].Active = 0U;
         knet_leave_internal();
         return rc;
     }
@@ -709,16 +806,18 @@ int kernel_net_ping(uint32_t target_ip, uint32_t timeout_ms, uint32_t *rtt_ms_ou
     rc = KERNEL_NET_ERR_TIMEOUT;
     for (uint32_t spin = 0; !knet_wait_expired_internal(start, limit, spin, 400000U); ++spin) {
         uint32_t rx = knet_poll_locked_internal();
-        if (knet_state.PingReplyReceived) {
+        if (knet_state.PingWaiters[wslot].Received) {
             if (rtt_ms_out)
                 *rtt_ms_out = elapsed_ms_private(start);
             rc = KERNEL_NET_OK;
             break;
         }
-        if (!rx)
-            knet_wait_rx_internal();
+        if (!rx) {
+            if (!knet_yield_wait_internal())
+                return KERNEL_NET_ERR_IO;
+        }
     }
-    knet_state.PingWaitActive = 0U;
+    knet_state.PingWaiters[wslot].Active = 0U;
     knet_leave_internal();
     return rc;
 }
@@ -734,32 +833,44 @@ static int udp_exchange_locked_private(
     uint8_t *resp_out,
     uint32_t resp_cap,
     uint32_t *resp_len_out,
-    uint32_t timeout_ms
+    uint32_t timeout_ms,
+    int *lock_held
 )
 {
     if (!knet_state.Dev || !knet_state.Configured || !dst_ip || !req || !resp_out || !resp_len_out)
         return KERNEL_NET_ERR_PARAM;
 
     uint8_t dst_mac[6];
-    int rc = knet_arp_resolve_locked_internal(dst_ip, dst_mac, 1000U);
+    int rc = knet_arp_resolve_locked_internal(dst_ip, dst_mac, 1000U, lock_held);
     if (rc != KERNEL_NET_OK)
         return rc;
+
+    int wslot = -1;
+    for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
+        if (!knet_state.UdpWaiters[i].Active) {
+            wslot = (int)i;
+            break;
+        }
+    }
+    if (wslot < 0)
+        return KERNEL_NET_ERR_FULL;
 
     uint8_t udp[1480];
     uint32_t ulen = knet_udp_build(udp, sizeof(udp), knet_state.Ip, dst_ip, src_port, dst_port, req, req_len);
     if (!ulen)
         return KERNEL_NET_ERR_PARAM;
 
-    knet_state.UdpWaitActive = 1U;
-    knet_state.UdpWaitSrcIp = dst_ip;
-    knet_state.UdpWaitPort = src_port;
-    knet_state.UdpWaitSrcPort = dst_port;
-    knet_state.UdpWaitLen = 0U;
-    knet_state.UdpWaitReceived = 0U;
+    KNET_UDP_WAITER *w = &knet_state.UdpWaiters[wslot];
+    w->SrcIp = dst_ip;
+    w->DstPort = src_port;
+    w->SrcPort = dst_port;
+    w->Len = 0U;
+    w->Received = 0U;
+    w->Active = 1U;
 
     rc = knet_send_ipv4_mac_internal(dst_mac, knet_state.Ip, dst_ip, KNET_IP_PROTO_UDP, udp, ulen);
     if (rc != KERNEL_NET_OK) {
-        knet_state.UdpWaitActive = 0U;
+        w->Active = 0U;
         return rc;
     }
 
@@ -770,20 +881,25 @@ static int udp_exchange_locked_private(
 
     for (uint32_t spin = 0; !knet_wait_expired_internal(start, limit, spin, 400000U); ++spin) {
         uint32_t rx = knet_poll_locked_internal();
-        if (knet_state.UdpWaitReceived) {
-            uint32_t copy_len = knet_state.UdpWaitLen;
+        if (w->Received) {
+            uint32_t copy_len = w->Len;
             if (copy_len > resp_cap)
                 copy_len = resp_cap;
             for (uint32_t i = 0; i < copy_len; ++i)
-                resp_out[i] = knet_state.UdpWaitData[i];
+                resp_out[i] = w->Data[i];
             *resp_len_out = copy_len;
-            knet_state.UdpWaitActive = 0U;
+            w->Active = 0U;
             return KERNEL_NET_OK;
         }
-        if (!rx)
-            knet_wait_rx_internal();
+        if (!rx) {
+            if (!knet_yield_wait_internal()) {
+                if (lock_held)
+                    *lock_held = 0;
+                return KERNEL_NET_ERR_IO;
+            }
+        }
     }
-    knet_state.UdpWaitActive = 0U;
+    w->Active = 0U;
     return KERNEL_NET_ERR_TIMEOUT;
 }
 
@@ -805,11 +921,13 @@ int kernel_net_udp_exchange(
         return KERNEL_NET_ERR_PARAM;
     if (!knet_enter_internal())
         return KERNEL_NET_ERR_IO;
+    int lock_held = 1;
     int rc = udp_exchange_locked_private(
         dst_ip, src_port, dst_port, req, req_len,
-        resp_out, resp_cap, resp_len_out, timeout_ms
+        resp_out, resp_cap, resp_len_out, timeout_ms, &lock_held
     );
-    knet_leave_internal();
+    if (lock_held)
+        knet_leave_internal();
     return rc;
 }
 
@@ -825,6 +943,10 @@ uint16_t knet_ephemeral_port_internal(void)
                 in_use = 1;
                 break;
             }
+        }
+        for (uint32_t i = 0; i < KNET_MAX_WAITERS && !in_use; ++i) {
+            if (knet_state.UdpWaiters[i].Active && knet_state.UdpWaiters[i].DstPort == p)
+                in_use = 1;
         }
         if (!in_use)
             return p;
@@ -863,12 +985,14 @@ int kernel_net_dns_resolve(const char *hostname, uint32_t host_len, uint32_t *ip
     uint8_t resp[512];
     uint32_t rlen = 0U;
     uint16_t sport = knet_ephemeral_port_internal();
+    int lock_held = 1;
     int rc = udp_exchange_locked_private(
         knet_state.Dns, sport, 53U,
         query, qlen, resp, sizeof(resp), &rlen,
-        timeout_ms ? timeout_ms : 2500U
+        timeout_ms ? timeout_ms : 2500U, &lock_held
     );
-    knet_leave_internal();
+    if (lock_held)
+        knet_leave_internal();
     if (rc != KERNEL_NET_OK)
         return rc;
 

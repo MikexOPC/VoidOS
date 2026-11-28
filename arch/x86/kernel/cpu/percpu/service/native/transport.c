@@ -118,11 +118,17 @@ int xis_native_shootdown(void) {
     uint64_t saved_if = ks_irq_save();
     if (xis_native_index() != 0 || !xis_native_flush_context())
         xis_native_abort(0x4b34544c42524f4fULL);
+    uint64_t generations[64] = {0};
+    // Fan-out IPIs to all APs in parallel so every AP flushes concurrently instead of serially.
     for (uint32_t index = 1; index < xis_native.Count; ++index) {
         uint64_t generation = xis_publish_operation(index, 0, XIS_FLUSH_CONTEXT);
+        if (!generation || generation == XIS_INVALID || !xis_native_send(index))
+            xis_native_abort(0x4b34544c4241434bULL);
+        generations[index] = generation;
+    }
+    for (uint32_t index = 1; index < xis_native.Count; ++index) {
         XIS_WAIT wait = {xis_native_now, NULL, xp_panic_native.Source.Mask, KERNEL_PM_TIMER_HZ, 1000000, 0};
-        if (!generation || generation == XIS_INVALID || !xis_native_send(index) ||
-            xis_wait(index, generation, &wait) != XIS_WAIT_ACK)
+        if (xis_wait(index, generations[index], &wait) != XIS_WAIT_ACK)
             xis_native_abort(0x4b34544c4241434bULL);
     }
     // BSP-only writer: counts flushes acknowledged by every AP, for teardown evidence.

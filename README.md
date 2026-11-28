@@ -13,15 +13,14 @@ timer attivo e interrupt abilitati durante l'attesa. Lo
 [stato del progetto](docs/status.md) riporta le capacità e i limiti di ogni
 profilo.
 
-## Cosa non funziona ancora
+## Stato attuale e limiti noti
 
-La shell gira in una sessione sul dispatcher BSP permanente con capacità fino
-a 64 task su heap e migrazione/preemption ordinaria su BSP e AP. Il kernel
-include più processi utente isolati su BSP e AP con IPC cross-CPU, driver a
-blocchi VirtIO-blk e AHCI SATA, cache a blocchi LRU write-through e VFS
-FAT32/FAT16 in lettura e scrittura. Mancano `exec` di ELF da file (i programmi
-utente sono ancora incorporati nell'immagine), `init` e shell in Ring 3,
-entropia e stack canary. Vedi lo [stato del progetto](docs/status.md).
+Il profilo `ordinary` include:
+- Scheduler preemptive SMP su BSP e AP con x2APIC/xAPIC, processi Ring 3 isolati con KPTI, IPC cross-CPU, entropia hardware (RDSEED/RDRAND), HMAC-DRBG e stack canary.
+- Storage VirtIO-blk, AHCI SATA, NVMe PCIe e USB Mass Storage (xHCI 1.2 + hub USB 2.0 + HID), VFS FAT32 completo (`mkdir`/`rmdir`/`rename`/LFN/timestamp RTC) e caricamento ELF da disco (`sh`, compositor `ui`, Terminale, File Manager, Sysmon; solo il primo `init` di bootstrap resta incorporato).
+- Rete `VirtIO-net` con stack Rust `no_std` (Ethernet/ARP/IPv4/ICMP/UDP/DHCPv4/DNS/TCP client) e desktop GUI con VirtIO-GPU 2D e cursore hardware.
+
+Limiti ancora aperti: nessuna prova su hardware fisico (tutte le verifiche sono su QEMU/OVMF), rete solo IPv4/TCP client senza TLS né driver NIC fisici, GUI/SHM vincolate al BSP, nessuna ASLR/KASLR, e il dubbio aperto `K4TLBACK` sullo shootdown TLB. Vedi lo [stato del progetto](docs/status.md).
 
 ## Prerequisiti su Windows x64
 

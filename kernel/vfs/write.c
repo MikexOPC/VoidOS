@@ -1,8 +1,8 @@
 #include "internal.h"
 
 // Microsoft FAT32 File System Specification v1.03, §6:
-// Default fallback timestamp: 2026-11-27 00:00:00 -> date=(46<<9)|(11<<5)|27=0x5D7B, time=0.
-#define FAT_DEFAULT_TIMESTAMP 0x5D7B0000U
+// Default fallback timestamp: FAT epoch 1980-01-01 00:00:00 -> date=(0<<9)|(1<<5)|1=0x0021, time=0.
+#define FAT_DEFAULT_TIMESTAMP 0x00210000U
 
 static KERNEL_VFS_CLOCK_FN vfs_clock_fn;
 

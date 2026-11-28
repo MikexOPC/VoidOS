@@ -143,6 +143,7 @@ typedef struct {
 
 int  kernel_net_start(KERNEL_HEAP *heap, KERNEL_NET_DEVICE *dev, const KERNEL_CLOCK *clock);
 void kernel_net_poll(void);
+void kernel_net_try_poll(void);
 int  kernel_net_info(KERNEL_NET_INFO *out);
 int  kernel_net_arp_resolve(uint32_t target_ip, uint8_t mac_out[6], uint32_t timeout_ms);
 int  kernel_net_send_ipv4(uint32_t dst_ip, uint8_t proto, const uint8_t *payload, uint32_t payload_len);

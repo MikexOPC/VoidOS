@@ -330,6 +330,7 @@ static uint32_t last_syn_isn;
 static uint16_t last_client_port;
 static uint32_t last_client_seq_after_syn;
 static uint32_t challenge_acks_seen;
+static uint32_t rst_tx_seen;
 
 static void tcp_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
 {
@@ -345,7 +346,9 @@ static void tcp_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
     const uint8_t *l4 = l3 + ip.HeaderLen;
     if (!knet_tcp_parse(ip.SrcIp, ip.DstIp, l4, ip.PayloadLen, &tcp))
         return;
-    if ((tcp.Flags & KNET_TCP_SYN) != 0U) {
+    if ((tcp.Flags & KNET_TCP_RST) != 0U) {
+        ++rst_tx_seen;
+    } else if ((tcp.Flags & KNET_TCP_SYN) != 0U) {
         last_syn_isn = tcp.Seq;
         last_client_port = tcp.SrcPort;
         last_client_seq_after_syn = tcp.Seq + 1U;
@@ -361,6 +364,23 @@ static void tcp_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
     } else if ((tcp.Flags & KNET_TCP_ACK) != 0U && !(tcp.Flags & KNET_TCP_FIN)) {
         ++challenge_acks_seen;
     }
+}
+
+static int concurrent_wait_ok;
+
+static void concurrent_on_wait(void *nic_ptr)
+{
+    (void)nic_ptr;
+    // Lock MUST be released during WaitEvent: another caller (info + background try_poll) must succeed immediately.
+    KERNEL_NET_INFO live_info = {0};
+    CHECK(kernel_net_info(&live_info) && live_info.Present == 1U);
+    const uint8_t wake_pay[] = "WAKE";
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        tcp_peer_seq + 1U, last_client_seq_after_syn, KNET_TCP_PSH | KNET_TCP_ACK, wake_pay, 4U
+    );
+    kernel_net_try_poll();
+    concurrent_wait_ok = 1;
 }
 
 // ====== test_pipelined_tcp_responder ======
@@ -547,6 +567,41 @@ int main(void)
     kernel_net_close_owned(77ULL);
     KERNEL_HEAP_STATS after_40 = kernel_heap_stats(&test_heap);
     CHECK(after_40.Objects == with_40.Objects - 40U);
+
+    // 8. Lock released during WaitEvent + background kernel_net_try_poll + dup-ACK + RST on unread close.
+    mock_nic.OnTx = tcp_on_tx;
+    int hconc = kernel_net_tcp_open(88ULL, IP4(93, 184, 216, 34), 80U, 100U);
+    CHECK(hconc >= 1);
+
+    // Out-of-order segment must trigger immediate dup-ACK.
+    uint32_t dup_before = challenge_acks_seen;
+    const uint8_t ooo[] = "OOO";
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        tcp_peer_seq + 101U, last_client_seq_after_syn, KNET_TCP_PSH | KNET_TCP_ACK, ooo, 3U
+    );
+    kernel_net_try_poll();
+    CHECK(challenge_acks_seen == dup_before + 1U);
+
+    // Blocking recv releases lock during WaitEvent so concurrent info + try_poll succeed without ERR_IO.
+    concurrent_wait_ok = 0;
+    mock_nic.OnWait = concurrent_on_wait;
+    uint8_t wake_buf[8] = {0};
+    CHECK(kernel_net_tcp_recv(88ULL, hconc, wake_buf, sizeof(wake_buf), 100U) == 4);
+    CHECK(concurrent_wait_ok == 1);
+    CHECK(memcmp(wake_buf, "WAKE", 4) == 0);
+    mock_nic.OnWait = NULL;
+
+    // Closing with unread RX data must emit RST (RFC 2525 §2.17).
+    const uint8_t unread[] = "UNREAD";
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        tcp_peer_seq + 5U, last_client_seq_after_syn, KNET_TCP_PSH | KNET_TCP_ACK, unread, 6U
+    );
+    kernel_net_try_poll();
+    uint32_t rst_before = rst_tx_seen;
+    CHECK(kernel_net_tcp_close(88ULL, hconc) == KERNEL_NET_OK);
+    CHECK(rst_tx_seen == rst_before + 1U);
 
     printf("PASS net_host\n");
     return 0;
