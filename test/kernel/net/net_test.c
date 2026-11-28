@@ -12,7 +12,7 @@
     } \
 } while (0)
 
-static __declspec(align(4096)) uint8_t heap_arena[64U * 4096U];
+static __declspec(align(4096)) uint8_t heap_arena[160U * 4096U];
 static KERNEL_HEAP test_heap;
 
 // ====== stub_logs_and_random_for_host ======
@@ -54,7 +54,9 @@ typedef struct {
     MOCK_FRAME  Tx[MOCK_Q_CAP];
     uint32_t    TxCount;
     uint32_t    TxWithIrqEnabled;
+    uint32_t    WaitEvents;
     void (*OnTx)(void *nic_ptr, const uint8_t *frame, uint32_t len);
+    void (*OnWait)(void *nic_ptr);
 } MOCK_NIC;
 
 static MOCK_NIC mock_nic;
@@ -111,10 +113,21 @@ static int mock_link_up(void *ctx)
     return 1;
 }
 
+static void mock_wait_event(void *ctx, uint32_t timeout_ms)
+{
+    MOCK_NIC *nic = (MOCK_NIC *)ctx;
+    (void)timeout_ms;
+    CHECK(ks_irq_state() != 0);
+    ++nic->WaitEvents;
+    if (nic->OnWait)
+        nic->OnWait(nic);
+}
+
 static const KERNEL_NET_OPS mock_ops = {
     mock_send_frame,
     mock_poll_rx,
     mock_link_up,
+    mock_wait_event,
 };
 
 // ====== packet_builders ======
@@ -350,11 +363,60 @@ static void tcp_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
     }
 }
 
+// ====== test_pipelined_tcp_responder ======
+
+static uint32_t pipe_bytes_received;
+static uint32_t pipe_segs_before_ack;
+static uint32_t pipe_ack_seq;
+static uint16_t pipe_client_port;
+static int      pipe_ack_pending;
+
+static void pipe_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
+{
+    arp_on_tx(nic_ptr, frame, len);
+    KNET_ETH_INFO eth;
+    KNET_IPV4_INFO ip;
+    KNET_TCP_INFO tcp;
+    if (!knet_eth_parse(frame, len, &eth) || eth.EtherType != KNET_ETHERTYPE_IPV4)
+        return;
+    const uint8_t *l3 = frame + eth.PayloadOffset;
+    if (!knet_ipv4_parse(l3, eth.PayloadLen, &ip) || ip.Protocol != KNET_IP_PROTO_TCP)
+        return;
+    const uint8_t *l4 = l3 + ip.HeaderLen;
+    if (!knet_tcp_parse(ip.SrcIp, ip.DstIp, l4, ip.PayloadLen, &tcp))
+        return;
+    if ((tcp.Flags & KNET_TCP_SYN) != 0U) {
+        pipe_client_port = tcp.SrcPort;
+        push_tcp_frame(
+            GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+            tcp_peer_seq, tcp.Seq + 1U, KNET_TCP_SYN | KNET_TCP_ACK, NULL, 0U
+        );
+    } else if (tcp.PayloadLen > 0U) {
+        pipe_bytes_received += tcp.PayloadLen;
+        ++pipe_segs_before_ack;
+        pipe_ack_seq = tcp.Seq + tcp.PayloadLen;
+        if (pipe_bytes_received >= 4000U)
+            pipe_ack_pending = 1;
+    }
+}
+
+static void pipe_on_wait(void *nic_ptr)
+{
+    (void)nic_ptr;
+    if (pipe_ack_pending) {
+        pipe_ack_pending = 0;
+        push_tcp_frame(
+            GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, pipe_client_port,
+            tcp_peer_seq + 1U, pipe_ack_seq, KNET_TCP_ACK, NULL, 0U
+        );
+    }
+}
+
 // ====== main ======
 
 int main(void)
 {
-    CHECK(kernel_heap_init(&test_heap, heap_arena, 64U));
+    CHECK(kernel_heap_init(&test_heap, heap_arena, 160U));
 
     memset(&mock_nic, 0, sizeof(mock_nic));
     memset(&mock_dev, 0, sizeof(mock_dev));
@@ -455,6 +517,36 @@ int main(void)
     CHECK(after_cleanup.FreePages == before_tcp.FreePages);
     CHECK(after_cleanup.Objects == before_tcp.Objects);
     CHECK(mock_nic.TxWithIrqEnabled > 0U);
+
+    // 6. Pipelined TCP TX (3 segments in flight before single cumulative ACK) + WaitEvent IRQ path.
+    mock_nic.OnTx = pipe_on_tx;
+    mock_nic.OnWait = pipe_on_wait;
+    mock_nic.WaitEvents = 0U;
+    pipe_bytes_received = 0U;
+    pipe_segs_before_ack = 0U;
+    pipe_ack_pending = 0;
+    int hpipe = kernel_net_tcp_open(55ULL, IP4(93, 184, 216, 34), 80U, 100U);
+    CHECK(hpipe >= 1);
+    static uint8_t big_payload[4000];
+    memset(big_payload, 0x5A, sizeof(big_payload));
+    CHECK(kernel_net_tcp_send(55ULL, hpipe, big_payload, sizeof(big_payload), 100U) == 4000);
+    CHECK(pipe_segs_before_ack == 3U);
+    CHECK(mock_nic.WaitEvents >= 1U);
+    kernel_net_close_owned(55ULL);
+    mock_nic.OnWait = NULL;
+
+    // 7. Dynamic TCP table growth beyond old fixed 32-slot limit + clean release.
+    mock_nic.OnTx = tcp_on_tx;
+    int handles[40];
+    for (uint32_t i = 0; i < 40U; ++i) {
+        handles[i] = kernel_net_tcp_open(77ULL, IP4(93, 184, 216, 34), 80U, 100U);
+        CHECK(handles[i] >= 1);
+    }
+    CHECK(handles[39] > 32);
+    KERNEL_HEAP_STATS with_40 = kernel_heap_stats(&test_heap);
+    kernel_net_close_owned(77ULL);
+    KERNEL_HEAP_STATS after_40 = kernel_heap_stats(&test_heap);
+    CHECK(after_40.Objects == with_40.Objects - 40U);
 
     printf("PASS net_host\n");
     return 0;

@@ -371,6 +371,9 @@ static void ops_wait_private(void *context, uint32_t timeout_ms)
         return;
     (void)timeout_ms;
     uint64_t seq = dev->Transport.IrqSeq(dev->Transport.Context);
+    dev->Transport.Barrier(dev->Transport.Context);
+    if (dev->RxUsedIdx != *(volatile uint16_t *)&dev->RxQueue->UsedIdx)
+        return;
     dev->Transport.WaitIrq(dev->Transport.Context, seq);
 }
 
