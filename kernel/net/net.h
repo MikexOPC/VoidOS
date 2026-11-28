@@ -7,6 +7,8 @@
 #include "kernel/mm/heap/heap.h"
 #include "kernel/time/clock.h"
 
+#define KERNEL_NET_LOCK_RANK    110U
+
 // ====== Rust protocol FFI ======
 
 #define KNET_ETHERTYPE_IPV4     0x0800U
@@ -157,9 +159,10 @@ int  kernel_net_udp_exchange(
     uint32_t timeout_ms
 );
 int  kernel_net_dns_resolve(const char *hostname, uint32_t host_len, uint32_t *ip_out, uint32_t timeout_ms);
-int  kernel_net_tcp_open(uint32_t dst_ip, uint16_t dst_port, uint32_t timeout_ms);
-int  kernel_net_tcp_send(int handle, const uint8_t *data, uint32_t len, uint32_t timeout_ms);
-int  kernel_net_tcp_recv(int handle, uint8_t *out, uint32_t cap, uint32_t timeout_ms);
-int  kernel_net_tcp_close(int handle);
+int  kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, uint32_t timeout_ms);
+int  kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uint32_t len, uint32_t timeout_ms);
+int  kernel_net_tcp_recv(uint64_t owner_pid, int handle, uint8_t *out, uint32_t cap, uint32_t timeout_ms);
+int  kernel_net_tcp_close(uint64_t owner_pid, int handle);
+void kernel_net_close_owned(uint64_t owner_pid);
 
 #endif

@@ -526,6 +526,40 @@ net_protocol_rust = executable(
 )
 test('net_protocol_rust', net_protocol_rust)
 
+net_protocol_obj = custom_target(
+    'net_protocol_obj',
+    input: files(repo / 'kernel/net/rust/protocol.rs'),
+    output: 'net_protocol.obj',
+    depfile: 'net_protocol.d',
+    command: [
+        rustc, '--edition=2024', '-D', 'warnings', '--crate-type=lib',
+        '--crate-name', 'net_protocol',
+        '-C', 'panic=abort', '-C', 'opt-level=2',
+        '--emit=obj=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+    ],
+)
+
+net_host = executable(
+    'net_host',
+    'kernel/net/net_test.c',
+    'kernel/mm/physical/synchronization/backend.c',
+    repo / 'kernel/net/net.c',
+    repo / 'kernel/mm/heap/heap.c',
+    repo / 'kernel/mm/heap/core/fill.c',
+    repo / 'kernel/mm/heap/core/guard.c',
+    repo / 'kernel/mm/heap/core/release.c',
+    repo / 'kernel/mm/heap/core/reserve.c',
+    repo / 'kernel/mm/heap/core/state.c',
+    repo / 'lib/containers/bitmap.c',
+    repo / 'kernel/sync/lock.c',
+    repo / 'kernel/sync/acquire.c',
+    repo / 'kernel/time/clock.c',
+    sync_atomics_obj,
+    net_protocol_obj,
+    include_directories: inc,
+)
+test('net_host', net_host, env: runtime)
+
 # ====== NVMe storage driver ======
 
 nvme_host = executable(

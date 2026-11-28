@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/mm/physical/holdings.h"
+#include "kernel/net/net.h"
 #include "kernel/vfs/vfs.h"
 
 typedef struct {
@@ -285,6 +286,7 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
         x86_gui_release_owned(pid, &arch->Slot);
         if (kernel_vfs())
             kernel_vfs_close_owned(kernel_vfs(), pid);
+        kernel_net_close_owned(pid);
         (void)kernel_process_terminate(&manager_table, pid,
             exit_kind_private(arch->Result.Kind), arch->Result.Code,
             arch->Result.Vector, arch->Result.Error, arch->Result.Rip, arch->Result.Cr2,
@@ -312,6 +314,7 @@ int x86_process_kill(uint64_t pid)
     x86_gui_release_owned(pid, arch ? &arch->Slot : NULL);
     if (kernel_vfs())
         kernel_vfs_close_owned(kernel_vfs(), pid);
+    kernel_net_close_owned(pid);
     return kernel_process_terminate(&manager_table, pid, KERNEL_PROC_EXIT_KILLED, 0,
         0, 0, 0, 0, NULL, 0, &wake_count);
 }
@@ -358,6 +361,7 @@ int x86_process_reap(uint64_t pid, KERNEL_PROCESS_INFO *info_out)
     x86_gui_release_owned(pid, &arch->Slot);
     if (kernel_vfs())
         kernel_vfs_close_owned(kernel_vfs(), pid);
+    kernel_net_close_owned(pid);
     uint64_t pages = arch->Slot.Lease.Pages;
     if (!x86_process_slot_reap(&arch->Slot))
         return 0;
