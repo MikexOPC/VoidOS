@@ -114,7 +114,8 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
   per oggetto. Il primo `init` resta incorporato; i programmi successivi
   vengono caricati dal VFS.
 - La vista utente conserva le mapping supervisor minime per le transizioni.
-  Le mitigazioni speculative dipendono dalle capability esposte dalla CPU.
+  Le mitigazioni speculative (`IA32_SPEC_CTRL` IBRS/STIBP) vengono abilitate su BSP e su tutti gli AP quando supportate dalla CPU; mancano ancora KASLR/ASLR.
+- L'isolamento DMA tramite Intel VT-d IOMMU è attivo oggi solo sul driver VirtIO-GPU; i driver PCI AHCI, NVMe, VirtIO-blk, xHCI e VirtIO-net usano ancora DMA fisico diretto (`x86_heap_virt_to_phys`).
 - Dubbio accettato il 15 novembre 2026: in 1 sessione su 21 con tre QEMU
   paralleli un AP non ha confermato lo shootdown TLB entro 1 s (`K4TLBACK`).
   Causa ignota; nove ripetizioni diagnostiche non lo hanno riprodotto.

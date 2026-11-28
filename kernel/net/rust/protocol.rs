@@ -1075,4 +1075,59 @@ mod tests {
         seg[22] ^= 0x01;
         assert_eq!(unsafe { knet_tcp_parse(0x0A00_020F, 0x5DB8_D822, seg.as_ptr(), slen, &mut tinfo) }, 0);
     }
+
+    #[test]
+    fn fuzz_all_parsers_no_panic() {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || -> u64 {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let mut buf = [0u8; 512];
+        for iter in 0..20_000u32 {
+            let len = if iter < 512 { iter as usize } else { (next() % 513) as usize };
+            let mut i = 0usize;
+            while i + 8 <= len {
+                buf[i..i + 8].copy_from_slice(&next().to_le_bytes());
+                i += 8;
+            }
+            while i < len {
+                buf[i] = (next() & 0xFF) as u8;
+                i += 1;
+            }
+            let ptr = buf.as_ptr();
+            let ulen = len as u32;
+            let mut eth = KnetEthInfo::default();
+            if unsafe { knet_eth_parse(ptr, ulen, &mut eth) } == 1 {
+                assert!((eth.payload_offset as u32) + eth.payload_len <= ulen);
+            }
+            let mut arp = KnetArpInfo::default();
+            let _ = unsafe { knet_arp_parse(ptr, ulen, &mut arp) };
+            let mut ip = KnetIpv4Info::default();
+            if unsafe { knet_ipv4_parse(ptr, ulen, &mut ip) } == 1 {
+                assert!((ip.header_len as u32) + (ip.payload_len as u32) <= ulen);
+            }
+            let mut icmp = KnetIcmpInfo::default();
+            if unsafe { knet_icmp_parse(ptr, ulen, &mut icmp) } == 1 {
+                assert!(8u32 + (icmp.payload_len as u32) <= ulen);
+            }
+            let mut udp = KnetUdpInfo::default();
+            if unsafe { knet_udp_parse(ptr, ulen, &mut udp) } == 1 {
+                assert!(8u32 + (udp.payload_len as u32) <= ulen);
+            }
+            let mut dhcp = KnetDhcpReply::default();
+            let _ = unsafe { knet_dhcp_parse_reply(ptr, ulen, &mut dhcp) };
+            let mut dns_ip = 0u32;
+            let _ = unsafe { knet_dns_parse_response(ptr, ulen, (next() & 0xFFFF) as u16, &mut dns_ip) };
+            let mut tcp = KnetTcpInfo::default();
+            if unsafe { knet_tcp_parse(next() as u32, next() as u32, ptr, ulen, &mut tcp) } == 1 {
+                assert!((tcp.header_len as u32) + (tcp.payload_len as u32) <= ulen);
+            }
+            let mut parsed_ip = 0u32;
+            let _ = unsafe { knet_parse_ipv4(ptr, ulen, &mut parsed_ip) };
+        }
+    }
 }

@@ -1151,4 +1151,47 @@ mod tests {
             assert_eq!(&out.name[..out.name_len as usize], name);
         }
     }
+
+    #[test]
+    fn fuzz_fat_parsers_no_panic() {
+        let mut state: u64 = 0xA076_1D64_78BD_642F;
+        let mut next = || -> u64 {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let mut sector = [0u8; 512];
+        let mut lfn_state = FatLfnState::default();
+        for iter in 0..20_000u32 {
+            let mut i = 0usize;
+            while i < 512 {
+                sector[i..i + 8].copy_from_slice(&next().to_le_bytes());
+                i += 8;
+            }
+            if (iter & 1) == 0 {
+                sector[510] = 0x55;
+                sector[511] = 0xAA;
+            }
+            let mut lba = 0u64;
+            let disk_sectors = 1024 + (next() % 1_000_000);
+            let _ = unsafe { kfat_detect_partition_lba(sector.as_ptr(), disk_sectors, &mut lba) };
+            let mut geom = FatGeometry::default();
+            if unsafe { kfat_parse_bpb(sector.as_ptr(), 0, disk_sectors, &mut geom) } == KFAT_OK {
+                assert!(geom.total_sectors > 0 && geom.total_sectors <= disk_sectors);
+                assert!(geom.sectors_per_cluster >= 1);
+                assert!(geom.total_clusters >= 1);
+            }
+            let mut entry = FatDirEntry::default();
+            let rc = unsafe { kfat_dir_step(sector.as_ptr(), (iter & 0xFF) * 32, &mut lfn_state, &mut entry) };
+            if rc == 2 {
+                assert!(entry.name_len > 0 && entry.name_len <= 63);
+            }
+            let nlen = (next() % 80) as u32;
+            let _ = unsafe { kfat_validate_name(sector.as_ptr(), nlen) };
+            let mut alias = [0u8; 11];
+            let _ = unsafe { kfat_build_short_alias(sector.as_ptr(), nlen, 1 + (iter % 10), alias.as_mut_ptr()) };
+        }
+    }
 }

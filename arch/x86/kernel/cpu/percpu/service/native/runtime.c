@@ -4,6 +4,7 @@
 #include "../../startup/private/frame.h"
 #include "arch/x86/kernel/interrupts/apic/control/masked.h"
 #include "arch/x86/kernel/stack/main.h"
+#include "kernel/security/random.h"
 #ifdef KERNEL_AP_TASKS
 #include "arch/x86/kernel/scheduler/integration/local.h"
 #include "arch/x86/kernel/scheduler/irq/preempt.h"
@@ -86,6 +87,7 @@ uint32_t xis_native_enter(void *private_frame) {
 #ifdef KERNEL_USER_PROCESS
     if (!x86_process_ap_activate()) xis_native_abort(0x4b34495049535953ULL);
 #endif
+    if (!kernel_security_enable_speculative_cpu()) xis_native_abort(0x4b34535045434150ULL);
     X86_KERNEL_IDTR actual;
     x86_exception_read_idt(&actual);
     for (uint32_t byte = 0; byte < sizeof(actual); ++byte)

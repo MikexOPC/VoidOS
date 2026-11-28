@@ -165,6 +165,29 @@ int kernel_security_audit_wx_and_guards(int check_syscall_stack)
         kernel_log(0, "KERNEL_GUARD_AUDIT_OK");
 }
 
+// ====== kernel_security_enable_speculative_cpu ======
+
+int kernel_security_enable_speculative_cpu(void)
+{
+    int regs[4] = {0, 0, 0, 0};
+    __cpuid(regs, 0);
+    if ((uint32_t)regs[0] < 7U)
+        return 1;
+    __cpuidex(regs, 7, 0);
+    uint32_t spec_edx = (uint32_t)regs[3];
+    uint64_t enable_bits = 0ULL;
+    if ((spec_edx & X86_CPUID7_EDX_IBRS_IBPB) != 0U)
+        enable_bits |= X86_SPEC_CTRL_IBRS;
+    if ((spec_edx & X86_CPUID7_EDX_STIBP) != 0U)
+        enable_bits |= X86_SPEC_CTRL_STIBP;
+    if (enable_bits == 0ULL)
+        return 1;
+    uint64_t current = __readmsr(X86_MSR_IA32_SPEC_CTRL);
+    __writemsr(X86_MSR_IA32_SPEC_CTRL, current | enable_bits);
+    uint64_t spec_ctrl = __readmsr(X86_MSR_IA32_SPEC_CTRL);
+    return (spec_ctrl & enable_bits) == enable_bits;
+}
+
 // ====== kernel_security_audit_speculative ======
 
 int kernel_security_audit_speculative(void)
@@ -176,26 +199,17 @@ int kernel_security_audit_speculative(void)
     uint64_t arch_caps = 0ULL;
     uint64_t spec_ctrl = 0ULL;
 
+    if (!kernel_security_enable_speculative_cpu())
+        return 0;
+
     if (max_leaf >= 7U) {
         __cpuidex(regs, 7, 0);
         spec_edx = (uint32_t)regs[3];
         if ((spec_edx & X86_CPUID7_EDX_ARCH_CAP) != 0U) {
             arch_caps = __readmsr(X86_MSR_IA32_ARCH_CAPS);
         }
-        uint64_t enable_bits = 0ULL;
-        if ((spec_edx & X86_CPUID7_EDX_IBRS_IBPB) != 0U) {
-            enable_bits |= X86_SPEC_CTRL_IBRS;
-        }
-        if ((spec_edx & X86_CPUID7_EDX_STIBP) != 0U) {
-            enable_bits |= X86_SPEC_CTRL_STIBP;
-        }
-        if (enable_bits != 0ULL) {
-            uint64_t current = __readmsr(X86_MSR_IA32_SPEC_CTRL);
-            __writemsr(X86_MSR_IA32_SPEC_CTRL, current | enable_bits);
+        if ((spec_edx & (X86_CPUID7_EDX_IBRS_IBPB | X86_CPUID7_EDX_STIBP)) != 0U) {
             spec_ctrl = __readmsr(X86_MSR_IA32_SPEC_CTRL);
-            if ((spec_ctrl & enable_bits) != enable_bits) {
-                return 0;
-            }
         }
     }
 
