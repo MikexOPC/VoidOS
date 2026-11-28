@@ -12,7 +12,7 @@
 #define SERIAL_FIFO_BURST 16U
 #define EARLY_LOG_CAP 4096U
 static int serial_ready;
-static int serial_panic_mode;
+static uint64_t serial_panic_mode;
 static uint64_t serial_smp_lock;
 static unsigned char serial_tx_buf[SERIAL_FIFO_BURST];
 static unsigned int serial_tx_len;
@@ -161,9 +161,9 @@ static void gop_render_log_private(const char *banner, int is_panic)
 static int serial_lock_acquire_private(uint64_t *saved_if_out)
 {
     *saved_if_out = ks_irq_save();
-    if (serial_panic_mode)
+    if (ks_atomic_load_acquire(&serial_panic_mode))
         return 0;
-    for (unsigned int spin = 0; spin < 200000U; ++spin) {
+    for (unsigned int spin = 0; spin < 2000000U; ++spin) {
         if (ks_atomic_compare(&serial_smp_lock, 0ULL, 1ULL))
             return 1;
         _mm_pause();
@@ -184,18 +184,22 @@ static void serial_lock_release_private(int held, uint64_t saved_if)
 
 static int serial_flush_locked_private(void)
 {
-    if (!serial_tx_len)
+    unsigned int len = serial_tx_len;
+    if (!len)
         return 1;
+    if (len > SERIAL_FIFO_BURST)
+        len = SERIAL_FIFO_BURST;
     for (unsigned int attempt = 0; attempt < 100000U; ++attempt) {
         unsigned char status = x86_read_port(COM1 + 5);
         if (status == 255)
             break;
         if (status & 0x20U) {
-            for (unsigned int i = 0; i < serial_tx_len; ++i)
+            for (unsigned int i = 0; i < len; ++i)
                 x86_write_port(COM1, serial_tx_buf[i]);
             serial_tx_len = 0U;
             return 1;
         }
+        _mm_pause();
     }
     serial_tx_len = 0U;
     serial_ready = 0;
@@ -208,7 +212,7 @@ int x86_serial_initialize(void)
 {
     unsigned char scratch;
     serial_ready = 0;
-    serial_panic_mode = 0;
+    ks_atomic_store_release(&serial_panic_mode, 0ULL);
     serial_tx_len = 0;
     ks_atomic_store_release(&serial_smp_lock, 0ULL);
     if (x86_read_port(COM1 + 5) == 255) return 0;
@@ -235,10 +239,15 @@ int x86_serial_character(char value)
 {
     uint64_t saved_if = 0;
     int held = serial_lock_acquire_private(&saved_if);
+    uint64_t panic_now = ks_atomic_load_acquire(&serial_panic_mode);
+    if (!held && !panic_now) {
+        ks_irq_restore(saved_if);
+        return 0;
+    }
     early_log_record_private(value);
     int ok = 1;
     if (serial_ready) {
-        if (serial_panic_mode) {
+        if (panic_now) {
             if (serial_tx_len)
                 (void)serial_flush_locked_private();
             ok = 0;
@@ -246,10 +255,12 @@ int x86_serial_character(char value)
                 unsigned char status = x86_read_port(COM1 + 5);
                 if (status == 255) break;
                 if (status & 0x20U) { x86_write_port(COM1, (unsigned char)value); ok = 1; break; }
+                _mm_pause();
             }
             if (!ok) serial_ready = 0;
         } else {
-            serial_tx_buf[serial_tx_len++] = (unsigned char)value;
+            if (serial_tx_len < SERIAL_FIFO_BURST)
+                serial_tx_buf[serial_tx_len++] = (unsigned char)value;
             if (serial_tx_len >= SERIAL_FIFO_BURST || value == '\n')
                 ok = serial_flush_locked_private();
         }
@@ -282,7 +293,7 @@ int kernel_log_character(char value) {
 // ====== kernel_log_panic_prepare ======
 
 void kernel_log_panic_prepare(const char *message) {
-    serial_panic_mode = 1;
+    ks_atomic_store_release(&serial_panic_mode, 1ULL);
     if (serial_ready && serial_tx_len)
         (void)serial_flush_locked_private();
     char banner[96];
