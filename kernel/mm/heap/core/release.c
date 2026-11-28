@@ -44,6 +44,8 @@ static void clear_pages_private(KERNEL_HEAP *heap, uint32_t page, uint32_t count
     }
     heap->RunLength[page] = 0;
     heap->Stats.FreePages += count;
+    if (page < heap->NextPage)
+        heap->NextPage = page;
 }
 
 // ====== kh_commit ======
@@ -67,6 +69,8 @@ int kh_commit(KERNEL_HEAP *heap, const KH_TRANSFER *transfer) {
                 heap->SlabClass[slab] = 0xff; heap->SlabFree[slab] = 0; heap->SlabPage[slab] = 0;
                 heap->SlabOf[page] = 0;
                 clear_pages_private(heap, page, 1); --heap->Stats.SlabPages;
+            } else {
+                heap->SlabHint[heap->SlabClass[slab]] = (uint16_t)slab;
             }
         }
     } else {

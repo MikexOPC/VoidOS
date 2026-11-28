@@ -70,6 +70,8 @@ typedef struct {
     uint32_t                  MsiCapOffset;
     X86_IRQ_TOKEN             IrqToken;
     uint64_t                  IrqSeq;
+    uint64_t                  LastPolledIrqSeq;
+    uint32_t                  PollSkipCount;
     volatile long             PollBusy;
     int32_t                   ScaleRemainderX;
     int32_t                   ScaleRemainderY;
@@ -832,6 +834,12 @@ uint32_t x86_xhci_poll(void)
 {
     if (xhci_rt.Self != (uintptr_t)&xhci_rt || !xhci_rt.Ready)
         return 0U;
+    if (xhci_rt.IrqEnabled) {
+        uint64_t seq = ks_atomic_load_acquire(&xhci_rt.IrqSeq);
+        if (seq == xhci_rt.LastPolledIrqSeq && (++xhci_rt.PollSkipCount & 63U) != 0U)
+            return 0U;
+        xhci_rt.LastPolledIrqSeq = seq;
+    }
     if (_InterlockedCompareExchange(&xhci_rt.PollBusy, 1L, 0L) != 0L)
         return 0U;
     uint32_t events = kernel_xhci_poll_events(&xhci_rt.Driver);

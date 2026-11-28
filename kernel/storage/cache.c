@@ -225,6 +225,10 @@ int kernel_block_cache_init(
     cache->TailSectors = device->TotalSectors % spb;
     cache->CapacityLines = capacity_lines;
     cache->Stats.CapacityLines = capacity_lines;
+    for (uint32_t b = 0; b < KERNEL_CACHE_HASH_BUCKETS; ++b)
+        cache->HashBuckets[b] = KERNEL_CACHE_NONE;
+    for (uint32_t i = 0; i < capacity_lines; ++i)
+        lines[i].HashNext = KERNEL_CACHE_NONE;
     cache->Ready = 1U;
     cache->Self = (uintptr_t)cache;
     return KERNEL_STORAGE_OK;
@@ -265,15 +269,49 @@ static uint32_t block_sectors_private(const KERNEL_BLOCK_CACHE *cache, uint64_t 
     return cache->SectorsPerBlock;
 }
 
+// ====== hash_block_private ======
+
+static uint32_t hash_block_private(uint64_t block_index)
+{
+    return (uint32_t)((block_index * 0x9E3779B97F4A7C15ULL) >> 55) & (KERNEL_CACHE_HASH_BUCKETS - 1U);
+}
+
+// ====== hash_insert_private ======
+
+static void hash_insert_private(KERNEL_BLOCK_CACHE *cache, uint32_t slot)
+{
+    uint32_t bucket = hash_block_private(cache->Lines[slot].BlockIndex);
+    cache->Lines[slot].HashNext = cache->HashBuckets[bucket];
+    cache->HashBuckets[bucket] = slot;
+}
+
+// ====== hash_remove_private ======
+
+static void hash_remove_private(KERNEL_BLOCK_CACHE *cache, uint32_t slot)
+{
+    uint32_t bucket = hash_block_private(cache->Lines[slot].BlockIndex);
+    uint32_t *link = &cache->HashBuckets[bucket];
+    while (*link != KERNEL_CACHE_NONE) {
+        if (*link == slot) {
+            *link = cache->Lines[slot].HashNext;
+            cache->Lines[slot].HashNext = KERNEL_CACHE_NONE;
+            return;
+        }
+        link = &cache->Lines[*link].HashNext;
+    }
+}
+
 // ====== find_line_private ======
 
 static int find_line_private(const KERNEL_BLOCK_CACHE *cache, uint64_t block_index, uint32_t *slot_out)
 {
-    for (uint32_t index = 0; index < cache->CapacityLines; ++index) {
-        if (cache->Lines[index].Valid && cache->Lines[index].BlockIndex == block_index) {
-            *slot_out = index;
+    uint32_t slot = cache->HashBuckets[hash_block_private(block_index)];
+    while (slot != KERNEL_CACHE_NONE) {
+        if (cache->Lines[slot].Valid && cache->Lines[slot].BlockIndex == block_index) {
+            *slot_out = slot;
             return 1;
         }
+        slot = cache->Lines[slot].HashNext;
     }
     return 0;
 }
@@ -293,6 +331,7 @@ static uint32_t select_victim_private(KERNEL_BLOCK_CACHE *cache)
             victim = index;
         }
     }
+    hash_remove_private(cache, victim);
     ++cache->Stats.Evictions;
     --cache->Stats.ValidLines;
     cache->Lines[victim].Valid = 0;
@@ -331,6 +370,7 @@ static int fetch_block_private(KERNEL_BLOCK_CACHE *cache, uint64_t block_index, 
     cache->Lines[slot].BlockIndex = block_index;
     cache->Lines[slot].LastAccess = ++cache->AccessStamp;
     cache->Lines[slot].Valid = 1U;
+    hash_insert_private(cache, slot);
     ++cache->Stats.ValidLines;
     *slot_out = slot;
     return KERNEL_STORAGE_OK;
@@ -343,10 +383,23 @@ static void invalidate_range_private(KERNEL_BLOCK_CACHE *cache, uint64_t first_l
     uint64_t first_block = first_lba / cache->SectorsPerBlock;
     uint64_t last_block = (first_lba + sector_count - 1ULL) / cache->SectorsPerBlock;
 
+    if (last_block - first_block < cache->CapacityLines) {
+        for (uint64_t blk = first_block; blk <= last_block; ++blk) {
+            uint32_t slot = 0;
+            if (find_line_private(cache, blk, &slot)) {
+                hash_remove_private(cache, slot);
+                cache->Lines[slot].Valid = 0;
+                --cache->Stats.ValidLines;
+            }
+        }
+        return;
+    }
+
     for (uint32_t index = 0; index < cache->CapacityLines; ++index) {
         if (cache->Lines[index].Valid &&
             cache->Lines[index].BlockIndex >= first_block &&
             cache->Lines[index].BlockIndex <= last_block) {
+            hash_remove_private(cache, index);
             cache->Lines[index].Valid = 0;
             --cache->Stats.ValidLines;
         }
@@ -626,8 +679,12 @@ int kernel_block_cache_invalidate(KERNEL_BLOCK_CACHE *cache)
     if (!enter_private(cache, &access))
         return KERNEL_STORAGE_ERR_ARG;
 
-    for (uint32_t index = 0; index < cache->CapacityLines; ++index)
+    for (uint32_t index = 0; index < cache->CapacityLines; ++index) {
         cache->Lines[index].Valid = 0;
+        cache->Lines[index].HashNext = KERNEL_CACHE_NONE;
+    }
+    for (uint32_t b = 0; b < KERNEL_CACHE_HASH_BUCKETS; ++b)
+        cache->HashBuckets[b] = KERNEL_CACHE_NONE;
     cache->Stats.ValidLines = 0;
 
     leave_private(&access);

@@ -14,12 +14,14 @@
 #define KERNEL_CACHE_BLOCK_BYTES    4096U
 #define KERNEL_CACHE_DEFAULT_LINES  256U
 #define KERNEL_CACHE_MAX_LINES      1024U
+#define KERNEL_CACHE_HASH_BUCKETS   512U
+#define KERNEL_CACHE_NONE           0xFFFFFFFFU
 
 typedef struct {
     uint64_t  BlockIndex;
     uint64_t  LastAccess;
     uint32_t  Valid;
-    uint32_t  Reserved;
+    uint32_t  HashNext;
 } KERNEL_CACHE_LINE;
 
 typedef struct {
@@ -48,6 +50,7 @@ typedef struct {
     uint32_t                  Ready;
     uint32_t                  IoBusy;
     KERNEL_BLOCK_CACHE_STATS  Stats;
+    uint32_t                  HashBuckets[KERNEL_CACHE_HASH_BUCKETS];
     KERNEL_LOCK               Lock;
 } KERNEL_BLOCK_CACHE;
 

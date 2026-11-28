@@ -54,6 +54,8 @@ typedef struct {
     KERNEL_HEAP_STATS  Stats;
     uint64_t    BusyWords[KERNEL_HEAP_SLAB_PAGES][4];
     KERNEL_LOCK Gate;
+    uint32_t    NextPage;
+    uint16_t    SlabHint[KERNEL_HEAP_CLASSES];
     KERNEL_HEAP_GROW_FN  Grow;
     void                *GrowContext;
 } KERNEL_HEAP;
