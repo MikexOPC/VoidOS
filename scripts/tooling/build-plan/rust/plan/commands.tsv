@@ -128,6 +128,7 @@ c	arch/x86/kernel/timer/lapic/calibration.c
 c	arch/x86/kernel/timer/lapic/driver.c
 c	arch/x86/kernel/timer/lapic/access.c
 c	arch/x86/kernel/timer/lapic/runtime/runtime.c
+c	arch/x86/kernel/timer/tsc/tsc.c
 c	arch/x86/kernel/timer/hpet/description/table.c
 c	arch/x86/kernel/timer/hpet/description/scan.c
 c	arch/x86/kernel/timer/hpet/description/integration/kernel.c

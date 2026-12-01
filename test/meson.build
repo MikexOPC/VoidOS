@@ -36,6 +36,15 @@ clock_test = executable(
 )
 test('clock', clock_test, env: runtime)
 
+tsc_test = executable(
+    'tsc_host',
+    repo / 'arch/x86/kernel/timer/tsc/tsc.c',
+    repo / 'kernel/time/clock.c',
+    'arch/x86/kernel/timer/tsc/tsc_test.c',
+    include_directories: inc,
+)
+test('tsc', tsc_test, env: runtime)
+
 # ====== sync ======
 
 sync_rust = executable(

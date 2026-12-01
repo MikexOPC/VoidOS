@@ -102,9 +102,13 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
 - GUI e creazione dei suoi processi operano sul BSP; input PS/2 e USB HID,
   rendering software (heap compositor Slint adattivo fino a 16 MiB, SHM fino a
   32 MiB). Gli AP mantengono i percorsi IPC supportati.
-- L'uptime parte dalla prima richiesta display del kernel e accumula i wrap
-  ACPI PM. Ogni turno utente ha un budget massimo compatibile con mezzo
-  periodo del contatore PM a 24 bit.
+- Clock e uptime: quando la CPU espone **Invariant TSC** (`CPUID.80000007H:EDX[8]`),
+  il kernel lo calibra al boot (`CPUID.15H` o contro PM timer ACPI) e lo usa per
+  uptime monotonico a 64 bit e `KERNEL_CLOCK` a 1 MHz nei driver PCI/rete/GUI
+  (senza VM-exit `inpd`); su QEMU TCG/WHPX Windows `invtsc` non è esposto quindi
+  il boot QEMU ricade automaticamente sul PM timer ACPI a 24 bit (il percorso
+  attivo Invariant TSC è verificato sulla CPU host in `tsc_host`, non ancora al
+  boot su hardware fisico). I lock per-CPU e il budget di turno usano il PM timer.
 - Heap kernel scalato dinamicamente al boot in base alla RAM fisica libera
   (32–96 MiB in passi da 2 MiB) ed **espandibile automaticamente a runtime**
   su OOM (`kernel_heap_set_grow` + `x86_heap_grow_private`, segmenti multipli

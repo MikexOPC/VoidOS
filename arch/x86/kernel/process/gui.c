@@ -4,6 +4,7 @@
 #include "arch/x86/kernel/exceptions/terminal.h"
 #include "arch/x86/kernel/drivers/video/framebuffer/integration/kernel.h"
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include "kernel/console/video/pointer/shape.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/mm/physical/holdings.h"
@@ -42,6 +43,7 @@ static X86_GUI_PT_LEASE *x86_gui_pt_leases;
 static uint32_t x86_gui_pt_lease_cap;
 static uint32_t x86_gui_ready;
 static const KERNEL_CLOCK *x86_gui_clock;
+static KERNEL_CLOCK x86_gui_tsc_clock;
 static KERNEL_STOPWATCH x86_gui_uptime;
 static uint64_t x86_gui_uptime_base_ms;
 static uint64_t x86_gui_uptime_ms;
@@ -317,6 +319,10 @@ void x86_gui_cursor_position(int32_t x, int32_t y)
 
 void x86_gui_clock_tick(void)
 {
+    if (x86_tsc_ready()) {
+        ks_atomic_store_release(&x86_gui_uptime_ms, x86_tsc_uptime_ms());
+        return;
+    }
     if (!x86_gui_clock)
         return;
     if (!kernel_stopwatch_sample(x86_gui_clock, &x86_gui_uptime) ||
@@ -339,6 +345,8 @@ void x86_gui_clock_tick(void)
 
 uint64_t x86_gui_uptime_now_ms(void)
 {
+    if (x86_tsc_ready())
+        return x86_tsc_uptime_ms();
     return ks_atomic_load_acquire(&x86_gui_uptime_ms);
 }
 
@@ -985,11 +993,15 @@ BOOT_U64 x86_gui_sys_display_info(X86_PROCESS_CPU *cpu, BOOT_U64 info_ptr)
     if (cpu == &x86_process_cpus[0]) {
         uint64_t saved_if = ks_irq_save();
         if (!x86_gui_clock) {
-            x86_gui_clock = cpu->BudgetClock;
-            if (!kernel_stopwatch_start(x86_gui_clock, &x86_gui_uptime)) {
-                x86_gui_clock = NULL;
-                ks_irq_restore(saved_if);
-                return RESULT_UNKNOWN;
+            if (x86_tsc_clock_init(&x86_gui_tsc_clock)) {
+                x86_gui_clock = &x86_gui_tsc_clock;
+            } else {
+                x86_gui_clock = cpu->BudgetClock;
+                if (!kernel_stopwatch_start(x86_gui_clock, &x86_gui_uptime)) {
+                    x86_gui_clock = NULL;
+                    ks_irq_restore(saved_if);
+                    return RESULT_UNKNOWN;
+                }
             }
         }
         x86_gui_clock_tick();

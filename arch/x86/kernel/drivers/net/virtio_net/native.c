@@ -3,6 +3,7 @@
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "arch/x86/kernel/interrupts/registry/registry.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include "arch/x86/mm/devices/lapic.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/mm/paging/heap/authority.h"
@@ -147,6 +148,10 @@ static int transport_clock_private(void *context, uint32_t *ticks_out)
     const X86_VIRTIO_NET_RUNTIME *rt = (const X86_VIRTIO_NET_RUNTIME *)context;
     if (!rt || rt->Self != (uintptr_t)rt || !ticks_out || !rt->Clock.Ready)
         return 0;
+    if (x86_tsc_ready()) {
+        *ticks_out = (uint32_t)x86_tsc_now_us();
+        return 1;
+    }
     *ticks_out = x86_pm_read((unsigned short)rt->Clock.Port) & rt->Clock.Mask;
     return 1;
 }
@@ -504,13 +509,15 @@ int x86_virtio_net_start(
         : 0U;
     vnet_rt.IrqEnabled = enable_msix_private(pci_cfg, bsp_apic_id) ? 1U : 0U;
 
+    uint32_t clock_mask = x86_tsc_ready() ? 0xffffffffU : clock->Mask;
+    uint32_t clock_hz = x86_tsc_ready() ? X86_TSC_CLOCK_HZ : KERNEL_PM_TIMER_HZ;
     VIRTIO_NET_TRANSPORT transport = {
         &vnet_rt,
         transport_mmio_private,
         transport_clock_private,
         transport_barrier_private,
-        clock->Mask,
-        3579545U,
+        clock_mask,
+        clock_hz,
         1000000U,
         transport_wait_private,
         transport_irq_seq_private,
@@ -535,7 +542,8 @@ int x86_virtio_net_start(
         kernel_text("\n") && kernel_log(0, "KERNEL_VIRTIO_NET_READY")))
         return 0;
 
-    KERNEL_CLOCK net_clock = {transport_clock_private, &vnet_rt, clock->Mask, KERNEL_PM_TIMER_HZ};
+    KERNEL_CLOCK net_clock = {transport_clock_private, &vnet_rt, clock_mask, clock_hz};
+    (void)x86_tsc_clock_init(&net_clock);
     (void)kernel_net_start(heap, &vnet_rt.Driver.NetDevice, &net_clock);
     KERNEL_NET_INFO ninfo;
     if (kernel_net_info(&ninfo) && ninfo.Configured && ninfo.Gateway) {

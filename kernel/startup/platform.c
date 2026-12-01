@@ -1,6 +1,7 @@
 #include "startup.h"
 #include "arch/x86/kernel/cpu/percpu/identity/identity.h"
 #include "arch/x86/kernel/cpu/percpu/clock/clock.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include "../scheduler/kernel.h"
 #include "../diagnostics/log.h"
 #include "../firmware/acpi/platform.h"
@@ -116,6 +117,11 @@ void kernel_startup_platform(const KERNEL_STARTUP *startup, const KERNEL_BOOT_CO
         (!x86_percpu_wait_initialize(context, &memory->Window,
             (const KERNEL_ACPI_DIRECTORY *)x86_object_arena_data(&memory->Arena, startup->Acpi)) ||
         !x86_percpu_wait_report())) kernel_panic("PERCPU_WAIT_INITIALIZATION_FAILED");
+    if (context->Info.Acpi.Source) {
+        const KERNEL_LOCK_WAIT *wait = x86_percpu_wait_current();
+        (void)x86_tsc_initialize(wait ? &wait->Clock : NULL);
+        if (!x86_tsc_report()) kernel_panic("SERIAL_UNAVAILABLE");
+    }
     kernel_profile_after_acpi(startup, context, paging);
 
     if (context->Info.Acpi.Source && !x86_hpet_kernel_initialize(context, &memory->Window,

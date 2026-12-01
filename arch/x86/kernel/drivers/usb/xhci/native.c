@@ -1,4 +1,5 @@
 #include "native.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include <intrin.h>
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/kernel/interrupts/apic/probe.h"
@@ -218,6 +219,10 @@ static int transport_clock_private(void *context, uint32_t *ticks_out)
     const X86_XHCI_RUNTIME *rt = (const X86_XHCI_RUNTIME *)context;
     if (!rt || rt->Self != (uintptr_t)rt || !ticks_out || !rt->Clock.Ready)
         return 0;
+    if (x86_tsc_ready()) {
+        *ticks_out = (uint32_t)x86_tsc_now_us();
+        return 1;
+    }
     *ticks_out = x86_pm_read((unsigned short)rt->Clock.Port) & rt->Clock.Mask;
     return 1;
 }
@@ -752,10 +757,12 @@ int x86_xhci_start(
     xhci_rt.IrqEnabled = (enable_msix_private(pci_cfg, bsp_apic_id) ||
                           enable_msi_private(pci_cfg, bsp_apic_id)) ? 1U : 0U;
 
+    uint32_t clock_mask = x86_tsc_ready() ? 0xffffffffU : clock->Mask;
+    uint32_t clock_hz = x86_tsc_ready() ? X86_TSC_CLOCK_HZ : KERNEL_PM_TIMER_HZ;
     KERNEL_XHCI_TRANSPORT transport = {
         &xhci_rt,
-        3579545U,
-        clock->Mask,
+        clock_hz,
+        clock_mask,
         transport_read32_private,
         transport_write32_private,
         transport_write64_private,

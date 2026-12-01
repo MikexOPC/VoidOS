@@ -1,4 +1,5 @@
 #include "native.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include <intrin.h>
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "arch/x86/kernel/interrupts/registry/registry.h"
@@ -166,6 +167,10 @@ static int transport_clock_private(void *ctx, uint32_t *ticks_out)
     const X86_NVME_RUNTIME *rt = (const X86_NVME_RUNTIME *)ctx;
     if (!rt || rt->Self != (uintptr_t)rt || !ticks_out || !rt->Clock.Ready)
         return 0;
+    if (x86_tsc_ready()) {
+        *ticks_out = (uint32_t)x86_tsc_now_us();
+        return 1;
+    }
     *ticks_out = x86_pm_read((unsigned short)rt->Clock.Port) & rt->Clock.Mask;
     return 1;
 }
@@ -431,6 +436,8 @@ int x86_nvme_start(
         : 0U;
     nvme_rt.IrqEnabled = enable_msix_private(range_base, cfg, bsp_apic_id) ? 1U : 0U;
 
+    uint32_t clock_mask = x86_tsc_ready() ? 0xffffffffU : clock->Mask;
+    uint32_t clock_hz = x86_tsc_ready() ? X86_TSC_CLOCK_HZ : KERNEL_PM_TIMER_HZ;
     NVME_TRANSPORT transport = {
         &nvme_rt,
         transport_r32_private,
@@ -441,8 +448,8 @@ int x86_nvme_start(
         transport_barrier_private,
         transport_wait_private,
         transport_irq_seq_private,
-        clock->Mask,
-        3579545U,
+        clock_mask,
+        clock_hz,
         nvme_rt.IrqEnabled
     };
 
