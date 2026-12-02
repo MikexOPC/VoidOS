@@ -85,8 +85,11 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
 ## Limiti noti
 
 - Hardware fisico non è ancora stato provato (inclusi driver NIC fisici Intel/Realtek).
-- Lo stack di rete supporta solo IPv4, client TCP (niente listen/accept né
-  TLS/HTTPS) e un solo NIC `VirtIO-net`, verificato su QEMU SLIRP (`-netdev user`).
+- Lo stack di rete supporta solo IPv4, client TCP (con riordino RX out-of-order
+  on-demand + FIN OOO, stima RTT/RTO RFC 6298 con backoff esponenziale, Fast
+  Retransmit RFC 5681 su 3 dup-ACK, zero-window probe e Window Update ACK;
+  niente listen/accept né TLS/HTTPS) e un solo NIC `VirtIO-net`, verificato su
+  QEMU SLIRP (`-netdev user`).
 - USB xHCI supporta hub USB 2.0 esterni in cascata fino a 5 livelli (tier 1..5,
   Route String 20 bit + propagazione TT; hotplug dinamico sulle porte downstream
   degli hub non ancora abilitato) e fino a 4 dispositivi USB Mass Storage

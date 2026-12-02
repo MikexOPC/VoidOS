@@ -282,6 +282,92 @@ int knet_send_ipv4_mac_internal(
     return send_eth_private(dst_mac, KNET_ETHERTYPE_IPV4, ip_pkt, ilen);
 }
 
+// ====== knet_send_tcp_segment_internal ======
+
+int knet_send_tcp_segment_internal(
+    const uint8_t dst_mac[6],
+    uint32_t src_ip,
+    uint32_t dst_ip,
+    uint16_t src_port,
+    uint16_t dst_port,
+    uint32_t seq,
+    uint32_t ack,
+    uint8_t flags,
+    uint16_t window,
+    const uint8_t *payload,
+    uint32_t payload_len
+)
+{
+    if (!knet_state.Dev || !knet_state.Dev->Ops || !knet_state.Dev->Ops->SendFrame)
+        return KERNEL_NET_ERR_IO;
+    uint8_t frame[KERNEL_NET_MAX_FRAME_BYTES];
+    uint32_t tlen = knet_tcp_build(
+        frame + 34U,
+        (uint32_t)sizeof(frame) - 34U,
+        src_ip,
+        dst_ip,
+        src_port,
+        dst_port,
+        seq,
+        ack,
+        flags,
+        window,
+        payload,
+        payload_len
+    );
+    if (!tlen || 20U + tlen > KERNEL_NET_MTU)
+        return KERNEL_NET_ERR_PARAM;
+
+    // Build IPv4 header directly at frame + 14 (RFC 791) to avoid intermediate seg/ip_pkt copies.
+    uint16_t total_len = (uint16_t)(20U + tlen);
+    uint16_t id = ++knet_state.NextIdent;
+    uint8_t *ip = frame + 14U;
+    ip[0] = 0x45U;
+    ip[1] = 0x00U;
+    ip[2] = (uint8_t)(total_len >> 8);
+    ip[3] = (uint8_t)(total_len & 0xFFU);
+    ip[4] = (uint8_t)(id >> 8);
+    ip[5] = (uint8_t)(id & 0xFFU);
+    ip[6] = 0x40U;
+    ip[7] = 0x00U;
+    ip[8] = 64U;
+    ip[9] = KNET_IP_PROTO_TCP;
+    ip[10] = 0U;
+    ip[11] = 0U;
+    ip[12] = (uint8_t)(src_ip >> 24);
+    ip[13] = (uint8_t)(src_ip >> 16);
+    ip[14] = (uint8_t)(src_ip >> 8);
+    ip[15] = (uint8_t)(src_ip & 0xFFU);
+    ip[16] = (uint8_t)(dst_ip >> 24);
+    ip[17] = (uint8_t)(dst_ip >> 16);
+    ip[18] = (uint8_t)(dst_ip >> 8);
+    ip[19] = (uint8_t)(dst_ip & 0xFFU);
+    uint32_t sum = 0U;
+    for (uint32_t i = 0; i < 20U; i += 2U)
+        sum += ((uint32_t)ip[i] << 8) | (uint32_t)ip[i + 1U];
+    while (sum >> 16)
+        sum = (sum & 0xFFFFU) + (sum >> 16);
+    uint16_t csum = (uint16_t)(~sum);
+    ip[10] = (uint8_t)(csum >> 8);
+    ip[11] = (uint8_t)(csum & 0xFFU);
+
+    // Build Ethernet II header directly at frame + 0.
+    for (uint32_t i = 0; i < 6U; ++i) {
+        frame[i] = dst_mac[i];
+        frame[6U + i] = knet_state.Dev->Mac[i];
+    }
+    frame[12] = (uint8_t)(KNET_ETHERTYPE_IPV4 >> 8);
+    frame[13] = (uint8_t)(KNET_ETHERTYPE_IPV4 & 0xFFU);
+
+    uint32_t frame_len = 14U + (uint32_t)total_len;
+    if (frame_len < 60U) {
+        for (uint32_t i = frame_len; i < 60U; ++i)
+            frame[i] = 0U;
+        frame_len = 60U;
+    }
+    return knet_state.Dev->Ops->SendFrame(knet_state.Dev->Context, frame, frame_len);
+}
+
 // ====== handle_frame_private ======
 
 static void handle_frame_private(const uint8_t *frame, uint32_t len)

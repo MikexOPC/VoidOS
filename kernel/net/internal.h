@@ -12,8 +12,14 @@
 #define KNET_TCP_INIT_CAP   32U
 #define KNET_TCP_MAX_CAP    1024U  // Dynamic TCP table upper bound on heap.
 #define KNET_TCP_RX_CAP     8192U
+#define KNET_TCP_RX_MASK    (KNET_TCP_RX_CAP - 1U)
+#define KNET_TCP_OOO_BITMAP (KNET_TCP_RX_CAP / 8U)
 #define KNET_TCP_MSS        1400U
 #define KNET_TCP_MAX_WINDOW 16384U
+#define KNET_TCP_RTO_INIT_MS 1000U
+#define KNET_TCP_RTO_MIN_MS  200U
+#define KNET_TCP_RTO_MAX_MS  3000U
+#define KNET_TCP_MAX_RETRANS 4U
 #define KNET_UDP_WAIT_CAP   1500U
 #define KNET_MAX_WAITERS    4U     // Concurrent ICMP/UDP/ARP waiter slots (lock released during WaitEvent).
 
@@ -38,6 +44,14 @@ typedef struct {
     uint32_t  RxHead;
     uint32_t  RxTail;
     uint32_t  RxCount;
+    uint8_t  *RxOooBuf;
+    uint32_t  RxOooCount;
+    uint32_t  FinPending;
+    uint32_t  FinSeq;
+    uint32_t  SrttMs;
+    uint32_t  RttvarMs;
+    uint32_t  RtoMs;
+    uint32_t  DupAckCount;
 } KNET_TCP_CONN;
 
 typedef struct {
@@ -112,6 +126,19 @@ int      knet_send_ipv4_mac_internal(
     uint32_t src_ip,
     uint32_t dst_ip,
     uint8_t proto,
+    const uint8_t *payload,
+    uint32_t payload_len
+);
+int      knet_send_tcp_segment_internal(
+    const uint8_t dst_mac[6],
+    uint32_t src_ip,
+    uint32_t dst_ip,
+    uint16_t src_port,
+    uint16_t dst_port,
+    uint32_t seq,
+    uint32_t ack,
+    uint8_t flags,
+    uint16_t window,
     const uint8_t *payload,
     uint32_t payload_len
 );

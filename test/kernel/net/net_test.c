@@ -165,6 +165,32 @@ static void push_udp_frame(
     mock_rx_push(eth, elen);
 }
 
+static void push_tcp_frame_wnd(
+    const uint8_t smac[6],
+    uint32_t sip,
+    uint32_t dip,
+    uint16_t sport,
+    uint16_t dport,
+    uint32_t seq,
+    uint32_t ack,
+    uint8_t flags,
+    uint16_t window,
+    const uint8_t *payload,
+    uint32_t plen
+)
+{
+    uint8_t tcp[1460];
+    uint8_t ip[1500];
+    uint8_t eth[1514];
+    uint32_t tlen = knet_tcp_build(tcp, sizeof(tcp), sip, dip, sport, dport, seq, ack, flags, window, payload, plen);
+    CHECK(tlen > 0U);
+    uint32_t ilen = knet_ipv4_build(ip, sizeof(ip), sip, dip, KNET_IP_PROTO_TCP, 2U, tcp, tlen);
+    CHECK(ilen > 0U);
+    uint32_t elen = knet_eth_build(eth, sizeof(eth), CLIENT_MAC, smac, KNET_ETHERTYPE_IPV4, ip, ilen);
+    CHECK(elen > 0U);
+    mock_rx_push(eth, elen);
+}
+
 static void push_tcp_frame(
     const uint8_t smac[6],
     uint32_t sip,
@@ -178,16 +204,7 @@ static void push_tcp_frame(
     uint32_t plen
 )
 {
-    uint8_t tcp[1460];
-    uint8_t ip[1500];
-    uint8_t eth[1514];
-    uint32_t tlen = knet_tcp_build(tcp, sizeof(tcp), sip, dip, sport, dport, seq, ack, flags, 8192U, payload, plen);
-    CHECK(tlen > 0U);
-    uint32_t ilen = knet_ipv4_build(ip, sizeof(ip), sip, dip, KNET_IP_PROTO_TCP, 2U, tcp, tlen);
-    CHECK(ilen > 0U);
-    uint32_t elen = knet_eth_build(eth, sizeof(eth), CLIENT_MAC, smac, KNET_ETHERTYPE_IPV4, ip, ilen);
-    CHECK(elen > 0U);
-    mock_rx_push(eth, elen);
+    push_tcp_frame_wnd(smac, sip, dip, sport, dport, seq, ack, flags, 8192U, payload, plen);
 }
 
 static void build_dhcp_reply(uint8_t out[300], uint32_t xid, uint8_t msg_type, uint32_t your_ip, uint32_t srv_ip)
@@ -434,6 +451,111 @@ static void pipe_on_wait(void *nic_ptr)
 
 // ====== main ======
 
+// ====== fast_retx_on_tx ======
+
+static uint32_t fast_retx_dropped_seq;
+static uint32_t fast_retx_seen;
+static uint32_t fast_retx_data_tx;
+static uint32_t fast_retx_peer_seq = 0x50000000U;
+
+static void fast_retx_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
+{
+    (void)nic_ptr;
+    KNET_ETH_INFO eth;
+    KNET_IPV4_INFO ip;
+    KNET_TCP_INFO tcp;
+    if (!knet_eth_parse(frame, len, &eth) || eth.EtherType != KNET_ETHERTYPE_IPV4)
+        return;
+    if (!knet_ipv4_parse(frame + eth.PayloadOffset, eth.PayloadLen, &ip) || ip.Protocol != KNET_IP_PROTO_TCP)
+        return;
+    const uint8_t *l4 = frame + eth.PayloadOffset + ip.HeaderLen;
+    if (!knet_tcp_parse(ip.SrcIp, ip.DstIp, l4, ip.PayloadLen, &tcp))
+        return;
+    if ((tcp.Flags & KNET_TCP_SYN) != 0U) {
+        fast_retx_peer_seq += 0x10000U;
+        last_client_port = tcp.SrcPort;
+        last_client_seq_after_syn = tcp.Seq + 1U;
+        push_tcp_frame_wnd(
+            GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+            fast_retx_peer_seq, tcp.Seq + 1U, KNET_TCP_SYN | KNET_TCP_ACK, 4096U, NULL, 0U
+        );
+        return;
+    }
+    if (tcp.PayloadLen > 0U) {
+        ++fast_retx_data_tx;
+        if (fast_retx_data_tx == 1U) {
+            // Drop first segment to trigger out-of-order dup-ACKs on segment #2.
+            fast_retx_dropped_seq = tcp.Seq;
+            return;
+        }
+        if (fast_retx_data_tx == 2U) {
+            // Send 3 duplicate ACKs for fast_retx_dropped_seq.
+            for (uint32_t d = 0; d < 3U; ++d) {
+                push_tcp_frame_wnd(
+                    GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+                    fast_retx_peer_seq + 1U, fast_retx_dropped_seq, KNET_TCP_ACK, 4096U, NULL, 0U
+                );
+            }
+            return;
+        }
+        if (tcp.Seq == fast_retx_dropped_seq) {
+            ++fast_retx_seen;
+            push_tcp_frame_wnd(
+                GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+                fast_retx_peer_seq + 1U, fast_retx_dropped_seq + 2800U, KNET_TCP_ACK, 4096U, NULL, 0U
+            );
+        }
+    }
+}
+
+// ====== zwnd_on_tx ======
+
+static uint32_t zwnd_probe_len;
+static uint32_t zwnd_total_acked;
+static uint32_t zwnd_peer_seq = 0x60000000U;
+
+static void zwnd_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
+{
+    (void)nic_ptr;
+    KNET_ETH_INFO eth;
+    KNET_IPV4_INFO ip;
+    KNET_TCP_INFO tcp;
+    if (!knet_eth_parse(frame, len, &eth) || eth.EtherType != KNET_ETHERTYPE_IPV4)
+        return;
+    if (!knet_ipv4_parse(frame + eth.PayloadOffset, eth.PayloadLen, &ip) || ip.Protocol != KNET_IP_PROTO_TCP)
+        return;
+    const uint8_t *l4 = frame + eth.PayloadOffset + ip.HeaderLen;
+    if (!knet_tcp_parse(ip.SrcIp, ip.DstIp, l4, ip.PayloadLen, &tcp))
+        return;
+    if ((tcp.Flags & KNET_TCP_SYN) != 0U) {
+        zwnd_peer_seq += 0x10000U;
+        last_client_port = tcp.SrcPort;
+        last_client_seq_after_syn = tcp.Seq + 1U;
+        push_tcp_frame_wnd(
+            GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+            zwnd_peer_seq, tcp.Seq + 1U, KNET_TCP_SYN | KNET_TCP_ACK, 4096U, NULL, 0U
+        );
+        return;
+    }
+    if (tcp.PayloadLen > 0U) {
+        if (zwnd_probe_len == 0U) {
+            zwnd_probe_len = tcp.PayloadLen;
+            // Reopen peer window to 4096 bytes after receiving the 1-byte probe.
+            push_tcp_frame_wnd(
+                GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+                zwnd_peer_seq + 1U, tcp.Seq + tcp.PayloadLen, KNET_TCP_ACK, 4096U, NULL, 0U
+            );
+            zwnd_total_acked += tcp.PayloadLen;
+        } else {
+            push_tcp_frame_wnd(
+                GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+                zwnd_peer_seq + 1U, tcp.Seq + tcp.PayloadLen, KNET_TCP_ACK, 4096U, NULL, 0U
+            );
+            zwnd_total_acked += tcp.PayloadLen;
+        }
+    }
+}
+
 int main(void)
 {
     CHECK(kernel_heap_init(&test_heap, heap_arena, 160U));
@@ -602,6 +724,71 @@ int main(void)
     uint32_t rst_before = rst_tx_seen;
     CHECK(kernel_net_tcp_close(88ULL, hconc) == KERNEL_NET_OK);
     CHECK(rst_tx_seen == rst_before + 1U);
+
+    // 9. Out-of-order RX reassembly + partial overlap + out-of-order FIN + zero heap leak.
+    KERNEL_HEAP_STATS before_ooo = kernel_heap_stats(&test_heap);
+    mock_nic.OnTx = tcp_on_tx;
+    int hooo = kernel_net_tcp_open(99ULL, IP4(93, 184, 216, 34), 80U, 100U);
+    CHECK(hooo >= 1);
+    uint32_t ooo_base = tcp_peer_seq + 1U;
+    // Deliver seg #2 ("WORLD") and seg #3 ("!END"+FIN) before seg #1, plus overlapping "LO" at +3.
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        ooo_base + 5U, last_client_seq_after_syn, KNET_TCP_PSH | KNET_TCP_ACK, (const uint8_t *)"WORLD", 5U
+    );
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        ooo_base + 10U, last_client_seq_after_syn, KNET_TCP_FIN | KNET_TCP_ACK, (const uint8_t *)"!END", 4U
+    );
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        ooo_base + 3U, last_client_seq_after_syn, KNET_TCP_ACK, (const uint8_t *)"LOW", 3U
+    );
+    kernel_net_poll();
+    // Now deliver missing head ("HEL") -> full stream reassembles and OOO FIN closes peer side.
+    push_tcp_frame(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        ooo_base, last_client_seq_after_syn, KNET_TCP_PSH | KNET_TCP_ACK, (const uint8_t *)"HEL", 3U
+    );
+    uint8_t reassembled[32] = {0};
+    CHECK(kernel_net_tcp_recv(99ULL, hooo, reassembled, sizeof(reassembled), 100U) == 14);
+    CHECK(memcmp(reassembled, "HELLOWORLD!END", 14) == 0);
+    // Peer FIN was delivered out-of-order and must now yield clean EOF (0).
+    CHECK(kernel_net_tcp_recv(99ULL, hooo, reassembled, sizeof(reassembled), 100U) == 0);
+    CHECK(kernel_net_tcp_close(99ULL, hooo) == KERNEL_NET_OK);
+    KERNEL_HEAP_STATS after_ooo = kernel_heap_stats(&test_heap);
+    CHECK(after_ooo.FreePages == before_ooo.FreePages);
+    CHECK(after_ooo.Objects == before_ooo.Objects);
+
+    // 10. RFC 5681 Fast Retransmit on 3 duplicate ACKs.
+    mock_nic.OnTx = fast_retx_on_tx;
+    fast_retx_dropped_seq = 0U;
+    fast_retx_seen = 0U;
+    fast_retx_data_tx = 0U;
+    int hfr = kernel_net_tcp_open(101ULL, IP4(93, 184, 216, 34), 80U, 100U);
+    CHECK(hfr >= 1);
+    static uint8_t fr_payload[2800];
+    memset(fr_payload, 0x3C, sizeof(fr_payload));
+    CHECK(kernel_net_tcp_send(101ULL, hfr, fr_payload, sizeof(fr_payload), 100U) == 2800);
+    CHECK(fast_retx_seen == 1U);
+    kernel_net_close_owned(101ULL);
+
+    // 11. Zero-window probe (1 byte only) followed by window reopen.
+    mock_nic.OnTx = zwnd_on_tx;
+    zwnd_probe_len = 0U;
+    zwnd_total_acked = 0U;
+    int hzw = kernel_net_tcp_open(102ULL, IP4(93, 184, 216, 34), 80U, 100U);
+    CHECK(hzw >= 1);
+    // Peer shrinks window to 0 before client sends.
+    push_tcp_frame_wnd(
+        GW_MAC, IP4(93, 184, 216, 34), IP4(10, 0, 2, 15), 80U, last_client_port,
+        zwnd_peer_seq + 1U, last_client_seq_after_syn, KNET_TCP_ACK, 0U, NULL, 0U
+    );
+    kernel_net_poll();
+    CHECK(kernel_net_tcp_send(102ULL, hzw, (const uint8_t *)"ABCDEF", 6U, 100U) == 6);
+    CHECK(zwnd_probe_len == 1U);
+    CHECK(zwnd_total_acked == 6U);
+    kernel_net_close_owned(102ULL);
 
     printf("PASS net_host\n");
     return 0;

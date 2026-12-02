@@ -106,9 +106,108 @@ static void tcp_close_slot_locked_private(uint32_t slot, uint64_t owner_pid, uin
     KERNEL_HEAP *heap = knet_state.Heap;
     if (heap && c->RxBuf)
         (void)kernel_heap_free(heap, c->RxBuf);
+    if (heap && c->RxOooBuf)
+        (void)kernel_heap_free(heap, c->RxOooBuf);
     c->RxBuf = NULL;
+    c->RxOooBuf = NULL;
+    c->RxOooCount = 0U;
+    c->FinPending = 0U;
     c->OwnerPid = 0ULL;
     c->State = KNET_TCP_CLOSED;
+}
+
+// ====== tcp_ooo_clear_range_private ======
+
+static void tcp_ooo_clear_range_private(KNET_TCP_CONN *c, uint32_t start_seq, uint32_t len)
+{
+    if (!c->RxOooBuf || !c->RxOooCount || !len)
+        return;
+    uint8_t *bitmap = c->RxOooBuf + KNET_TCP_RX_CAP;
+    for (uint32_t k = 0U; k < len && c->RxOooCount > 0U; ++k) {
+        uint32_t idx = (start_seq + k) & KNET_TCP_RX_MASK;
+        uint8_t mask = (uint8_t)(1U << (idx & 7U));
+        if ((bitmap[idx >> 3] & mask) != 0U) {
+            bitmap[idx >> 3] &= (uint8_t)(~mask);
+            --c->RxOooCount;
+        }
+    }
+}
+
+// ====== tcp_ooo_drain_private ======
+
+static void tcp_ooo_drain_private(KNET_TCP_CONN *c)
+{
+    if (!c->RxBuf || !c->RxOooBuf || !c->RxOooCount)
+        return;
+    uint8_t *bitmap = c->RxOooBuf + KNET_TCP_RX_CAP;
+    while (c->RxOooCount > 0U && c->RxCount < KNET_TCP_RX_CAP) {
+        uint32_t idx = c->RcvNxt & KNET_TCP_RX_MASK;
+        uint8_t mask = (uint8_t)(1U << (idx & 7U));
+        if ((bitmap[idx >> 3] & mask) == 0U)
+            break;
+        c->RxBuf[c->RxTail] = c->RxOooBuf[idx];
+        c->RxTail = (c->RxTail + 1U) & KNET_TCP_RX_MASK;
+        ++c->RxCount;
+        ++c->RcvNxt;
+        bitmap[idx >> 3] &= (uint8_t)(~mask);
+        --c->RxOooCount;
+    }
+}
+
+// ====== tcp_ooo_store_private ======
+
+static void tcp_ooo_store_private(KNET_TCP_CONN *c, uint32_t seq, const uint8_t *pay, uint32_t len)
+{
+    if (!len || !knet_state.Heap)
+        return;
+    if (!c->RxOooBuf) {
+        size_t bytes = KNET_TCP_RX_CAP + KNET_TCP_OOO_BITMAP;
+        uint8_t *buf = (uint8_t *)kernel_heap_alloc(knet_state.Heap, bytes, 16U);
+        if (!buf)
+            return;
+        for (size_t i = 0; i < bytes; ++i)
+            buf[i] = 0U;
+        c->RxOooBuf = buf;
+        c->RxOooCount = 0U;
+    }
+    uint8_t *bitmap = c->RxOooBuf + KNET_TCP_RX_CAP;
+    for (uint32_t k = 0U; k < len; ++k) {
+        uint32_t idx = (seq + k) & KNET_TCP_RX_MASK;
+        uint8_t mask = (uint8_t)(1U << (idx & 7U));
+        c->RxOooBuf[idx] = pay[k];
+        if ((bitmap[idx >> 3] & mask) == 0U) {
+            bitmap[idx >> 3] |= mask;
+            ++c->RxOooCount;
+        }
+    }
+}
+
+// ====== tcp_rtt_update_private ======
+
+// RFC 6298 §2: smoothed RTT, RTT variance and clamped RTO calculation.
+static void tcp_rtt_update_private(KNET_TCP_CONN *c, uint32_t sample_ms)
+{
+    if (sample_ms == 0U)
+        sample_ms = 1U;
+    if (c->SrttMs == 0U) {
+        c->SrttMs = sample_ms;
+        c->RttvarMs = sample_ms / 2U;
+        if (c->RttvarMs == 0U)
+            c->RttvarMs = 1U;
+    } else {
+        uint32_t delta = sample_ms > c->SrttMs ? (sample_ms - c->SrttMs) : (c->SrttMs - sample_ms);
+        c->RttvarMs = (3U * c->RttvarMs + delta) / 4U;
+        c->SrttMs = (7U * c->SrttMs + sample_ms) / 8U;
+    }
+    uint32_t k_var = 4U * c->RttvarMs;
+    if (k_var < 50U)
+        k_var = 50U;
+    uint32_t rto = c->SrttMs + k_var;
+    if (rto < KNET_TCP_RTO_MIN_MS)
+        rto = KNET_TCP_RTO_MIN_MS;
+    if (rto > KNET_TCP_RTO_MAX_MS)
+        rto = KNET_TCP_RTO_MAX_MS;
+    c->RtoMs = rto;
 }
 
 // ====== knet_tcp_handle_segment_internal ======
@@ -136,14 +235,11 @@ void knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l
                 // RFC 5961 §3.2: in-window non-exact RST triggers a Challenge ACK; out-of-window RST is dropped.
                 uint32_t rcv_wnd = KNET_TCP_RX_CAP - c->RxCount;
                 if (rcv_wnd > 0U && (uint32_t)(tcp.Seq - c->RcvNxt) < rcv_wnd) {
-                    uint8_t ack_seg[20];
-                    uint32_t alen = knet_tcp_build(
-                        ack_seg, sizeof(ack_seg), knet_state.Ip, c->RemoteIp,
+                    (void)knet_send_tcp_segment_internal(
+                        c->RemoteMac, knet_state.Ip, c->RemoteIp,
                         c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
                         KNET_TCP_ACK, (uint16_t)rcv_wnd, NULL, 0U
                     );
-                    if (alen)
-                        (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, ack_seg, alen);
                 }
             }
             return;
@@ -155,57 +251,101 @@ void knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l
                 c->RcvNxt = tcp.Seq + 1U;
                 c->PeerWindow = tcp.Window ? tcp.Window : KNET_TCP_MSS;
                 c->State = KNET_TCP_ESTABLISHED;
-                uint8_t ack_seg[20];
-                uint32_t alen = knet_tcp_build(
-                    ack_seg, sizeof(ack_seg), knet_state.Ip, c->RemoteIp,
+                (void)knet_send_tcp_segment_internal(
+                    c->RemoteMac, knet_state.Ip, c->RemoteIp,
                     c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
                     KNET_TCP_ACK, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount), NULL, 0U
                 );
-                if (alen)
-                    (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, ack_seg, alen);
             }
             return;
         }
 
         if ((tcp.Flags & KNET_TCP_ACK) != 0U) {
-            if ((int32_t)(tcp.Ack - c->SndUna) > 0 && (int32_t)(c->SndNxt - tcp.Ack) >= 0)
+            if ((int32_t)(tcp.Ack - c->SndUna) > 0 && (int32_t)(c->SndNxt - tcp.Ack) >= 0) {
                 c->SndUna = tcp.Ack;
+                c->DupAckCount = 0U;
+            } else if (tcp.Ack == c->SndUna &&
+                (int32_t)(c->SndNxt - c->SndUna) > 0 &&
+                tcp.PayloadLen == 0U &&
+                (tcp.Flags & KNET_TCP_FIN) == 0U &&
+                tcp.Window == c->PeerWindow) {
+                ++c->DupAckCount;
+            }
             c->PeerWindow = tcp.Window;
         }
 
         int need_ack = 0;
         if (tcp.PayloadLen > 0U && c->RxBuf) {
-            if (tcp.Seq == c->RcvNxt) {
-                const uint8_t *pay = l4 + tcp.HeaderLen;
-                uint32_t space = KNET_TCP_RX_CAP - c->RxCount;
-                uint32_t take = tcp.PayloadLen < space ? tcp.PayloadLen : space;
-                for (uint32_t k = 0; k < take; ++k) {
-                    c->RxBuf[c->RxTail] = pay[k];
-                    c->RxTail = (c->RxTail + 1U) % KNET_TCP_RX_CAP;
+            const uint8_t *pay = l4 + tcp.HeaderLen;
+            uint32_t plen = tcp.PayloadLen;
+            uint32_t seg_seq = tcp.Seq;
+            int32_t rel = (int32_t)(seg_seq - c->RcvNxt);
+
+            if (rel < 0) {
+                uint32_t trim = (uint32_t)(-rel);
+                if (trim >= plen) {
+                    plen = 0U;
+                    need_ack = 1;
+                } else {
+                    pay += trim;
+                    plen -= trim;
+                    seg_seq += trim;
+                    rel = 0;
                 }
-                c->RxCount += take;
-                c->RcvNxt += take;
-                // Always ACK (including zero-window advertisement when space == 0).
+            }
+
+            if (plen > 0U) {
+                uint32_t space = KNET_TCP_RX_CAP - c->RxCount;
+                if (rel == 0) {
+                    uint32_t take = plen < space ? plen : space;
+                    tcp_ooo_clear_range_private(c, seg_seq, take);
+                    for (uint32_t k = 0; k < take; ++k) {
+                        c->RxBuf[c->RxTail] = pay[k];
+                        c->RxTail = (c->RxTail + 1U) & KNET_TCP_RX_MASK;
+                    }
+                    c->RxCount += take;
+                    c->RcvNxt += take;
+                    tcp_ooo_drain_private(c);
+                    // Always ACK (including zero-window advertisement when space == 0).
+                    need_ack = 1;
+                } else {
+                    // RFC 9293 §3.10.7.4: buffer in-window out-of-order segment and send immediate dup-ACK.
+                    uint32_t urel = (uint32_t)rel;
+                    if (urel < space) {
+                        uint32_t max_store = space - urel;
+                        uint32_t take = plen < max_store ? plen : max_store;
+                        tcp_ooo_store_private(c, seg_seq, pay, take);
+                    }
+                    need_ack = 1;
+                }
+            }
+        }
+        if ((tcp.Flags & KNET_TCP_FIN) != 0U) {
+            uint32_t fin_seq = tcp.Seq + tcp.PayloadLen;
+            if (fin_seq == c->RcvNxt) {
+                c->RcvNxt += 1U;
+                c->State = KNET_TCP_PEER_CLOSED;
+                c->FinPending = 0U;
                 need_ack = 1;
-            } else {
-                // RFC 9293 §3.10.7.4: out-of-order or duplicate segment triggers immediate dup-ACK.
+            } else if ((int32_t)(fin_seq - c->RcvNxt) > 0 &&
+                (uint32_t)(fin_seq - c->RcvNxt) <= KNET_TCP_RX_CAP) {
+                c->FinPending = 1U;
+                c->FinSeq = fin_seq;
                 need_ack = 1;
             }
         }
-        if ((tcp.Flags & KNET_TCP_FIN) != 0U && tcp.Seq + tcp.PayloadLen == c->RcvNxt) {
+        if (c->FinPending && c->RcvNxt == c->FinSeq && c->State == KNET_TCP_ESTABLISHED) {
             c->RcvNxt += 1U;
             c->State = KNET_TCP_PEER_CLOSED;
+            c->FinPending = 0U;
             need_ack = 1;
         }
         if (need_ack) {
-            uint8_t ack_seg[20];
-            uint32_t alen = knet_tcp_build(
-                ack_seg, sizeof(ack_seg), knet_state.Ip, c->RemoteIp,
+            (void)knet_send_tcp_segment_internal(
+                c->RemoteMac, knet_state.Ip, c->RemoteIp,
                 c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
                 KNET_TCP_ACK, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount), NULL, 0U
             );
-            if (alen)
-                (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, ack_seg, alen);
         }
         return;
     }
@@ -284,6 +424,7 @@ int kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, 
     c->SndUna = isn;
     c->SndNxt = c->SndUna + 1U;
     c->RxBuf = rx_buf;
+    c->RtoMs = KNET_TCP_RTO_INIT_MS;
 
     uint8_t syn_seg[20];
     uint32_t slen = knet_tcp_build(
@@ -381,10 +522,11 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
     uint32_t base_seq = c->SndNxt;
     uint32_t acked_bytes = 0U;
     uint32_t next_send = 0U;
-    uint32_t limit = knet_ticks_for_ms_internal(timeout_ms ? timeout_ms : 3000U);
-    uint32_t step_limit = limit / 2U;
-    if (!step_limit)
-        step_limit = 1U;
+    uint32_t timeout_eff = timeout_ms ? timeout_ms : 3000U;
+    uint32_t limit = knet_ticks_for_ms_internal(timeout_eff);
+    uint32_t rto_ms = c->RtoMs ? c->RtoMs : KNET_TCP_RTO_INIT_MS;
+    if (rto_ms > timeout_eff)
+        rto_ms = timeout_eff;
     uint32_t total_start = 0U;
     uint32_t retrans_start = 0U;
     if (knet_state.HasClock) {
@@ -393,6 +535,10 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
     }
     uint32_t retransmits = 0U;
     uint32_t wait_spins = 0U;
+    int rtt_tracking = 0;
+    uint32_t rtt_seq = 0U;
+    uint32_t rtt_start = 0U;
+    c->DupAckCount = 0U;
 
     while (acked_bytes < len) {
         c = tcp_lookup_slot_locked_private(slot, owner_pid, gen);
@@ -400,7 +546,8 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
             knet_leave_internal();
             return acked_bytes ? (int)acked_bytes : KERNEL_NET_ERR_IO;
         }
-        uint32_t wnd = c->PeerWindow ? (uint32_t)c->PeerWindow : KNET_TCP_MSS;
+        int zero_wnd = (c->PeerWindow == 0U);
+        uint32_t wnd = zero_wnd ? 1U : (uint32_t)c->PeerWindow;
         if (wnd > KNET_TCP_MAX_WINDOW)
             wnd = KNET_TCP_MAX_WINDOW;
 
@@ -412,21 +559,24 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
             if (chunk > avail)
                 chunk = avail;
             uint8_t flags = KNET_TCP_ACK;
-            if (next_send + chunk == len || (next_send + chunk - acked_bytes) >= wnd)
+            if (!zero_wnd && (next_send + chunk == len || (next_send + chunk - acked_bytes) >= wnd))
                 flags |= KNET_TCP_PSH;
 
-            uint8_t seg[1440];
-            uint32_t slen = knet_tcp_build(
-                seg, sizeof(seg), knet_state.Ip, c->RemoteIp,
+            int send_rc = knet_send_tcp_segment_internal(
+                c->RemoteMac, knet_state.Ip, c->RemoteIp,
                 c->LocalPort, c->RemotePort, base_seq + next_send, c->RcvNxt,
                 flags, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount),
                 data + next_send, chunk
             );
-            if (!slen) {
+            if (send_rc == KERNEL_NET_ERR_PARAM) {
                 knet_leave_internal();
                 return KERNEL_NET_ERR_PARAM;
             }
-            (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, seg, slen);
+            if (knet_state.HasClock && !rtt_tracking && retransmits == 0U && !zero_wnd) {
+                rtt_tracking = 1;
+                rtt_seq = base_seq + next_send + chunk;
+                (void)kernel_clock_now(&knet_state.Clock, &rtt_start);
+            }
             next_send += chunk;
             if ((int32_t)((base_seq + next_send) - c->SndNxt) > 0)
                 c->SndNxt = base_seq + next_send;
@@ -443,9 +593,18 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
             if (now_acked > len)
                 now_acked = len;
             if (now_acked > acked_bytes) {
+                if (knet_state.HasClock && rtt_tracking && (int32_t)(c->SndUna - rtt_seq) >= 0) {
+                    uint32_t elapsed_ticks = kernel_clock_elapsed(&knet_state.Clock, rtt_start);
+                    uint32_t hz = knet_state.Clock.Hz ? knet_state.Clock.Hz : 1000U;
+                    uint32_t sample_ms = (uint32_t)(((uint64_t)elapsed_ticks * 1000ULL) / (uint64_t)hz);
+                    tcp_rtt_update_private(c, sample_ms);
+                    rto_ms = c->RtoMs;
+                    rtt_tracking = 0;
+                }
                 acked_bytes = now_acked;
                 retransmits = 0U;
                 wait_spins = 0U;
+                c->DupAckCount = 0U;
                 if (knet_state.HasClock)
                     (void)kernel_clock_now(&knet_state.Clock, &retrans_start);
                 if (acked_bytes >= len)
@@ -457,12 +616,39 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
             knet_leave_internal();
             return acked_bytes ? (int)acked_bytes : KERNEL_NET_ERR_IO;
         }
-        if (knet_wait_expired_internal(retrans_start, step_limit, wait_spins, 250000U)) {
+        // RFC 5681 §3.2: Fast Retransmit on 3 duplicate ACKs while data is in flight.
+        if (c->DupAckCount >= 3U && next_send > acked_bytes) {
+            c->DupAckCount = 0U;
+            rtt_tracking = 0;
+            uint32_t rem = len - acked_bytes;
+            uint32_t chunk = rem > KNET_TCP_MSS ? KNET_TCP_MSS : rem;
+            (void)knet_send_tcp_segment_internal(
+                c->RemoteMac, knet_state.Ip, c->RemoteIp,
+                c->LocalPort, c->RemotePort, base_seq + acked_bytes, c->RcvNxt,
+                KNET_TCP_ACK | KNET_TCP_PSH, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount),
+                data + acked_bytes, chunk
+            );
+            wait_spins = 0U;
+            if (knet_state.HasClock)
+                (void)kernel_clock_now(&knet_state.Clock, &retrans_start);
+            continue;
+        }
+        uint32_t rto_ticks = knet_ticks_for_ms_internal(rto_ms);
+        if (!rto_ticks)
+            rto_ticks = 1U;
+        if (knet_wait_expired_internal(retrans_start, rto_ticks, wait_spins, 250000U)) {
             ++retransmits;
-            if (retransmits >= 2U ||
+            rtt_tracking = 0;
+            if (retransmits > KNET_TCP_MAX_RETRANS ||
                 (knet_state.HasClock && kernel_clock_elapsed(&knet_state.Clock, total_start) >= limit)) {
                 knet_leave_internal();
                 return KERNEL_NET_ERR_TIMEOUT;
+            }
+            if (!zero_wnd) {
+                rto_ms *= 2U;
+                if (rto_ms > KNET_TCP_RTO_MAX_MS)
+                    rto_ms = KNET_TCP_RTO_MAX_MS;
+                c->RtoMs = rto_ms;
             }
             next_send = acked_bytes;
             wait_spins = 0U;
@@ -518,12 +704,29 @@ int kernel_net_tcp_recv(uint64_t owner_pid, int handle, uint8_t *out, uint32_t c
             return KERNEL_NET_ERR_IO;
         }
         if (c->RxCount > 0U) {
+            uint32_t old_space = KNET_TCP_RX_CAP - c->RxCount;
             uint32_t take = c->RxCount < cap ? c->RxCount : cap;
             for (uint32_t i = 0; i < take; ++i) {
                 out[i] = c->RxBuf[c->RxHead];
-                c->RxHead = (c->RxHead + 1U) % KNET_TCP_RX_CAP;
+                c->RxHead = (c->RxHead + 1U) & KNET_TCP_RX_MASK;
             }
             c->RxCount -= take;
+            uint32_t prev_rcv_nxt = c->RcvNxt;
+            tcp_ooo_drain_private(c);
+            if (c->FinPending && c->RcvNxt == c->FinSeq && c->State == KNET_TCP_ESTABLISHED) {
+                c->RcvNxt += 1U;
+                c->State = KNET_TCP_PEER_CLOSED;
+                c->FinPending = 0U;
+            }
+            uint32_t new_space = KNET_TCP_RX_CAP - c->RxCount;
+            if (c->RcvNxt != prev_rcv_nxt ||
+                (c->State == KNET_TCP_ESTABLISHED && old_space < KNET_TCP_MSS && new_space >= KNET_TCP_MSS)) {
+                (void)knet_send_tcp_segment_internal(
+                    c->RemoteMac, knet_state.Ip, c->RemoteIp,
+                    c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
+                    KNET_TCP_ACK, (uint16_t)new_space, NULL, 0U
+                );
+            }
             knet_leave_internal();
             return (int)take;
         }
