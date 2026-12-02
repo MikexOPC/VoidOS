@@ -1,0 +1,31 @@
+ENTRY(_start)
+
+PHDRS
+{
+    text PT_LOAD FLAGS(5);
+    rodata PT_LOAD FLAGS(4);
+    data PT_LOAD FLAGS(6);
+    dynamic PT_DYNAMIC FLAGS(6);
+}
+
+SECTIONS
+{
+    . = 0x1000;
+    .text : ALIGN(4096) { *(.text._start) *(.text .text.*) } :text
+    . = ALIGN(4096);
+    .rodata : ALIGN(4096) { *(.rodata .rodata.*) } :rodata
+    .rela.dyn : { *(.rela.dyn) } :rodata
+    .dynsym : { *(.dynsym) } :rodata
+    .dynstr : { *(.dynstr) } :rodata
+    .hash : { *(.hash) } :rodata
+    .gnu.hash : { *(.gnu.hash) } :rodata
+    . = ALIGN(4096);
+    .data : ALIGN(4096) {
+        *(.got .got.* .got.plt)
+        *(.data.rel.ro .data.rel.ro.*)
+        *(.data .data.*)
+    } :data
+    .dynamic : { *(.dynamic) } :data :dynamic
+    .bss : { *(.bss .bss.*) } :data
+    /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) *(.interp) }
+}

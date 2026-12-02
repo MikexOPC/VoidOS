@@ -12,7 +12,7 @@ typedef struct {
     _Alignas(16) BOOT_U64 Frame[X86_PROCESS_FRAME_WORDS];
     KERNEL_PHYSICAL_LEASE Lease;
     BOOT_U64 KernelRoot, ImageEntry, WindowEntry;
-    BOOT_U64 Entry, RemainingIrqs, Written;
+    BOOT_U64 Entry, StackTop, RemainingIrqs, Written;
     BOOT_U64 KernelStackBase, SyscallResumeRsp;
     BOOT_U32 RemainingTicks, Yields, Waiting;
     BOOT_U32 SyscallSuspended, SyscallPreempts;

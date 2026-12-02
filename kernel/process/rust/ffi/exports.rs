@@ -1,4 +1,4 @@
-use crate::plan::{build, build_with_limit, ProcessPlan};
+use crate::plan::{build, build_with_limit, build_with_limit_aslr, ProcessPlan};
 use crate::rules;
 use core::slice;
 
@@ -36,6 +36,29 @@ pub unsafe extern "C" fn x86_process_plan_budgeted(
     let image = unsafe { slice::from_raw_parts(bytes, length as usize) };
     let output = unsafe { &mut *plan };
     match build_with_limit(image, max_pages, output) {
+        Ok(()) => 0,
+        Err(code) => code,
+    }
+}
+
+// ====== x86_process_plan_budgeted_aslr ======
+
+/// # Safety
+/// `bytes` must be readable for `length` bytes and `plan` writable for one `ProcessPlan`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn x86_process_plan_budgeted_aslr(
+    bytes: *const u8,
+    length: u64,
+    max_pages: u64,
+    random_seed: u64,
+    plan: *mut ProcessPlan,
+) -> u32 {
+    if bytes.is_null() || plan.is_null() {
+        return 200;
+    }
+    let image = unsafe { slice::from_raw_parts(bytes, length as usize) };
+    let output = unsafe { &mut *plan };
+    match build_with_limit_aslr(image, max_pages, random_seed, output) {
         Ok(()) => 0,
         Err(code) => code,
     }

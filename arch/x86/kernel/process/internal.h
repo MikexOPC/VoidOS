@@ -23,9 +23,12 @@
 #define PTE_NX (1ULL << 63)
 #define PTE_ADDRESS 0x000ffffffffff000ULL
 #define PAGE_BYTES 4096ULL
-#define TABLE_PAGES 11U
+#define TABLE_PAGES 12U
+#define STACK_PT_PAGE 11U
 #define USER_PT_COUNT 8U
 #define STACK_PAGES 16U
+#define STACK_PD_START 16U
+#define STACK_PD_END 128U
 #define STACK_BASE 0x13f0000ULL
 #define STACK_TOP 0x1400000ULL
 #define IMAGE_BASE 0x400000ULL
@@ -184,7 +187,10 @@ _Static_assert(sizeof(X86_WAIT_STATUS) == 24U, "X86_WAIT_STATUS ABI size");
 #define K6_NEGATIVE(number) 0
 #endif
 
-typedef struct { BOOT_U64 Entry, Count; struct { BOOT_U64 Virt, FileOffset, FileBytes, Flags; } Pages[MAX_IMAGE_PAGES]; } PROCESS_PLAN;
+typedef struct {
+    BOOT_U64 Entry, Count, Slide, RelaFileOffset, RelaCount;
+    struct { BOOT_U64 Virt, FileOffset, FileBytes, Flags; } Pages[MAX_IMAGE_PAGES];
+} PROCESS_PLAN;
 
 extern const BOOT_U64 x86_process_fault_targets[32];
 extern const unsigned char x86_process_copy_first[], x86_process_copy_last[], x86_process_copy_fixup[];
@@ -223,6 +229,8 @@ void x86_process_on_preempt_tick(const X86_IRQ_FRAME *frame);
 BOOT_U32 x86_process_plan(const unsigned char *bytes, BOOT_U64 length, PROCESS_PLAN *plan);
 BOOT_U32 x86_process_plan_budgeted(const unsigned char *bytes, BOOT_U64 length,
     BOOT_U64 max_pages, PROCESS_PLAN *plan);
+BOOT_U32 x86_process_plan_budgeted_aslr(const unsigned char *bytes, BOOT_U64 length,
+    BOOT_U64 max_pages, BOOT_U64 random_seed, PROCESS_PLAN *plan);
 BOOT_U32 x86_process_copy_range(BOOT_U64 pointer, BOOT_U64 length);
 BOOT_U32 x86_process_return_valid(BOOT_U64 rip, BOOT_U64 cs, BOOT_U64 flags, BOOT_U64 rsp, BOOT_U64 ss);
 BOOT_U32 x86_process_irq_frame_valid(BOOT_U64 rip, BOOT_U64 cs, BOOT_U64 flags, BOOT_U64 rsp, BOOT_U64 ss);

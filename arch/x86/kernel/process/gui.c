@@ -9,6 +9,7 @@
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/mm/physical/holdings.h"
 #include "kernel/diagnostics/log.h"
+#include "kernel/security/random.h"
 
 // User SHM virtual window: PD[128..511] = [0x10000000, 0x40000000) (768 MiB, 2 MiB-aligned slots).
 #define X86_GUI_PD_START       128U
@@ -503,6 +504,11 @@ static int map_shm_into_slot_private(uint64_t pid, X86_PROCESS_SLOT *slot,
     if (kernel_gui_shm_find_mapping(&x86_gui_state, pid, shm_id, NULL, NULL, NULL))
         return 0;
     uint32_t pd_count = (pages + 511U) / 512U;
+    uint32_t shm_slots = X86_GUI_PD_END - X86_GUI_PD_START;
+    uint64_t rnd = 0ULL;
+    (void)kernel_random_u64(&rnd);
+    uint32_t start_idx = (uint32_t)(rnd % (uint64_t)shm_slots);
+
     uint64_t saved_if = ks_irq_save();
     BOOT_U64 pd_entries[X86_GUI_PD_END - X86_GUI_PD_START];
     if (!x86_page_window_read_lease(process_rt.Window, &slot->Lease,
@@ -513,7 +519,7 @@ static int map_shm_into_slot_private(uint64_t pid, X86_PROCESS_SLOT *slot,
     }
     uint32_t found = X86_GUI_PD_END;
     uint32_t run = 0;
-    for (uint32_t idx = 0; idx < X86_GUI_PD_END - X86_GUI_PD_START; ++idx) {
+    for (uint32_t idx = start_idx; idx < shm_slots; ++idx) {
         if (pd_entries[idx] == 0) {
             if (++run == pd_count) {
                 found = X86_GUI_PD_START + idx + 1U - pd_count;
@@ -521,6 +527,22 @@ static int map_shm_into_slot_private(uint64_t pid, X86_PROCESS_SLOT *slot,
             }
         } else {
             run = 0;
+        }
+    }
+    if (found == X86_GUI_PD_END && start_idx > 0U) {
+        run = 0;
+        uint32_t wrap_end = start_idx + pd_count - 1U;
+        if (wrap_end > shm_slots)
+            wrap_end = shm_slots;
+        for (uint32_t idx = 0U; idx < wrap_end; ++idx) {
+            if (pd_entries[idx] == 0) {
+                if (++run == pd_count) {
+                    found = X86_GUI_PD_START + idx + 1U - pd_count;
+                    break;
+                }
+            } else {
+                run = 0;
+            }
         }
     }
     if (found == X86_GUI_PD_END) {

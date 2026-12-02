@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "arch/x86/mm/heap/binding.h"
+#include "kernel/security/random.h"
 
 // ====== advance ======
 
@@ -17,10 +18,78 @@ static int roots_stable(void)
     return root[SLOT_IMAGE] == process_rt.ExpectedImage && root[X86_LAYOUT_WINDOWS_SLOT] == process_rt.ExpectedWindows;
 }
 
+// ====== find_plan_page_private ======
+
+static int find_plan_page_private(const PROCESS_PLAN *plan, BOOT_U64 page_virt, BOOT_U64 *index_out)
+{
+    BOOT_U64 lo = 0ULL;
+    BOOT_U64 hi = plan->Count;
+    while (lo < hi) {
+        BOOT_U64 mid = lo + (hi - lo) / 2ULL;
+        BOOT_U64 v = plan->Pages[mid].Virt;
+        if (v == page_virt) {
+            *index_out = mid;
+            return 1;
+        }
+        if (v < page_virt)
+            lo = mid + 1ULL;
+        else
+            hi = mid;
+    }
+    return 0;
+}
+
+// ====== apply_pie_relocations_private ======
+
+static int apply_pie_relocations_private(
+    const X86_PROCESS_IMAGE *image,
+    const PROCESS_PLAN *plan,
+    const KERNEL_PHYSICAL_LEASE *lease_out
+)
+{
+    for (BOOT_U64 i = 0ULL; i < plan->RelaCount; ++i) {
+        BOOT_U64 off = plan->RelaFileOffset + i * 24ULL;
+        if (off + 24ULL > image->Length)
+            return 0;
+        const unsigned char *rec = image->Bytes + off;
+        BOOT_U64 r_offset = 0ULL;
+        BOOT_U64 r_addend_u = 0ULL;
+        for (BOOT_U32 b = 0U; b < 8U; ++b) {
+            r_offset |= ((BOOT_U64)rec[b]) << (b * 8U);
+            r_addend_u |= ((BOOT_U64)rec[16U + b]) << (b * 8U);
+        }
+        BOOT_U64 target_virt = r_offset + plan->Slide;
+        BOOT_U64 page_virt = target_virt & ~4095ULL;
+        BOOT_U64 in_page = target_virt & 4095ULL;
+        BOOT_U64 page_idx = 0ULL;
+        if (in_page > 4088ULL || !find_plan_page_private(plan, page_virt, &page_idx))
+            return 0;
+        if ((plan->Pages[page_idx].Flags & 1ULL) == 0ULL)
+            return 0;
+        BOOT_U64 value = plan->Slide + r_addend_u;
+        BOOT_U64 lease_page = TABLE_PAGES + page_idx;
+        if (!x86_page_window_write_lease(process_rt.Window, lease_out,
+                lease_page * PAGE_BYTES + in_page, &value, sizeof(value)))
+            return 0;
+    }
+    return 1;
+}
+
 // ====== map_image ======
 
-static int map_image(const X86_PROCESS_IMAGE *image, const PROCESS_PLAN *plan, KERNEL_PHYSICAL_LEASE *lease_out)
+static int map_image(const X86_PROCESS_IMAGE *image, const PROCESS_PLAN *plan,
+    KERNEL_PHYSICAL_LEASE *lease_out, BOOT_U64 *stack_top_out)
 {
+    uint64_t rnd = 0ULL;
+    (void)kernel_random_u64(&rnd);
+    BOOT_U32 stack_pd_count = STACK_PD_END - STACK_PD_START;
+    BOOT_U32 stack_pd = STACK_PD_START + (BOOT_U32)(rnd % (uint64_t)stack_pd_count);
+    BOOT_U32 max_page_slots = 512U - STACK_PAGES - 1U;
+    BOOT_U32 stack_page_off = 1U + (BOOT_U32)((rnd >> 16) % (uint64_t)max_page_slots);
+    BOOT_U64 subpage_jitter = ((rnd >> 32) & 0xFULL) * 16ULL;
+    BOOT_U64 stack_base = ((BOOT_U64)stack_pd * 0x200000ULL) + ((BOOT_U64)stack_page_off * PAGE_BYTES);
+    BOOT_U64 stack_top = stack_base + ((BOOT_U64)STACK_PAGES * PAGE_BYTES) - subpage_jitter;
+
     BOOT_U64 pages = TABLE_PAGES + plan->Count + STACK_PAGES;
     if (!x86_page_window_allocate_lease(process_rt.Window, pages, lease_out)) {
         return 0;
@@ -47,6 +116,9 @@ static int map_image(const X86_PROCESS_IMAGE *image, const PROCESS_PLAN *plan, K
         if (!x86_page_window_write_lease(process_rt.Window, lease_out,
             (1024ULL + 2ULL + pt_idx) * 8ULL, &entry, sizeof(entry))) goto fail;
     }
+    entry = (base + (BOOT_U64)STACK_PT_PAGE * PAGE_BYTES) | branch;
+    if (!x86_page_window_write_lease(process_rt.Window, lease_out,
+        (1024ULL + (BOOT_U64)stack_pd) * 8ULL, &entry, sizeof(entry))) goto fail;
     for (BOOT_U64 index = 0; index < plan->Count; ++index) {
         BOOT_U64 lease = TABLE_PAGES + index;
         BOOT_U64 flags = PTE_PRESENT | PTE_USER;
@@ -66,14 +138,19 @@ static int map_image(const X86_PROCESS_IMAGE *image, const PROCESS_PLAN *plan, K
             }
         }
     }
+    if (plan->RelaCount && !apply_pie_relocations_private(image, plan, lease_out)) {
+        goto fail;
+    }
     for (BOOT_U64 index = 0; index < STACK_PAGES; ++index) {
         BOOT_U64 lease = TABLE_PAGES + plan->Count + index;
         entry = (base + lease * PAGE_BYTES) | branch | PTE_NX;
+        BOOT_U64 pt_entry_offset = ((BOOT_U64)STACK_PT_PAGE * 512ULL + (BOOT_U64)stack_page_off + index) * 8ULL;
         if (!x86_page_window_write_lease(process_rt.Window, lease_out,
-                (BOOT_U64)PT_OFFSET(STACK_BASE + index * PAGE_BYTES) * 8ULL, &entry, sizeof(entry))) {
+                pt_entry_offset, &entry, sizeof(entry))) {
             goto fail;
         }
     }
+    if (stack_top_out) *stack_top_out = stack_top;
     return 1;
 fail:
     if (!x86_page_window_free_lease(process_rt.Window, lease_out)) {
@@ -127,14 +204,17 @@ int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
     process_rt.State = 0;
     advance(1);
     if (!kernel_physical_budget_read(process_rt.Window->Pool, &budget)) return 0;
-    BOOT_U32 rejected = x86_process_plan(image->Bytes, image->Length, &plan);
+    uint64_t pie_seed = 0ULL;
+    (void)kernel_random_u64(&pie_seed);
+    BOOT_U32 rejected = x86_process_plan_budgeted_aslr(image->Bytes, image->Length, MAX_IMAGE_PAGES, pie_seed, &plan);
     if (rejected) {
         result->Kind = X86_PROCESS_REJECTED;
         result->Code = rejected;
         advance(5);
         return kernel_physical_budget_matches(process_rt.Window->Pool, budget);
     }
-    if (!map_image(image, &plan, &process_rt.Held)) return 0;
+    BOOT_U64 stack_top = STACK_TOP;
+    if (!map_image(image, &plan, &process_rt.Held, &stack_top)) return 0;
     cpu->UserRoot = process_rt.Held.Base;
     advance(2);
     cpu->Current = result;
@@ -148,7 +228,7 @@ int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
 #ifdef KERNEL_TEST_K6_PROCESS
     if (process_probe_armed) process_probe_send();
 #endif
-    x86_process_enter(plan.Entry, STACK_TOP, 0);
+    x86_process_enter(plan.Entry, stack_top, 0);
     advance(4);
     turn_finish(cpu, result);
     if (!reap(cpu, &process_rt.Held) || !kernel_physical_budget_matches(process_rt.Window->Pool, budget)) {
@@ -165,13 +245,16 @@ int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_
 {
     static PROCESS_PLAN plan;
     X86_PROCESS_CPU *cpu = x86_process_cpu_current();
+    uint64_t pie_seed = 0ULL;
+    (void)kernel_random_u64(&pie_seed);
     if (!process_rt.Opened || !cpu || (cpu->Current && !cpu->InSyscall) || !slot || slot->Lease.Id || !image ||
         !max_image_pages || max_image_pages > MAX_IMAGE_PAGES || !cpu_budget_ms ||
-        x86_process_plan_budgeted(image->Bytes, image->Length, max_image_pages, &plan)) {
+        x86_process_plan_budgeted_aslr(image->Bytes, image->Length, max_image_pages, pie_seed, &plan)) {
         return 0;
     }
+    BOOT_U64 stack_top = STACK_TOP;
     BOOT_U32 ticks = kernel_clock_ms(cpu->BudgetClock, cpu_budget_ms);
-    if (ticks == UINT32_MAX || !map_image(image, &plan, &slot->Lease)) return 0;
+    if (ticks == UINT32_MAX || !map_image(image, &plan, &slot->Lease, &stack_top)) return 0;
     KERNEL_HEAP *heap = kernel_heap();
     void *kstack = heap ? kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16) : 0;
     if (kstack) {
@@ -187,6 +270,7 @@ int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_
     slot->ImageEntry = process_rt.ExpectedImage;
     slot->WindowEntry = process_rt.ExpectedWindows;
     slot->Entry = plan.Entry;
+    slot->StackTop = stack_top;
     slot->RemainingTicks = ticks;
     slot->RemainingIrqs = x86_process_budget_initial();
     return 1;
@@ -242,7 +326,7 @@ int x86_process_slot_step(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *result,
     if (!kernel_deadline_start(cpu->BudgetClock, slot->RemainingTicks, &cpu->BudgetDeadline)) process_die("PROCESS_CLOCK_FAILED");
     process_timer_arm();
     if (slot->Yields) x86_process_resume(slot->Frame);
-    else x86_process_enter(slot->Entry, STACK_TOP, endpoint);
+    else x86_process_enter(slot->Entry, slot->StackTop ? slot->StackTop : STACK_TOP, endpoint);
     BOOT_U32 elapsed = kernel_clock_elapsed(cpu->BudgetClock, cpu->BudgetDeadline.Start);
     cpu->YieldFrame = 0;
     cpu->IpcChannel = 0;
@@ -337,7 +421,7 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
     } else if (slot->Yields) {
         x86_process_resume(slot->Frame);
     } else {
-        x86_process_enter(slot->Entry, STACK_TOP, initial_arg);
+        x86_process_enter(slot->Entry, slot->StackTop ? slot->StackTop : STACK_TOP, initial_arg);
     }
     BOOT_U32 elapsed = kernel_clock_elapsed(cpu->BudgetClock, cpu->BudgetDeadline.Start);
     cpu->YieldFrame = 0;
