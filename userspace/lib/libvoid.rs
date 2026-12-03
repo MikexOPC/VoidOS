@@ -787,3 +787,261 @@ pub fn format_ipv4(ip: u32, buf: &mut [u8; 16]) -> &[u8] {
     }
     &buf[..pos]
 }
+
+// ====== ShmRing (anti-TOCTOU SPSC lock-free ring, ABI-compatible with lib/containers/shm_ring.h) ======
+
+pub const SHM_RING_MAGIC: u32 = 0x564F_5352;
+pub const SHM_RING_VERSION: u32 = 1;
+pub const SHM_RING_HEADER_BYTES: usize = 192;
+pub const SHM_RING_SLOT_HDR: usize = 8;
+pub const SHM_RING_MIN_SLOTS: u32 = 2;
+pub const SHM_RING_MAX_SLOTS: u32 = 1024;
+pub const SHM_RING_MIN_SLOT_SIZE: u32 = 16;
+pub const SHM_RING_MAX_SLOT_SIZE: u32 = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShmRingError {
+    Param,
+    Empty,
+    Full,
+    Small,
+    Corrupt,
+}
+
+#[repr(C, align(64))]
+pub struct ShmRingHeader {
+    pub magic: core::sync::atomic::AtomicU32,
+    pub version: u32,
+    pub slot_count: u32,
+    pub slot_size: u32,
+    pub flags: u32,
+    pub _pad0: [u32; 11],
+    pub head: core::sync::atomic::AtomicU32,
+    pub _pad1: [u32; 15],
+    pub tail: core::sync::atomic::AtomicU32,
+    pub _pad2: [u32; 15],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ShmRingHeader>() == SHM_RING_HEADER_BYTES);
+    assert!(core::mem::offset_of!(ShmRingHeader, head) == 64);
+    assert!(core::mem::offset_of!(ShmRingHeader, tail) == 128);
+};
+
+pub struct ShmRingView {
+    header: *mut ShmRingHeader,
+    data: *mut u8,
+    slot_count: u32,
+    slot_mask: u32,
+    slot_size: u32,
+    max_payload: u32,
+    local_index: u32,
+    is_producer: bool,
+}
+
+impl ShmRingView {
+    // ====== required_bytes ======
+
+    pub fn required_bytes(slot_count: u32, slot_size: u32) -> Option<usize> {
+        if !(SHM_RING_MIN_SLOTS..=SHM_RING_MAX_SLOTS).contains(&slot_count) {
+            return None;
+        }
+        if (slot_count & (slot_count - 1)) != 0 {
+            return None;
+        }
+        if !(SHM_RING_MIN_SLOT_SIZE..=SHM_RING_MAX_SLOT_SIZE).contains(&slot_size) {
+            return None;
+        }
+        if (slot_size & 7) != 0 {
+            return None;
+        }
+        let payload = (slot_count as usize).checked_mul(slot_size as usize)?;
+        SHM_RING_HEADER_BYTES.checked_add(payload)
+    }
+
+    // ====== init ======
+
+    /// # Safety
+    /// `base` must point to a writable, 64-byte-aligned region of at least `mapped_bytes` bytes.
+    pub unsafe fn init(
+        base: *mut u8,
+        mapped_bytes: usize,
+        slot_count: u32,
+        slot_size: u32,
+    ) -> Result<(), ShmRingError> {
+        if base.is_null() || ((base as usize) & 63) != 0 {
+            return Err(ShmRingError::Param);
+        }
+        let required = Self::required_bytes(slot_count, slot_size).ok_or(ShmRingError::Param)?;
+        if mapped_bytes < required {
+            return Err(ShmRingError::Param);
+        }
+        unsafe {
+            core::ptr::write_bytes(base, 0, required);
+            let hdr_ptr = base as *mut ShmRingHeader;
+            core::ptr::write_volatile(&raw mut (*hdr_ptr).version, SHM_RING_VERSION);
+            core::ptr::write_volatile(&raw mut (*hdr_ptr).slot_count, slot_count);
+            core::ptr::write_volatile(&raw mut (*hdr_ptr).slot_size, slot_size);
+            let hdr = &*(base as *const ShmRingHeader);
+            hdr.head.store(0, core::sync::atomic::Ordering::Relaxed);
+            hdr.tail.store(0, core::sync::atomic::Ordering::Relaxed);
+            hdr.magic.store(SHM_RING_MAGIC, core::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
+
+    // ====== attach ======
+
+    /// # Safety
+    /// `base` must point to a valid, 64-byte-aligned SHM region of at least `mapped_bytes` bytes
+    /// that outlives the returned `ShmRingView`.
+    pub unsafe fn attach(
+        base: *mut u8,
+        mapped_bytes: usize,
+        is_producer: bool,
+    ) -> Result<Self, ShmRingError> {
+        if base.is_null() || ((base as usize) & 63) != 0 || mapped_bytes < SHM_RING_HEADER_BYTES {
+            return Err(ShmRingError::Param);
+        }
+        let (slot_count, slot_size, local_index) = unsafe {
+            let hdr = &*(base as *const ShmRingHeader);
+            let magic = hdr.magic.load(core::sync::atomic::Ordering::Acquire);
+            let version = core::ptr::read_volatile(&hdr.version);
+            let sc = core::ptr::read_volatile(&hdr.slot_count);
+            let ss = core::ptr::read_volatile(&hdr.slot_size);
+            if magic != SHM_RING_MAGIC || version != SHM_RING_VERSION {
+                return Err(ShmRingError::Corrupt);
+            }
+            let required = Self::required_bytes(sc, ss).ok_or(ShmRingError::Corrupt)?;
+            if mapped_bytes < required {
+                return Err(ShmRingError::Corrupt);
+            }
+            let idx = if is_producer {
+                hdr.head.load(core::sync::atomic::Ordering::Acquire)
+            } else {
+                hdr.tail.load(core::sync::atomic::Ordering::Acquire)
+            };
+            (sc, ss, idx)
+        };
+        Ok(Self {
+            header: base as *mut ShmRingHeader,
+            data: unsafe { base.add(SHM_RING_HEADER_BYTES) },
+            slot_count,
+            slot_mask: slot_count - 1,
+            slot_size,
+            max_payload: slot_size - (SHM_RING_SLOT_HDR as u32),
+            local_index,
+            is_producer,
+        })
+    }
+
+    // ====== push ======
+
+    pub fn push(&mut self, payload: &[u8]) -> Result<bool, ShmRingError> {
+        if !self.is_producer || payload.len() > (self.max_payload as usize) {
+            return Err(ShmRingError::Param);
+        }
+        let head = self.local_index;
+        let tail = unsafe { (&*self.header).tail.load(core::sync::atomic::Ordering::Acquire) };
+        let used = head.wrapping_sub(tail);
+        if used >= self.slot_count {
+            return Err(ShmRingError::Full);
+        }
+        let slot_off = ((head & self.slot_mask) as usize) * (self.slot_size as usize);
+        unsafe {
+            let slot = self.data.add(slot_off);
+            core::ptr::write_volatile(slot as *mut u32, payload.len() as u32);
+            core::ptr::write_volatile((slot as *mut u32).add(1), head);
+            if !payload.is_empty() {
+                core::ptr::copy_nonoverlapping(
+                    payload.as_ptr(),
+                    slot.add(SHM_RING_SLOT_HDR),
+                    payload.len(),
+                );
+            }
+            let next_head = head.wrapping_add(1);
+            self.local_index = next_head;
+            (&*self.header).head.store(next_head, core::sync::atomic::Ordering::Release);
+        }
+        Ok(used == 0)
+    }
+
+    // ====== pop ======
+
+    pub fn pop(&mut self, out: &mut [u8]) -> Result<usize, ShmRingError> {
+        if self.is_producer {
+            return Err(ShmRingError::Param);
+        }
+        let tail = self.local_index;
+        let head = unsafe { (&*self.header).head.load(core::sync::atomic::Ordering::Acquire) };
+        let avail = head.wrapping_sub(tail);
+        if avail == 0 {
+            return Err(ShmRingError::Empty);
+        }
+        if avail > self.slot_count {
+            return Err(ShmRingError::Corrupt);
+        }
+        let slot_off = ((tail & self.slot_mask) as usize) * (self.slot_size as usize);
+        let len = unsafe {
+            let slot = self.data.add(slot_off);
+            let l = core::ptr::read_volatile(slot as *const u32);
+            if l > self.max_payload {
+                return Err(ShmRingError::Corrupt);
+            }
+            if (l as usize) > out.len() {
+                return Err(ShmRingError::Small);
+            }
+            if l > 0 {
+                core::ptr::copy_nonoverlapping(
+                    slot.add(SHM_RING_SLOT_HDR),
+                    out.as_mut_ptr(),
+                    l as usize,
+                );
+            }
+            let next_tail = tail.wrapping_add(1);
+            self.local_index = next_tail;
+            (&*self.header).tail.store(next_tail, core::sync::atomic::Ordering::Release);
+            l as usize
+        };
+        Ok(len)
+    }
+}
+
+#[cfg(test)]
+mod shm_ring_tests {
+    use super::*;
+
+    #[repr(C, align(64))]
+    struct AlignedBuf([u8; 4096]);
+
+    #[test]
+    fn roundtrip_and_hostile_tampering() {
+        let mut backing = AlignedBuf([0u8; 4096]);
+        let base = backing.0.as_mut_ptr();
+        unsafe {
+            assert_eq!(ShmRingView::init(base, 4096, 8, 64), Ok(()));
+            let mut prod = ShmRingView::attach(base, 4096, true).unwrap();
+            let mut cons = ShmRingView::attach(base, 4096, false).unwrap();
+
+            assert_eq!(prod.push(b"hello"), Ok(true));
+            assert_eq!(prod.push(b"world"), Ok(false));
+
+            // Hostile tampering of header geometry after attach must not affect private views.
+            let hdr_ptr = base as *mut ShmRingHeader;
+            core::ptr::write_volatile(&raw mut (*hdr_ptr).slot_count, 9999);
+            core::ptr::write_volatile(&raw mut (*hdr_ptr).slot_size, 0xFFFF_FFFF);
+            let hdr = &*(base as *const ShmRingHeader);
+
+            let mut out = [0u8; 64];
+            assert_eq!(cons.pop(&mut out), Ok(5));
+            assert_eq!(&out[..5], b"hello");
+            assert_eq!(cons.pop(&mut out), Ok(5));
+            assert_eq!(&out[..5], b"world");
+            assert_eq!(cons.pop(&mut out), Err(ShmRingError::Empty));
+
+            // Hostile producer pushes Head beyond SlotCount -> Corrupt.
+            hdr.head.store(100, core::sync::atomic::Ordering::Release);
+            assert_eq!(cons.pop(&mut out), Err(ShmRingError::Corrupt));
+        }
+    }
+}

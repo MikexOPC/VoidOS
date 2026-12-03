@@ -595,3 +595,12 @@ nvme_host = executable(
     include_directories: inc,
 )
 test('nvme_host', nvme_host, env: runtime)
+
+# ====== SHM SPSC ring ======
+
+shm_ring_host = executable(
+    'shm_ring_host',
+    'lib/containers/shm_ring_test.c',
+    include_directories: inc,
+)
+test('shm_ring_host', shm_ring_host, env: runtime)
