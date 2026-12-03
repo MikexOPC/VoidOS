@@ -90,6 +90,8 @@ int main(void)
 
     // 1. Boot check: essential subsystem fails once, single boot retry recovers it, seal blocks runtime registration.
     assert(integrity_init() == INTEGRITY_OK);
+    assert(integrity_set_canary(0ULL) == INTEGRITY_ERR_PARAM);
+    assert(integrity_set_canary(0xCAFEBABE12345678ULL) == INTEGRITY_OK);
     MOCK_SUBSYS heap_ok = { INTEGRITY_STATE_OK, 0U, 0U, 0U, 1 };
     MOCK_SUBSYS vfs_flaky = { INTEGRITY_STATE_FAILED, 42U, 0U, 0U, 1 };
     MOCK_SUBSYS net_bg = { INTEGRITY_STATE_OK, 0U, 0U, 0U, 1 };
@@ -100,8 +102,9 @@ int main(void)
     assert(integrity_register("net", INTEGRITY_PHASE_BACKGROUND, mock_check, mock_recover, &net_bg, &net_id) == INTEGRITY_OK);
     integrity_seal();
 
-    // Sealed registry must reject late registrations.
+    // Sealed registry must reject late registrations and canary changes.
     assert(integrity_register("late", INTEGRITY_PHASE_BACKGROUND, mock_check, NULL, &net_bg, NULL) == INTEGRITY_ERR_SEALED);
+    assert(integrity_set_canary(0x1111222233334444ULL) == INTEGRITY_ERR_SEALED);
 
     assert(integrity_run_boot_checks(100ULL) == 1);
     assert(vfs_flaky.Recovers == 1U);

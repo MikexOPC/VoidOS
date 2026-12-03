@@ -173,11 +173,38 @@ static uint32_t integrity_check_smp_private(void *ctx, uint32_t *err_out)
     return INTEGRITY_STATE_OK;
 }
 
+#ifdef KERNEL_USER_PROCESS
+// ====== integrity_check_bridge_private ======
+
+static uint32_t integrity_check_bridge_private(void *ctx, uint32_t *err_out)
+{
+    (void)ctx;
+    if (!x86_shell_bridge_healthy()) {
+        if (err_out) *err_out = 1U;
+        return INTEGRITY_STATE_FAILED;
+    }
+    return INTEGRITY_STATE_OK;
+}
+
+// ====== integrity_recover_bridge_private ======
+
+static int integrity_recover_bridge_private(void *ctx)
+{
+    (void)ctx;
+    return x86_shell_bridge_recover();
+}
+#endif
+
 // ====== integrity_boot_setup_private ======
 
 static int integrity_boot_setup_private(void)
 {
+    uint64_t canary = 0ULL;
     if (integrity_init() != INTEGRITY_OK)
+        return 0;
+    if (!kernel_random_u64(&canary) || canary == 0ULL)
+        return 0;
+    if (integrity_set_canary(canary) != INTEGRITY_OK)
         return 0;
     if (integrity_register("heap", INTEGRITY_PHASE_ESSENTIAL | INTEGRITY_PHASE_BACKGROUND,
             integrity_check_heap_private, NULL, NULL, NULL) != INTEGRITY_OK ||
@@ -188,6 +215,11 @@ static int integrity_boot_setup_private(void)
         integrity_register("smp", INTEGRITY_PHASE_BACKGROUND,
             integrity_check_smp_private, NULL, NULL, NULL) != INTEGRITY_OK)
         return 0;
+#ifdef KERNEL_USER_PROCESS
+    if (integrity_register("bridge", INTEGRITY_PHASE_BACKGROUND,
+            integrity_check_bridge_private, integrity_recover_bridge_private, NULL, NULL) != INTEGRITY_OK)
+        return 0;
+#endif
     integrity_seal();
     if (!integrity_run_boot_checks(x86_gui_uptime_now_ms()))
         return 0;

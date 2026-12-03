@@ -72,6 +72,19 @@ static KERNEL_EVENT_REPLY ap_wait_event_private(uint32_t reason, uint64_t token)
 }
 #endif
 
+// ====== bridge_sandbox_budget_private ======
+
+static KERNEL_PROCESS_BUDGET bridge_sandbox_budget_private(void)
+{
+    KERNEL_PROCESS_BUDGET limit = {
+        32U,
+        1U,
+        200U,
+        0U
+    };
+    return limit;
+}
+
 // ====== bridge_dispatch_private ======
 
 static void bridge_dispatch_private(void)
@@ -88,10 +101,12 @@ static void bridge_dispatch_private(void)
     int passed = kernel_ipc_send(table, KERNEL_PID_KERNEL, bridge_kernel_handle, request, 2, &wake_task) == 2;
     int renew = 1;
     if (passed) {
+        uint32_t steps = 0U;
         do {
             passed = x86_process_step(bridge_pid, renew, &state);
             renew = 0;
-        } while (passed && state == KERNEL_PROC_RUNNABLE);
+            ++steps;
+        } while (passed && state == KERNEL_PROC_RUNNABLE && steps < 16U);
     }
     passed = passed && state == KERNEL_PROC_BLOCKED &&
         kernel_ipc_peek(table, KERNEL_PID_KERNEL, bridge_kernel_handle, response, 2) == 2 &&
@@ -118,9 +133,20 @@ static void proc_spawn_private(void)
     for (uint32_t index = 0; index < 5U; ++index) proc_pids[index] = 0;
     for (uint32_t index = 0; index < 6U; ++index) proc_result[index] = 0;
     int ok = x86_process_manager_ready() && kernel_physical_budget_read(owner->Pool, &proc_free_before);
+    KERNEL_PROCESS_BUDGET bridge_budget = bridge_sandbox_budget_private();
+    KERNEL_PROCESS_BUDGET worker_budget = {
+        64U,
+        4U,
+        500U,
+        KERNEL_BUDGET_FLAG_SPAWN |
+        KERNEL_BUDGET_FLAG_FS_WRITE |
+        KERNEL_BUDGET_FLAG_CONSOLE
+    };
     for (uint32_t index = 0; ok && index < 5U; ++index) {
-        const char *path = (index == 0 || index == 2) ? "/bin/bridge.elf" : "/bin/worker.elf";
-        if (!x86_process_spawn_vfs(path, KERNEL_PID_KERNEL, 0, NULL, &proc_pids[index])) {
+        int is_bridge = (index == 0U || index == 2U);
+        const char *path = is_bridge ? "/bin/bridge.elf" : "/bin/worker.elf";
+        const KERNEL_PROCESS_BUDGET *limit = is_bridge ? &bridge_budget : &worker_budget;
+        if (!x86_process_spawn_vfs(path, KERNEL_PID_KERNEL, 0, limit, &proc_pids[index])) {
             ok = 0;
             break;
         }
@@ -208,7 +234,8 @@ int x86_shell_bridge_open(X86_PAGE_WINDOW *window, X86_LAPIC_TIMER *timer)
     if (!x86_user_mode_allowed()) return 1;
     if (owner || !x86_process_runtime_start(window, timer) || !x86_process_manager_init() ||
         !kernel_physical_budget_read(window->Pool, &budget)) return 0;
-    if (!x86_process_spawn_vfs("/bin/bridge.elf", KERNEL_PID_KERNEL, KERNEL_PROC_FLAG_RESIDENT, NULL, &bridge_pid))
+    KERNEL_PROCESS_BUDGET sandbox = bridge_sandbox_budget_private();
+    if (!x86_process_spawn_vfs("/bin/bridge.elf", KERNEL_PID_KERNEL, KERNEL_PROC_FLAG_RESIDENT, &sandbox, &bridge_pid))
         return 0;
     if (!x86_process_channel_create(KERNEL_PID_KERNEL, bridge_pid, &bridge_kernel_handle, &user_handle) ||
         !x86_process_set_arg(bridge_pid, user_handle)) {
@@ -300,8 +327,18 @@ int kernel_shell_proc_run(uint64_t result[6])
 static void gui_dispatch_private(void)
 {
     if (gui_phase == 1U) {
+        KERNEL_PROCESS_BUDGET gui_budget = {
+            KERNEL_PROCESS_DEFAULT_IMAGE_PAGES,
+            KERNEL_PROCESS_DEFAULT_OPEN_FILES,
+            KERNEL_PROCESS_DEFAULT_CPU_BUDGET_MS,
+            KERNEL_BUDGET_FLAG_SPAWN |
+            KERNEL_BUDGET_FLAG_DISPLAY |
+            KERNEL_BUDGET_FLAG_FS_WRITE |
+            KERNEL_BUDGET_FLAG_NET |
+            KERNEL_BUDGET_FLAG_INTEGRITY
+        };
         gui_ready = kernel_physical_budget_read(owner->Pool, &gui_free_before)
-            && x86_process_spawn_vfs("/bin/ui.elf", KERNEL_PID_KERNEL, 0, NULL, &gui_pid);
+            && x86_process_spawn_vfs("/bin/ui.elf", KERNEL_PID_KERNEL, 0, &gui_budget, &gui_pid);
         if (gui_ready)
             gui_ready = x86_process_set_arg(gui_pid, 0);
     }
@@ -425,5 +462,57 @@ int x86_shell_bridge_close(void)
     bridge_ready = 0;
     bridge_failed = 0;
     proc_ready = 0;
+    return 1;
+}
+
+// ====== x86_shell_bridge_healthy ======
+
+int x86_shell_bridge_healthy(void)
+{
+    if (!owner)
+        return 1;
+    return (bridge_pid != 0ULL && !bridge_failed) ? 1 : 0;
+}
+
+// ====== x86_shell_bridge_recover ======
+
+int x86_shell_bridge_recover(void)
+{
+    if (!owner || bridge_pending || proc_phase || gui_phase)
+        return 0;
+    uint32_t wake_task = KERNEL_TASK_NONE;
+    if (bridge_kernel_handle) {
+        (void)kernel_ipc_close_handle(x86_process_manager_table(), KERNEL_PID_KERNEL, bridge_kernel_handle, &wake_task);
+        bridge_kernel_handle = 0;
+    }
+    if (bridge_pid) {
+        KERNEL_PROCESS_INFO info = {0};
+        if (x86_process_query(bridge_pid, &info) && info.State != KERNEL_PROC_ZOMBIE)
+            (void)x86_process_kill(bridge_pid);
+        if (!x86_process_reap(bridge_pid, NULL)) {
+            bridge_failed = 1;
+            return 0;
+        }
+        bridge_pid = 0;
+    }
+    KERNEL_PROCESS_BUDGET sandbox = bridge_sandbox_budget_private();
+    uint64_t user_handle = 0;
+    if (!x86_process_spawn_vfs("/bin/bridge.elf", KERNEL_PID_KERNEL, KERNEL_PROC_FLAG_RESIDENT, &sandbox, &bridge_pid)) {
+        bridge_failed = 1;
+        return 0;
+    }
+    if (!x86_process_channel_create(KERNEL_PID_KERNEL, bridge_pid, &bridge_kernel_handle, &user_handle) ||
+        !x86_process_set_arg(bridge_pid, user_handle)) {
+        if (bridge_kernel_handle) {
+            (void)kernel_ipc_close_handle(x86_process_manager_table(), KERNEL_PID_KERNEL, bridge_kernel_handle, &wake_task);
+            bridge_kernel_handle = 0;
+        }
+        (void)x86_process_kill(bridge_pid);
+        (void)x86_process_reap(bridge_pid, NULL);
+        bridge_pid = 0;
+        bridge_failed = 1;
+        return 0;
+    }
+    bridge_failed = 0;
     return 1;
 }

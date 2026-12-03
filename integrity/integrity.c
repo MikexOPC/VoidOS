@@ -17,7 +17,11 @@ typedef struct {
     char                  Name[INTEGRITY_NAME_MAX];
 } INTEGRITY_ENTRY;
 
+#define INTEGRITY_DEFAULT_CANARY 0x494E544547524954ULL
+#define INTEGRITY_TAIL_XOR       0xA5A5A5A5A5A5A5A5ULL
+
 typedef struct {
+    uint64_t         HeadCanary;
     KERNEL_LOCK      Lock;
     uint32_t         Ready;
     uint32_t         Sealed;
@@ -30,9 +34,11 @@ typedef struct {
     uint32_t         EventHead;
     uint32_t         EventTail;
     uint32_t         EventCount;
+    uint64_t         TailCanary;
 } INTEGRITY_STATE_STORE;
 
 static INTEGRITY_STATE_STORE g_integrity;
+static uint64_t g_integrity_expected_canary;
 
 typedef struct {
     KERNEL_LOCK_CONTEXT *Context;
@@ -40,16 +46,39 @@ typedef struct {
     uint64_t             SavedIf;
 } INTEGRITY_ACCESS;
 
+// ====== store_intact_private ======
+
+static int store_intact_private(void)
+{
+    uint64_t expected = g_integrity_expected_canary;
+    if (!g_integrity.Ready || !expected)
+        return 0;
+    if (g_integrity.HeadCanary != expected ||
+        g_integrity.TailCanary != (expected ^ INTEGRITY_TAIL_XOR))
+        return 0;
+    if (g_integrity.Count > INTEGRITY_MAX_SUBSYSTEMS ||
+        g_integrity.EventCount > INTEGRITY_EVENT_QUEUE_CAP ||
+        g_integrity.EventHead >= INTEGRITY_EVENT_QUEUE_CAP ||
+        g_integrity.EventTail >= INTEGRITY_EVENT_QUEUE_CAP)
+        return 0;
+    return 1;
+}
+
 // ====== enter_private ======
 
 static int enter_private(INTEGRITY_ACCESS *access)
 {
-    if (!g_integrity.Ready)
+    if (!store_intact_private())
         return 0;
     os_mem_zero(access, sizeof(*access));
     access->SavedIf = ks_irq_save();
     access->Context = kernel_lock_current_context();
     if (!access->Context || !kernel_lock_acquire(&g_integrity.Lock, access->Context, &access->Guard)) {
+        ks_irq_restore(access->SavedIf);
+        return 0;
+    }
+    if (!store_intact_private()) {
+        (void)kernel_lock_release(access->Context, &access->Guard);
         ks_irq_restore(access->SavedIf);
         return 0;
     }
@@ -90,7 +119,30 @@ int integrity_init(void)
     os_mem_zero(&g_integrity, sizeof(g_integrity));
     if (!kernel_lock_initialize(&g_integrity.Lock, INTEGRITY_LOCK_RANK))
         return INTEGRITY_ERR_FAILED;
+    g_integrity_expected_canary = INTEGRITY_DEFAULT_CANARY;
+    g_integrity.HeadCanary = INTEGRITY_DEFAULT_CANARY;
+    g_integrity.TailCanary = INTEGRITY_DEFAULT_CANARY ^ INTEGRITY_TAIL_XOR;
     g_integrity.Ready = 1U;
+    return INTEGRITY_OK;
+}
+
+// ====== integrity_set_canary ======
+
+int integrity_set_canary(uint64_t canary)
+{
+    if (!canary)
+        return INTEGRITY_ERR_PARAM;
+    INTEGRITY_ACCESS access;
+    if (!enter_private(&access))
+        return INTEGRITY_ERR_FAILED;
+    if (g_integrity.Sealed) {
+        leave_private(&access);
+        return INTEGRITY_ERR_SEALED;
+    }
+    g_integrity_expected_canary = canary;
+    g_integrity.HeadCanary = canary;
+    g_integrity.TailCanary = canary ^ INTEGRITY_TAIL_XOR;
+    leave_private(&access);
     return INTEGRITY_OK;
 }
 

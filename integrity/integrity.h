@@ -79,6 +79,7 @@ uint32_t integrity_policy_action_allowed(
 );
 
 int  integrity_init(void);
+int  integrity_set_canary(uint64_t canary);
 int  integrity_register(
     const char *name,
     uint32_t phase_mask,
