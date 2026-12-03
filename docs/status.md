@@ -1,4 +1,4 @@
-# Stato di VoidOS — 27 novembre 2026
+# Stato di VoidOS — 3 dicembre 2026
 
 ## Immagine di produzione
 
@@ -86,7 +86,9 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
 
 ## Limiti noti
 
-- Hardware fisico non è ancora stato provato (inclusi driver NIC fisici Intel/Realtek).
+- Hardware fisico non è ancora stato provato (inclusi driver NIC fisici reali).
+  Il boot è fail-closed sull'entropia hardware: richiede CPU x86-64 con `RDRAND`
+  o `RDSEED` (`KERNEL_ENTROPY_ABSENT` arresta l'avvio per scelta di sicurezza).
 - Lo stack di rete supporta solo IPv4, client TCP (con riordino RX out-of-order
   on-demand + FIN OOO, stima RTT/RTO RFC 6298 con backoff esponenziale, Fast
   Retransmit RFC 5681 su 3 dup-ACK, zero-window probe e Window Update ACK;
