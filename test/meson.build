@@ -639,3 +639,34 @@ integrity_host = executable(
     include_directories: inc,
 )
 test('integrity_host', integrity_host, env: runtime)
+
+# ====== manager/lifecycle (boot/shutdown weight-subweight planner) ======
+
+lifecycle_planner_rust = executable(
+    'lifecycle_planner_rust',
+    repo / 'manager/lifecycle/security/rust/planner.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('lifecycle_planner_rust', lifecycle_planner_rust)
+
+lifecycle_planner_obj = custom_target(
+    'lifecycle_planner_obj',
+    input: files(repo / 'manager/lifecycle/security/rust/planner.rs'),
+    output: 'lifecycle_planner.obj',
+    depfile: 'lifecycle_planner.d',
+    command: [
+        rustc, '--edition=2024', '-D', 'warnings', '--crate-type=lib',
+        '-C', 'panic=abort', '-C', 'opt-level=2',
+        '--emit=obj=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+    ],
+)
+
+lifecycle_host = executable(
+    'lifecycle_host',
+    repo / 'manager/lifecycle/lifecycle.c',
+    lifecycle_planner_obj,
+    'manager/lifecycle/lifecycle_test.c',
+    include_directories: inc,
+)
+test('lifecycle_host', lifecycle_host, env: runtime)
