@@ -53,7 +53,10 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   nel Terminale Ring 3 (`avvia.bat` avvia QEMU con `-netdev user -device virtio-net-pci`).
 - NX, WP, SMEP, SMAP, UMIP, guard page, canary, entropia hardware e CSPRNG
   hanno verifiche nell'immagine ordinaria. KPTI esclude heap kernel, vista
-  ricorsiva, backbuffer GUI e slot device dalla vista utente.
+  ricorsiva, backbuffer GUI e slot device dalla vista utente, e abilita
+  **PCID (`CR4.PCIDE` + `CR3.NOFLUSH`, PCID 1 kernel / PCID 2 utente)** su BSP
+  e AP (con flush di PCID 2 al cambio processo e su ripresa di syscall sospese,
+  fallback automatico `KERNEL_PCID_ABSENT` se non esposto dalla CPU).
 - Seriale COM1 con FIFO 16550A da 16 byte e spinlock atomico SMP (bypassato
   in panic); `KERNEL_PREEMPT_DEFERRED_LINE = 0` nei boot misurati. Avvio
   supportato anche senza seriale COM1 (`KERNEL_UART_ABSENT`), con rendering

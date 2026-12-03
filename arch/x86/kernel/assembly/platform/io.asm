@@ -21,9 +21,12 @@ x86_write_port ENDP
 
 ; ====== root realmente attiva e arresto autonomo senza firmware ====== ;
 
+; Intel SDM Vol. 3A, §4.10.1: mask PCID bits [11:0] so callers receive the 4 KiB-aligned PML4 physical address.
 PUBLIC x86_kernel_root
 x86_kernel_root PROC
     mov rax, cr3
+    mov rcx, 000ffffffffff000h
+    and rax, rcx
     ret
 x86_kernel_root ENDP
 PUBLIC x86_kernel_stop

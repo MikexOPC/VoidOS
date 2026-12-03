@@ -186,7 +186,10 @@ static int bind_bsp_cpu_private(const X86_CPU_LOCAL *owner, const KERNEL_LOCK_WA
 {
     X86_PROCESS_CPU *cpu = &x86_process_cpus[0];
     for (BOOT_U32 index = 0; index < sizeof(*cpu); ++index) ((unsigned char *)cpu)[index] = 0;
-    cpu->KernelRoot = __readcr3();
+    BOOT_U64 kroot_phys = __readcr3() & X86_CR3_ADDR_MASK;
+    cpu->KernelRoot = x86_user_pcid_enabled()
+        ? (kroot_phys | X86_PCID_KERNEL | X86_CR3_NOFLUSH)
+        : kroot_phys;
     cpu->SyscallTop = X86_KERNEL_SYSCALL_TOP;
     cpu->Owner = (BOOT_U64)owner;
     cpu->BudgetClock = &wait->Clock;
@@ -214,7 +217,7 @@ int x86_process_runtime_start(X86_PAGE_WINDOW *window, X86_LAPIC_TIMER *timer)
     if (!process_rt.TssField)
         return 0;
     if (!stack_prepared) {
-        if (!x86_kernel_stacks_acquire_for(&process_rt.SyscallStack, window->Pool, __readcr3(), 3))
+        if (!x86_kernel_stacks_acquire_for(&process_rt.SyscallStack, window->Pool, __readcr3() & X86_CR3_ADDR_MASK, 3))
             return 0;
     }
     if (!bind_bsp_cpu_private(owner, wait)) {
@@ -265,7 +268,10 @@ int x86_process_ap_activate(void)
     BOOT_U64 syscall_top = X86_AP_SYSCALL_TOP(owner->Index);
     X86_PROCESS_CPU *cpu = &x86_process_cpus[owner->Index];
     for (BOOT_U32 index = 0; index < sizeof(*cpu); ++index) ((unsigned char *)cpu)[index] = 0;
-    cpu->KernelRoot = __readcr3();
+    BOOT_U64 kroot_phys = __readcr3() & X86_CR3_ADDR_MASK;
+    cpu->KernelRoot = x86_user_pcid_enabled()
+        ? (kroot_phys | X86_PCID_KERNEL | X86_CR3_NOFLUSH)
+        : kroot_phys;
     cpu->SyscallTop = syscall_top;
     cpu->Owner = (BOOT_U64)owner;
     cpu->BudgetClock = &owner->Locks.Wait->Clock;
@@ -299,7 +305,7 @@ int x86_process_open(X86_PAGE_WINDOW *window, X86_LAPIC_TIMER *timer)
     process_rt.TssField = tss_rsp0();
     if (!process_rt.TssField || !x86_timer_read(timer->Mapping, 0x320, &process_rt.TimerLvtSaved) ||
         !x86_timer_read(timer->Mapping, 0x3e0, &process_rt.TimerDivideSaved) ||
-        !x86_kernel_stacks_acquire_for(&process_rt.SyscallStack, window->Pool, __readcr3(), 3)) return 0;
+        !x86_kernel_stacks_acquire_for(&process_rt.SyscallStack, window->Pool, __readcr3() & X86_CR3_ADDR_MASK, 3)) return 0;
     if (!bind_bsp_cpu_private(owner, wait)) {
         (void)x86_kernel_stacks_release(&process_rt.SyscallStack);
         return 0;

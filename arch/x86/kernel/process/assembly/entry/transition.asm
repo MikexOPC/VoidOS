@@ -221,6 +221,8 @@ x86_process_enter PROC
     push 33h
     push rcx
     mov rax, QWORD PTR [rbx+CPU_UROOT]
+    ; Intel SDM Vol. 3A, §4.10.4.1: clear CR3.NOFLUSH (bit 63) on process switch to flush PCID 2.
+    btr rax, 63
     mov cr3, rax
     xor eax, eax
     xor ebx, ebx
@@ -268,6 +270,8 @@ x86_process_resume PROC
     cld
     rep movsq
     mov rax, QWORD PTR [rbx+CPU_UROOT]
+    ; Intel SDM Vol. 3A, §4.10.4.1: clear CR3.NOFLUSH (bit 63) on process switch to flush PCID 2.
+    btr rax, 63
     mov cr3, rax
     swapgs
     K6_POP_GPR

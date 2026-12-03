@@ -9,7 +9,7 @@
 static uint32_t current_private(uint64_t root) {
     const XP_PANIC_NATIVE *native = &xp_panic_native;
     if (!ks_atomic_load_acquire(&xp_panic_armed) || xp_panic_value(XP_PANIC_READY) != 2 ||
-        !native->Count || native->Count > 64 || root != native->Root)
+        !native->Count || native->Count > 64 || (root & UINT64_C(0x000FFFFFFFFFF000)) != native->Root)
         xp_panic_quiet_stop(UINT64_C(0x50414e4943524f4f));
     uint32_t id = xp_panic_apic_id();
     for (uint32_t cpu = 0; cpu < native->Count; ++cpu) if (native->Ids[cpu] == id) return cpu;

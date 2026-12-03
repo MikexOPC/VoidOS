@@ -159,12 +159,36 @@ fail:
     return 0;
 }
 
+// ====== kernel_root_active_private ======
+
+static int kernel_root_active_private(const X86_PROCESS_CPU *cpu)
+{
+    BOOT_U64 cr3 = __readcr3();
+    if ((cr3 & X86_CR3_ADDR_MASK) != (cpu->KernelRoot & X86_CR3_ADDR_MASK))
+        return 0;
+    if (x86_user_pcid_enabled() && (cr3 & 0xFFFULL) != X86_PCID_KERNEL)
+        return 0;
+    return 1;
+}
+
+// ====== user_root_encode_private ======
+
+static BOOT_U64 user_root_encode_private(BOOT_U64 phys_root, int noflush)
+{
+    if (!x86_user_pcid_enabled())
+        return phys_root;
+    BOOT_U64 encoded = (phys_root & X86_CR3_ADDR_MASK) | X86_PCID_USER;
+    if (noflush)
+        encoded |= X86_CR3_NOFLUSH;
+    return encoded;
+}
+
 // ====== reap ======
 
 static int reap(X86_PROCESS_CPU *cpu, KERNEL_PHYSICAL_LEASE *lease)
 {
     BOOT_U64 canary_addr = cpu->SyscallTop ? (cpu->SyscallTop - X86_KERNEL_SYSCALL_BYTES) : X86_KERNEL_SYSCALL_BASE;
-    if (__readcr3() != cpu->KernelRoot || !roots_stable() || *(volatile BOOT_U64 *)canary_addr != STACK_CANARY) return 0;
+    if (!kernel_root_active_private(cpu) || !roots_stable() || *(volatile BOOT_U64 *)canary_addr != STACK_CANARY) return 0;
     if (!x86_page_window_free_lease(process_rt.Window, lease)) process_die("PROCESS_RELEASE_FAILED");
     if (!cpu->InSyscall) {
         cpu->UserRoot = 0;
@@ -215,7 +239,7 @@ int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
     }
     BOOT_U64 stack_top = STACK_TOP;
     if (!map_image(image, &plan, &process_rt.Held, &stack_top)) return 0;
-    cpu->UserRoot = process_rt.Held.Base;
+    cpu->UserRoot = user_root_encode_private(process_rt.Held.Base, 1);
     advance(2);
     cpu->Current = result;
     cpu->WrittenBytes = 0;
@@ -305,7 +329,7 @@ int x86_process_slot_step(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *result,
         GPR(slot->Frame, GPR_RAX) = ready;
         slot->Waiting = 0;
     }
-    cpu->UserRoot = slot->Lease.Base;
+    cpu->UserRoot = user_root_encode_private(slot->Lease.Base, 1);
     cpu->Current = result;
     cpu->WrittenBytes = slot->Written;
     cpu->BudgetLeft = slot->RemainingIrqs;
@@ -332,7 +356,7 @@ int x86_process_slot_step(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *result,
     cpu->IpcChannel = 0;
     cpu->IpcEndpoint = 0;
     turn_finish(cpu, result);
-    if (__readcr3() != cpu->KernelRoot || !roots_stable() || STACK_WORD != STACK_CANARY)
+    if (!kernel_root_active_private(cpu) || !roots_stable() || STACK_WORD != STACK_CANARY)
         process_die("PROCESS_ROOT_CHANGED");
     slot->Written = cpu->WrittenBytes;
     slot->RemainingIrqs = cpu->BudgetLeft;
@@ -389,7 +413,8 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
             *wait_handle_io = 0;
         }
     }
-    cpu->UserRoot = slot->Lease.Base;
+    // When resuming a suspended syscall, clear CR3.NOFLUSH so returning to Ring 3 flushes any stale PCID 2 entries.
+    cpu->UserRoot = user_root_encode_private(slot->Lease.Base, slot->SyscallSuspended ? 0 : 1);
     cpu->Current = result;
     cpu->WrittenBytes = slot->Written;
     cpu->BudgetLeft = slot->RemainingIrqs;
@@ -431,7 +456,7 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
     cpu->Pid = 0;
     turn_finish(cpu, result);
     BOOT_U64 canary_addr = cpu->SyscallTop - X86_KERNEL_SYSCALL_BYTES;
-    if (__readcr3() != cpu->KernelRoot || !roots_stable() || *(volatile BOOT_U64 *)canary_addr != STACK_CANARY ||
+    if (!kernel_root_active_private(cpu) || !roots_stable() || *(volatile BOOT_U64 *)canary_addr != STACK_CANARY ||
         (slot->KernelStackBase && *(volatile BOOT_U64 *)(uintptr_t)slot->KernelStackBase != STACK_CANARY))
         process_die("PROCESS_ROOT_CHANGED");
     slot->Written = cpu->WrittenBytes;

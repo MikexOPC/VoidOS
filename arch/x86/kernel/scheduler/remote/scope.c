@@ -66,7 +66,7 @@ int x86_ap_gate(const KERNEL_PHYSICAL_ALLOCATOR *pool, uint64_t root, const X86_
         : 0ULL;
     if (!x86_ap_actor() || !scope || !cpu || !xp_panic_native.Lapic || pool != scope->Pool || root != scope->Root ||
         !x86_scheduler_ap_cpu_valid(cpu,root,xp_panic_native.Ids[cpu_private()]) ||
-        (cpu->cr4 & ((1ULL << 7) | (1ULL << 17))) ||
+        (cpu->cr4 & (1ULL << 7)) ||
         cpu->apic_base != expected_apic) return 0;
     const X86_AP_SNAPSHOT *arena = &scope->Arena;
     const X86_AP_AUTH *auth = x86_ap_owner();

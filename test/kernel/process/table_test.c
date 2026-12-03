@@ -5,6 +5,7 @@
 #include "kernel/mm/heap/heap.h"
 #include "kernel/process/table.h"
 #include "kernel/sync/internal.h"
+#include "lib/memory/copy.h"
 
 #define TEST_HEAP_PAGES 1024U
 
@@ -336,7 +337,59 @@ static void test_budget_non_escalation(KERNEL_HEAP *heap)
     // Sandboxed child without SPAWN flag cannot spawn grandchildren.
     assert(!kernel_process_create_with_budget(&table, child_pid, 0, 13, NULL, &grandchild_pid));
 
+    // Capability non-escalation for FS_WRITE, NET and CONSOLE: parent with only SPAWN cannot grant them.
+    KERNEL_PROCESS_BUDGET esc_fs = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_FS_WRITE };
+    KERNEL_PROCESS_BUDGET esc_net = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_NET };
+    KERNEL_PROCESS_BUDGET esc_con = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_CONSOLE };
+    assert(!kernel_process_create_with_budget(&table, parent_pid, 0, 14, &esc_fs, &child_pid));
+    assert(!kernel_process_create_with_budget(&table, parent_pid, 0, 14, &esc_net, &child_pid));
+    assert(!kernel_process_create_with_budget(&table, parent_pid, 0, 14, &esc_con, &child_pid));
+
+    // Parent with SPAWN | FS_WRITE | NET can grant subset to child, but not CONSOLE.
+    KERNEL_PROCESS_BUDGET ui_budget = {
+        32U, 8U, 500U,
+        KERNEL_BUDGET_FLAG_SPAWN | KERNEL_BUDGET_FLAG_FS_WRITE | KERNEL_BUDGET_FLAG_NET
+    };
+    uint64_t ui_pid = 0;
+    assert(kernel_process_create_with_budget(&table, KERNEL_PID_KERNEL, 0, 15, &ui_budget, &ui_pid));
+    KERNEL_PROCESS_BUDGET term_budget = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_FS_WRITE | KERNEL_BUDGET_FLAG_NET };
+    assert(kernel_process_create_with_budget(&table, ui_pid, 0, 16, &term_budget, &child_pid));
+    assert(!kernel_process_create_with_budget(&table, ui_pid, 0, 17, &esc_con, &child_pid));
+
     assert(kernel_process_table_destroy(&table));
+}
+
+// ====== test_lib_mem_copy_and_zero ======
+
+static void test_lib_mem_copy_and_zero(void)
+{
+    static uint8_t src[4128];
+    static uint8_t dst[4128];
+    const size_t lengths[] = { 0U, 1U, 2U, 3U, 7U, 8U, 9U, 15U, 16U, 31U, 127U, 128U, 255U, 256U, 4095U, 4096U, 4097U };
+
+    for (size_t i = 0; i < sizeof(src); ++i)
+        src[i] = (uint8_t)((i * 37U + 13U) & 0xFFU);
+
+    for (size_t off = 0; off < 8U; ++off) {
+        for (size_t li = 0; li < sizeof(lengths) / sizeof(lengths[0]); ++li) {
+            size_t len = lengths[li];
+            memset(dst, 0xA5, sizeof(dst));
+            os_mem_copy(dst + 8U + off, src + 8U + (7U - off), len);
+            // Leading and trailing sentinels must remain untouched.
+            for (size_t g = 0; g < 8U + off; ++g)
+                assert(dst[g] == 0xA5U);
+            for (size_t k = 0; k < len; ++k)
+                assert(dst[8U + off + k] == src[8U + (7U - off) + k]);
+            assert(dst[8U + off + len] == 0xA5U);
+
+            os_mem_zero(dst + 8U + off, len);
+            for (size_t g = 0; g < 8U + off; ++g)
+                assert(dst[g] == 0xA5U);
+            for (size_t k = 0; k < len; ++k)
+                assert(dst[8U + off + k] == 0U);
+            assert(dst[8U + off + len] == 0xA5U);
+        }
+    }
 }
 
 // ====== main ======
@@ -355,6 +408,7 @@ int main(void)
     test_state_transitions_and_isolation(&heap);
     test_fault_cleanup_and_generation_reuse(&heap);
     test_budget_non_escalation(&heap);
+    test_lib_mem_copy_and_zero();
 
     KERNEL_HEAP_STATS after = kernel_heap_stats(&heap);
     assert(after.Objects == 0);

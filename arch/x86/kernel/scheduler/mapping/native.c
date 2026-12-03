@@ -37,7 +37,7 @@ int x86_scheduler_native_gate(void)
 #endif
     return bound_pool && x86_scheduler_cpu_capture(&cpu) &&
         x86_scheduler_cpu_valid(&cpu, bound_root, bound_bsp) &&
-        !(cpu.cr4 & ((UINT64_C(1) << 7) | (UINT64_C(1) << 17))) &&
+        !(cpu.cr4 & (UINT64_C(1) << 7)) &&
         x86_scheduler_cpu_permissions() == 1 && x86_exception_environment() &&
         x86_kernel_stack_branch(bound_root, bound_pool->PhysicalBits);
 }

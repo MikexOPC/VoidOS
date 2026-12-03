@@ -100,11 +100,15 @@ uint32_t xis_native_enter(void *private_frame) {
 
 // ====== xis_native_flush_context ======
 
-// Intel SDM 078US 4.10.4.1: reload the verified CR3 with CR4.PGE7 and PCIDE17 clear.
+// Intel SDM Vol. 3A, §4.10.4.1: reload verified CR3 with CR4.PGE7 clear; with PCIDE17 set, bit 63=0 flushes current PCID.
 int xis_native_flush_context(void) {
-    const uint64_t incompatible = (1ULL << 7) | (1ULL << 17);
+    const uint64_t pge_bit = (1ULL << 7);
+    const uint64_t pcide_bit = (1ULL << 17);
+    const uint64_t addr_mask = 0x000FFFFFFFFFF000ULL;
+    uint64_t cr4 = __readcr4();
     uint64_t root = __readcr3();
-    if (ks_irq_state() || !root || root != xp_panic_native.Root || (__readcr4() & incompatible))
+    uint64_t phys = (cr4 & pcide_bit) ? (root & addr_mask) : root;
+    if (ks_irq_state() || !phys || phys != xp_panic_native.Root || (cr4 & pge_bit))
         return 0;
     __writecr3(root);
     return 1;
