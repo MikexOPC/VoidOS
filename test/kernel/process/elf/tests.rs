@@ -65,14 +65,15 @@ fn minimal() -> Vec<u8> {
 fn invariants(image: &Image) {
     assert!((1..=MAX_SEGMENTS).contains(&image.count));
     assert!(image.page_count <= MAX_PAGES);
-    let mut floor = USER_BASE;
+    let mut floor = if image.is_pie { 0 } else { USER_BASE };
+    let limit = if image.is_pie { IMAGE_LIMIT - USER_BASE } else { IMAGE_LIMIT };
     let mut entry_found = false;
     let mut pages = 0;
     for segment in &image.segments[..image.count] {
         assert_eq!(segment.virt % PAGE, 0);
         assert!(segment.virt >= floor);
         assert!(segment.file_bytes <= segment.memory_bytes);
-        assert!(segment.virt + segment.memory_bytes <= IMAGE_LIMIT);
+        assert!(segment.virt + segment.memory_bytes <= limit);
         assert!(!(segment.flags & 2 != 0 && segment.flags & 1 != 0));
         floor = segment.virt + segment.memory_bytes.div_ceil(PAGE) * PAGE;
         entry_found |= segment.flags & 1 != 0 && image.entry >= segment.virt && image.entry < segment.virt + segment.file_bytes;
@@ -143,7 +144,7 @@ fn corrupted_identity() {
     for (offset, value, error) in [
         (0, 0, Error::Identity), (3, b'X', Error::Identity), (4, 1, Error::Identity),
         (5, 2, Error::Identity), (6, 0, Error::Identity), (7, 3, Error::Identity),
-        (16, 3, Error::Type), (18, 3, Error::Machine), (20, 2, Error::Header), (52, 63, Error::Header),
+        (16, 1, Error::Type), (16, 4, Error::Type), (18, 3, Error::Machine), (20, 2, Error::Header), (52, 63, Error::Header),
     ] {
         let mut bytes = minimal();
         bytes[offset] = value;
