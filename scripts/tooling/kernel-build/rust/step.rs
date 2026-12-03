@@ -78,21 +78,44 @@ fn run_nasm(program: &str, arguments: &[String], dep: &str) -> Result<Vec<String
 // ====== run_rustc ======
 
 fn run_rustc(program: &str, arguments: &[String], dep: &str) -> Result<Vec<String>, String> {
-    checked(Command::new(program).args(arguments), program)?;
     let raw = format!("{dep}.raw");
-    let mut filtered = Vec::new();
-    let mut skip = false;
-    for argument in arguments {
-        if skip {
-            skip = false;
-        } else if argument == "-o" {
-            skip = true;
-        } else if !argument.starts_with("--emit") {
-            filtered.push(argument.clone());
+    let mut out_path: Option<String> = None;
+    let mut emit_kind = "link".to_string();
+    let mut single_pass = Vec::with_capacity(arguments.len() + 2);
+    let mut skip_next = false;
+    for (idx, argument) in arguments.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
         }
+        if argument == "-o" {
+            if let Some(next) = arguments.get(idx + 1) {
+                out_path = Some(next.clone());
+                skip_next = true;
+                continue;
+            }
+        }
+        if let Some(kind) = argument.strip_prefix("--emit=") {
+            emit_kind = kind.to_string();
+            continue;
+        }
+        single_pass.push(argument.clone());
     }
-    filtered.push(format!("--emit=dep-info={raw}"));
-    checked(Command::new(program).args(&filtered), program)?;
+    if let Some(target_out) = out_path {
+        let stem = Path::new(&target_out)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out");
+        single_pass.push("-C".to_string());
+        single_pass.push(format!("extra-filename=-{stem}"));
+        single_pass.push(format!("--emit={emit_kind}={target_out},dep-info={raw}"));
+        checked(Command::new(program).args(&single_pass), program)?;
+    } else {
+        checked(Command::new(program).args(arguments), program)?;
+        let mut fallback = arguments.to_vec();
+        fallback.push(format!("--emit=dep-info={raw}"));
+        checked(Command::new(program).args(&fallback), program)?;
+    }
     let text = fs::read_to_string(&raw).map_err(|error| format!("{raw}: {error}"))?;
     fs::remove_file(&raw).ok();
     Ok(depfile::parse_prerequisites(&text))

@@ -201,9 +201,11 @@ int kernel_xhci_parse_hid_report_desc(const uint8_t *desc, uint32_t len, XHCI_HI
         uint8_t prefix = desc[pos++];
         if (prefix == 0xFEU) {
             // Long item (§6.2.2.3): skip [bDataSize, bLongItemTag, data...]
-            if (pos + 2U > len)
+            if (len - pos < 2U)
                 break;
             uint32_t lsz = desc[pos];
+            if (lsz > len - pos - 2U)
+                break;
             pos += 2U + lsz;
             continue;
         }
@@ -251,6 +253,11 @@ int kernel_xhci_parse_hid_report_desc(const uint8_t *desc, uint32_t len, XHCI_HI
                 int is_data = (val & 1U) == 0U;
                 int is_var = (val & 2U) != 0U;
                 int is_abs = (val & 4U) == 0U;
+                if (report_size > 256U || report_count > 256U)
+                    return 0;
+                uint32_t field_bits = report_size * report_count;
+                if (field_bits > 8192U || bit_off > 8192U - field_bits)
+                    return 0;
                 if (is_data && is_var && report_size > 0U && report_size <= 32U && report_count > 0U) {
                     if (usage_page == 0x09U && !out->ButtonsCount) {
                         out->ButtonsBit = (uint16_t)bit_off;
@@ -261,7 +268,7 @@ int kernel_xhci_parse_hid_report_desc(const uint8_t *desc, uint32_t len, XHCI_HI
                             uint32_t u = 0U;
                             if (i < local_usage_count)
                                 u = local_usages[i];
-                            else if (has_usage_range && usage_min + i <= usage_max)
+                            else if (has_usage_range && usage_max >= usage_min && i <= usage_max - usage_min)
                                 u = usage_min + i;
                             else if (local_usage_count > 0U)
                                 u = local_usages[local_usage_count - 1U];
@@ -285,7 +292,7 @@ int kernel_xhci_parse_hid_report_desc(const uint8_t *desc, uint32_t len, XHCI_HI
                         }
                     }
                 }
-                bit_off += report_size * report_count;
+                bit_off += field_bits;
             }
             // Clear local items after every Main item (§6.2.2.8)
             local_usage_count = 0U;
@@ -306,7 +313,8 @@ int kernel_xhci_parse_hid_report_desc(const uint8_t *desc, uint32_t len, XHCI_HI
 
 static uint32_t extract_bits_private(const uint8_t *buf, uint32_t len_bytes, uint32_t bit_off, uint32_t bit_len)
 {
-    if (!buf || !bit_len || bit_len > 32U || (bit_off + bit_len + 7U) / 8U > len_bytes)
+    if (!buf || !bit_len || bit_len > 32U || bit_off > 65535U ||
+        (((uint64_t)bit_off + (uint64_t)bit_len + 7ULL) / 8ULL) > (uint64_t)len_bytes)
         return 0U;
     uint32_t val = 0U;
     for (uint32_t i = 0; i < bit_len; ++i) {

@@ -133,8 +133,10 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
   Verificato live su QEMU q35 con `-device intel-iommu,intremap=off` (`TE=1`,
   `VirtIO-blk`, `e1000e`, `VirtIO-net`, `xHCI`, mount VFS, DHCP + ping senza fault);
   non ancora provato su hardware fisico reale.
-- Dubbio accettato il 15 novembre 2026: in 1 sessione su 21 con tre QEMU
-  paralleli un AP non ha confermato lo shootdown TLB entro 1 s (`K4TLBACK`).
+- Dubbio storico del 15 novembre 2026 (`K4TLBACK` in 1 sessione su 21 con tre
+  QEMU paralleli): corretto l'ordine di controllo `XIS_ACK` prima del timeout +
+  IPI fan-out parallelo; verificato 10/10 boot consecutivi `--ordinary-shell --smp 4`
+  senza errori (non ancora ripetuto lo stress con tre QEMU paralleli).
   Causa ignota; nove ripetizioni diagnostiche non lo hanno riprodotto.
 
 ## Prove e prossimo passo
