@@ -50,6 +50,9 @@ export component VoidDesktop inherits Window {
     in-out property <bool> search-active: false;
     in-out property <string> search-query: "";
     in-out property <string> search-hint: "Terminale | Monitor | File";
+    in-out property <bool> integrity-visible: false;
+    in-out property <string> integrity-title: "";
+    in-out property <bool> integrity-recoverable: false;
 
     callback launch-app(int);
     callback close-app(int);
@@ -57,6 +60,8 @@ export component VoidDesktop inherits Window {
     callback maximize-app(int);
     callback quit-desktop();
     callback toggle-search();
+    callback integrity-recover();
+    callback integrity-ignore();
 
     // Layer 0: Wallpaper background (1:1 screen-cached after startup for lag-free window drag)
     DesktopBackground {
@@ -223,6 +228,81 @@ export component VoidDesktop inherits Window {
         }
         shutdown-clicked => {
             root.quit-desktop();
+        }
+    }
+
+    // Layer 3: Non-intrusive Integrity Alert Toast (top-right, visible only on background anomaly)
+    if root.integrity-visible : Rectangle {
+        x: root.width - 336px;
+        y: 16px;
+        width: 320px;
+        height: 76px;
+        border-radius: 12px;
+        background: #1c2230ee;
+        border-width: 1px;
+        border-color: #f59e0b88;
+
+        Text {
+            x: 14px;
+            y: 10px;
+            width: 292px;
+            color: #f8fafc;
+            font-size: 12px;
+            font-weight: 600;
+            text: root.integrity-title;
+            overflow: elide;
+        }
+
+        if root.integrity-recoverable : Rectangle {
+            x: 14px;
+            y: 40px;
+            width: 120px;
+            height: 26px;
+            border-radius: 6px;
+            background: recover-touch.has-hover ? #d97706 : #f59e0b;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: #0f172a;
+                font-size: 11px;
+                font-weight: 700;
+                text: "Riavvia";
+            }
+
+            recover-touch := TouchArea {
+                clicked => {
+                    root.integrity-recover();
+                }
+            }
+        }
+
+        Rectangle {
+            x: root.integrity-recoverable ? 144px : 14px;
+            y: 40px;
+            width: 96px;
+            height: 26px;
+            border-radius: 6px;
+            background: ignore-touch.has-hover ? #475569 : #334155;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: #e2e8f0;
+                font-size: 11px;
+                font-weight: 600;
+                text: "Ignora";
+            }
+
+            ignore-touch := TouchArea {
+                clicked => {
+                    root.integrity-ignore();
+                }
+            }
         }
     }
 }

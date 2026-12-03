@@ -53,6 +53,14 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   syscall `30..36, 40..41` (`SYS_NET_*`),
   wrapper `libvoid` e comandi reali `net`, `ping <ip|host>`, `http <host> [path]`
   nel Terminale Ring 3 (`avvia.bat` avvia QEMU con `-netdev user -device virtio-net-pci`).
+- Modulo separato **`integrity/`** (`integrity/integrity.{h,c}` + policy di
+  sicurezza Rust `no_std` in `integrity/security/rust/policy.rs`, zero
+  allocazioni heap, sigillo post-boot `integrity_seal()`, anti-boot-loop a
+  massimo 1 retry essenziale, cooldown 5 s / tetto 3 recovery in background):
+  controllo essenziale sincrono al boot (`KERNEL_INTEGRITY_BOOT_OK`) + monitor
+  silenzioso periodico in background + syscall `42..43` (`SYS_INTEGRITY_*`,
+  protette da `KERNEL_BUDGET_FLAG_INTEGRITY`) + notifica discreta nel desktop
+  `user-ui.elf` con pulsanti **Riavvia** / **Ignora**.
 - NX, WP, SMEP, SMAP, UMIP, guard page, canary, entropia hardware e CSPRNG
   hanno verifiche nell'immagine ordinaria. KPTI esclude heap kernel, vista
   ricorsiva, backbuffer GUI e slot device dalla vista utente, e abilita

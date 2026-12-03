@@ -49,6 +49,8 @@ pub const SYS_RMDIR: u64 = 38;
 pub const SYS_RENAME: u64 = 39;
 pub const SYS_NET_TCP_LISTEN: u64 = 40;
 pub const SYS_NET_TCP_ACCEPT: u64 = 41;
+pub const SYS_INTEGRITY_POLL: u64 = 42;
+pub const SYS_INTEGRITY_ACTION: u64 = 43;
 
 // ====== flags and errors ======
 
@@ -63,6 +65,7 @@ pub const BUDGET_FLAG_DISPLAY: u32 = 2;
 pub const BUDGET_FLAG_FS_WRITE: u32 = 4;
 pub const BUDGET_FLAG_NET: u32 = 8;
 pub const BUDGET_FLAG_CONSOLE: u32 = 16;
+pub const BUDGET_FLAG_INTEGRITY: u32 = 32;
 
 pub const INPUT_NONE: u32 = 0;
 pub const INPUT_KEY: u32 = 1;
@@ -707,6 +710,36 @@ pub struct NetTcpPeer {
     pub ip: u32,
     pub port: u16,
     pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct IntegrityEvent {
+    pub subsystem_id: u32,
+    pub state: u32,
+    pub error_code: u32,
+    pub recoverable: u32,
+    pub name: [u8; 16],
+}
+
+pub const INTEGRITY_STATE_OK: u32 = 1;
+pub const INTEGRITY_STATE_DEGRADED: u32 = 2;
+pub const INTEGRITY_STATE_FAILED: u32 = 3;
+pub const INTEGRITY_STATE_PERMANENTLY_FAILED: u32 = 4;
+
+pub const INTEGRITY_ACTION_IGNORE: u32 = 0;
+pub const INTEGRITY_ACTION_RECOVER: u32 = 1;
+
+#[cfg(not(test))]
+#[inline]
+pub fn integrity_poll(out: &mut IntegrityEvent) -> i64 {
+    raw_syscall(SYS_INTEGRITY_POLL, out as *mut IntegrityEvent as u64, 0, 0)
+}
+
+#[cfg(not(test))]
+#[inline]
+pub fn integrity_action(subsystem_id: u32, action: u32) -> i64 {
+    raw_syscall(SYS_INTEGRITY_ACTION, subsystem_id as u64, action as u64, 0)
 }
 
 #[cfg(not(test))]

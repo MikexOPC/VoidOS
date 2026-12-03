@@ -178,7 +178,8 @@ fn run_vfs_supervisor() -> ! {
             flags: libvoid::BUDGET_FLAG_DISPLAY
                 | libvoid::BUDGET_FLAG_SPAWN
                 | libvoid::BUDGET_FLAG_FS_WRITE
-                | libvoid::BUDGET_FLAG_NET,
+                | libvoid::BUDGET_FLAG_NET
+                | libvoid::BUDGET_FLAG_INTEGRITY,
         },
     };
     let ui_pid = libvoid::spawn(b"/bin/ui.elf", Some(&ui_args));

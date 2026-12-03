@@ -427,6 +427,33 @@ extern "C" fn program_main(mode: u64) -> ! {
     let quitting = Rc::new(Cell::new(false));
     let quit = quitting.clone();
     ui.on_quit_desktop(move || quit.set(true));
+    let integrity_subsys = Rc::new(Cell::new(u32::MAX));
+    {
+        let sub_rec = integrity_subsys.clone();
+        let ui_rec = ui.as_weak();
+        ui.on_integrity_recover(move || {
+            let id = sub_rec.get();
+            if id != u32::MAX {
+                let _ = libvoid::integrity_action(id, libvoid::INTEGRITY_ACTION_RECOVER);
+                sub_rec.set(u32::MAX);
+            }
+            if let Some(u) = ui_rec.upgrade() {
+                u.set_integrity_visible(false);
+            }
+        });
+        let sub_ign = integrity_subsys.clone();
+        let ui_ign = ui.as_weak();
+        ui.on_integrity_ignore(move || {
+            let id = sub_ign.get();
+            if id != u32::MAX {
+                let _ = libvoid::integrity_action(id, libvoid::INTEGRITY_ACTION_IGNORE);
+                sub_ign.set(u32::MAX);
+            }
+            if let Some(u) = ui_ign.upgrade() {
+                u.set_integrity_visible(false);
+            }
+        });
+    }
     let search_active = Rc::new(Cell::new(false));
     let search_toggle = search_active.clone();
     let search_ui = ui.as_weak();
@@ -629,6 +656,22 @@ extern "C" fn program_main(mode: u64) -> ! {
                 ui.set_display_label(clock_str);
                 ui.set_uptime_label(date_str);
                 last_uptime_second = second;
+                if integrity_subsys.get() == u32::MAX {
+                    let mut iev = libvoid::IntegrityEvent::default();
+                    if libvoid::integrity_poll(&mut iev) == 0 {
+                        let name_len = iev.name.iter().position(|&b| b == 0).unwrap_or(iev.name.len());
+                        let name = core::str::from_utf8(&iev.name[..name_len]).unwrap_or("sistema");
+                        let label = if iev.state == libvoid::INTEGRITY_STATE_DEGRADED {
+                            format!("Avviso {}: componente degradato", name)
+                        } else {
+                            format!("Errore {}: intervento consigliato", name)
+                        };
+                        integrity_subsys.set(iev.subsystem_id);
+                        ui.set_integrity_title(label.into());
+                        ui.set_integrity_recoverable(iev.recoverable != 0);
+                        ui.set_integrity_visible(true);
+                    }
+                }
             }
         }
         slint::platform::update_timers_and_animations();

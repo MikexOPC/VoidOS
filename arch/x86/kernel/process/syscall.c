@@ -4,6 +4,7 @@
 #include "manager.h"
 #include "kernel/mm/heap/heap.h"
 #include "kernel/vfs/vfs.h"
+#include "integrity/integrity.h"
 #include "lib/memory/copy.h"
 #include "arch/x86/kernel/cpu/percpu/internal.h"
 #ifdef KERNEL_PS2_INPUT
@@ -755,6 +756,35 @@ static BOOT_U64 sys_net_tcp_accept(X86_PROCESS_CPU *cpu, BOOT_U64 listen_handle,
     return (BOOT_U64)(int64_t)rc;
 }
 
+// ====== sys_integrity_poll ======
+
+static BOOT_U64 sys_integrity_poll(X86_PROCESS_CPU *cpu, BOOT_U64 out_ptr)
+{
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_INTEGRITY))
+        return RESULT_QUOTA;
+    if (!out_ptr || x86_process_copy_range(out_ptr, (BOOT_U64)sizeof(INTEGRITY_EVENT)) != 1)
+        return RESULT_RANGE;
+    INTEGRITY_EVENT ev = {0};
+    int rc = integrity_pop_event(&ev);
+    if (rc != INTEGRITY_OK)
+        return (BOOT_U64)(int64_t)rc;
+    if (x86_process_copy_user(cpu, (void *)out_ptr, &ev, out_ptr, (BOOT_U64)sizeof(ev), 1))
+        return RESULT_RANGE;
+    return 0ULL;
+}
+
+// ====== sys_integrity_action ======
+
+static BOOT_U64 sys_integrity_action(X86_PROCESS_CPU *cpu, BOOT_U64 subsystem_id, BOOT_U64 action)
+{
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_INTEGRITY))
+        return RESULT_QUOTA;
+    if (subsystem_id >= INTEGRITY_MAX_SUBSYSTEMS || action > INTEGRITY_ACTION_RECOVER)
+        return RESULT_RANGE;
+    int rc = integrity_apply_action((uint32_t)subsystem_id, (uint32_t)action, x86_gui_uptime_now_ms());
+    return (BOOT_U64)(int64_t)rc;
+}
+
 // ====== x86_process_syscall_dispatch ======
 
 int x86_process_syscall_dispatch(BOOT_U64 *frame)
@@ -946,6 +976,12 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_NET_TCP_ACCEPT) {
         GPR(frame, GPR_RAX) = sys_net_tcp_accept(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_INTEGRITY_POLL) {
+        GPR(frame, GPR_RAX) = sys_integrity_poll(cpu, GPR(frame, GPR_RDI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_INTEGRITY_ACTION) {
+        GPR(frame, GPR_RAX) = sys_integrity_action(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;

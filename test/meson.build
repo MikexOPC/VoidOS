@@ -604,3 +604,38 @@ shm_ring_host = executable(
     include_directories: inc,
 )
 test('shm_ring_host', shm_ring_host, env: runtime)
+
+# ====== integrity (boot check + background monitor + Rust security policy) ======
+
+integrity_policy_rust = executable(
+    'integrity_policy_rust',
+    repo / 'integrity/security/rust/policy.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('integrity_policy_rust', integrity_policy_rust)
+
+integrity_policy_obj = custom_target(
+    'integrity_policy_obj',
+    input: files(repo / 'integrity/security/rust/policy.rs'),
+    output: 'integrity_policy.obj',
+    depfile: 'integrity_policy.d',
+    command: [
+        rustc, '--edition=2024', '-D', 'warnings', '--crate-type=lib',
+        '-C', 'panic=abort', '-C', 'opt-level=2',
+        '--emit=obj=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+    ],
+)
+
+integrity_host = executable(
+    'integrity_host',
+    repo / 'integrity/integrity.c',
+    repo / 'kernel/sync/lock.c',
+    repo / 'kernel/sync/acquire.c',
+    repo / 'kernel/time/clock.c',
+    sync_atomics_obj,
+    integrity_policy_obj,
+    'integrity/integrity_test.c',
+    include_directories: inc,
+)
+test('integrity_host', integrity_host, env: runtime)
