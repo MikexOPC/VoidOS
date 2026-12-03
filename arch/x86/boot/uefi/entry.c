@@ -283,6 +283,16 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
     status = boot_prepare_vgpu(system_table,capabilities.PhysicalBits,
         (BOOT_START_INFO *)(UINTN)start_page.PhysicalBase,&gpu);
     if (status != EFI_SUCCESS) goto cleanup_kernel;
+    {
+        BOOT_START_INFO *start_info = (BOOT_START_INFO *)(UINTN)start_page.PhysicalBase;
+        lifecycle_handoff_init(&start_info->Lifecycle, LIFECYCLE_PROFILE_ORDINARY, 4U, 0U);
+        if (!lifecycle_handoff_is_valid(&start_info->Lifecycle)) {
+            status = EFI_INVALID_PARAMETER;
+            goto cleanup_kernel;
+        }
+        status = boot_log(system_table->ConOut, BOOT_OK, L"LIFECYCLE_HANDOFF_READY");
+        if (status != EFI_SUCCESS) goto cleanup_kernel;
+    }
 #ifdef BOOT_RUN_KERNEL
     {
         BOOT_EXIT_HANDOFF handoff = {&loaded, &stack, &capabilities, &tables, &start_page, &final_map, &descriptor_storage};

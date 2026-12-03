@@ -3,6 +3,7 @@
 #include "lib/firmware/acpi/rsdp.h"
 #include "kernel/drivers/video/framebuffer/framebuffer.h"
 #include "kernel/drivers/video/virtio/discovery/handoff.h"
+#include "manager/lifecycle/lifecycle.h"
 #include <stddef.h>
 
 // ====== contratto numerico di ingresso x64 ====== //
@@ -36,9 +37,11 @@ typedef struct {
     OS_ACPI_ROOT Acpi;
     OS_FRAMEBUFFER Framebuffer;
     KERNEL_VGPU_BOOT Gpu;
+    LIFECYCLE_BOOT_HANDOFF Lifecycle;
 } BOOT_START_INFO;
 
 _Static_assert(offsetof(BOOT_START_INFO, Framebuffer) == 168, "Framebuffer handoff offset");
 _Static_assert(offsetof(BOOT_START_INFO, Gpu) == 208, "PCI metadata offset");
-_Static_assert(sizeof(BOOT_START_INFO) == 536, "Contratto ingresso x64 versione 5");
+_Static_assert(offsetof(BOOT_START_INFO, Lifecycle) == 536, "Lifecycle handoff offset");
+_Static_assert(sizeof(BOOT_START_INFO) == 560, "Contratto ingresso x64 versione 5");
 #endif

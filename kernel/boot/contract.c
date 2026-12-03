@@ -3,6 +3,16 @@
 #include "arch/x86/configs/boot_profile.h"
 #include "kernel/drivers/video/framebuffer/handoff.h"
 
+// ====== lifecycle_handoff_contract_ok_private ======
+
+static int lifecycle_handoff_contract_ok_private(const LIFECYCLE_BOOT_HANDOFF *h)
+{
+    if (h->Magic == 0U && h->Version == 0U && h->Profile == 0U && h->MaxWeight == 0U &&
+        h->Flags == 0U && h->LoaderBootMs == 0U && h->Checksum == 0U && h->Reserved == 0U)
+        return 1;
+    return lifecycle_handoff_is_valid(h);
+}
+
 // ====== formato numerico controllato prima di leggere la mappa ====== //
 
 int kernel_validate_contract(const BOOT_START_INFO *info, BOOT_U64 root, BOOT_U64 entry)
@@ -10,7 +20,8 @@ int kernel_validate_contract(const BOOT_START_INFO *info, BOOT_U64 root, BOOT_U6
     if (!info || info->Signature != BOOT_START_SIGNATURE || info->Version != BOOT_START_VERSION ||
         info->Size != sizeof(*info) || info->Reserved || info->MemoryReserved ||
         !os_acpi_root_valid(&info->Acpi, 52) || !fb_handoff_valid(&info->Framebuffer,52) ||
-        !kernel_vgpu_boot_valid(&info->Gpu,52)
+        !kernel_vgpu_boot_valid(&info->Gpu,52) ||
+        !lifecycle_handoff_contract_ok_private(&info->Lifecycle)
     ) return 0;
 
     if (info->RequiredFeatures != BOOT_START_FEATURES || info->EnabledFeatures != BOOT_START_FEATURES ||
