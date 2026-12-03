@@ -570,6 +570,14 @@ net_host = executable(
 )
 test('net_host', net_host, env: runtime)
 
+e1000_host = executable(
+    'e1000_host',
+    repo / 'kernel/drivers/net/e1000/e1000.c',
+    'kernel/drivers/net/e1000/e1000_test.c',
+    include_directories: inc,
+)
+test('e1000_host', e1000_host, env: runtime)
+
 # ====== NVMe storage driver ======
 
 nvme_host = executable(

@@ -38,7 +38,9 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   **USB Mass Storage** (Bulk-Only Transport + SCSI `READ(10)`/`WRITE(10)`/`READ CAPACITY(10)`,
   block device con cache a 64 settori con **unmount/remount VFS live** su `/usb`).
 - Rete **VirtIO-net** (VirtIO 1.2 §5.1, PCI `0x1AF4:0x1041`/`0x1000`, MSI-X
-  vettore `0x47`, fallback `KERNEL_VIRTIO_NET_ABSENT` se assente) dietro
+  vettore `0x47`, fallback `KERNEL_VIRTIO_NET_ABSENT` se assente) e **Intel
+  `e1000`/`e1000e`** (`8254x`/`82574L`/`I217`/`I219`, PCI `0x8086`, MSI vettore
+  `0x49` o polling, fallback automatico quando `VirtIO-net` è assente) dietro
   interfaccia astratta `KERNEL_NET_DEVICE`, stack di protocolli `no_std`
   panic-free in Rust (`Ethernet II`, `ARP`, `IPv4`, `ICMP`, `UDP`, `DHCPv4`,
   `DNS` RFC 1035, `TCP` client RFC 9293), syscall `30..36` (`SYS_NET_*`),
@@ -88,8 +90,9 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
 - Lo stack di rete supporta solo IPv4, client TCP (con riordino RX out-of-order
   on-demand + FIN OOO, stima RTT/RTO RFC 6298 con backoff esponenziale, Fast
   Retransmit RFC 5681 su 3 dup-ACK, zero-window probe e Window Update ACK;
-  niente listen/accept né TLS/HTTPS) e un solo NIC `VirtIO-net`, verificato su
-  QEMU SLIRP (`-netdev user`).
+  niente listen/accept né TLS/HTTPS), `VirtIO-net` e **Intel `e1000e` (`82574L`,
+  MSI `0x49`)** verificati live su QEMU SLIRP (`DHCP` + `ping`); `e1000` PCI
+  legacy (`82540EM`, senza MSI) inizializza ma va in timeout DHCP su QEMU TCG.
 - USB xHCI supporta hub USB 2.0 esterni in cascata fino a 5 livelli (tier 1..5,
   Route String 20 bit + propagazione TT; hotplug dinamico sulle porte downstream
   degli hub non ancora abilitato) e fino a 4 dispositivi USB Mass Storage

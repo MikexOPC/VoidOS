@@ -21,6 +21,7 @@
 #include "arch/x86/kernel/scheduler/irq/preempt.h"
 #include "arch/x86/kernel/drivers/storage/virtio_blk/native.h"
 #include "arch/x86/kernel/drivers/net/virtio_net/native.h"
+#include "arch/x86/kernel/drivers/net/e1000/native.h"
 #include "arch/x86/kernel/drivers/storage/ahci/native.h"
 #include "arch/x86/kernel/drivers/storage/nvme/native.h"
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
@@ -145,6 +146,7 @@ int x86_ps2_after_dispatch(void)
     x86_nvme_stop();
     x86_xhci_stop();
     x86_virtio_net_stop();
+    x86_e1000_stop();
 #ifdef KERNEL_AP_TASKS
     // The dispatcher must still own the scheduler while xcn_close drains event 7.
     if (xis_native.Count >= 2 && (!kernel_text("KERNEL_AP_TASK_JOBS: ") ||
@@ -227,6 +229,9 @@ int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
     }
     if (!x86_virtio_net_start(env, directory, clock)) {
         kernel_log(3, "VIRTIO_NET_START_FAILED"); return 0;
+    }
+    if (!x86_virtio_net_device() && !x86_e1000_start(env, directory, clock)) {
+        kernel_log(3, "E1000_START_FAILED"); return 0;
     }
     kernel_vfs_set_clock(x86_rtc_fat_timestamp);
     if (!kernel_vfs_system_start(kernel_heap(), x86_virtio_blk_cache(), x86_ahci_cache(), x86_xhci_msc_cache(), x86_nvme_cache())) {
