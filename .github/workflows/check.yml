@@ -61,9 +61,15 @@ jobs:
             if (!(Test-Path "$msysBin\share")) {
               New-Item -ItemType Junction -Path "$msysBin\share" -Target $msysShare | Out-Null
             }
+            $pfShare = "$env:ProgramFiles\share"
+            if (!(Test-Path $pfShare)) { New-Item -ItemType Directory -Path $pfShare | Out-Null }
+            if (!(Test-Path "$pfShare\qemu")) {
+              New-Item -ItemType Junction -Path "$pfShare\qemu" -Target $msysShare | Out-Null
+            }
             $qemuDir = "$env:ProgramFiles\qemu"
             if (Test-Path $qemuDir) { Remove-Item -Recurse -Force $qemuDir }
             New-Item -ItemType Junction -Path $qemuDir -Target $msysBin | Out-Null
+            Add-Content -Path $env:GITHUB_PATH -Value $msysBin
           }
           Get-ChildItem "$env:ProgramFiles\qemu\share\edk2-x86_64-code.fd", "$env:ProgramFiles\qemu\share\edk2-i386-vars.fd"
           & $qemuExe --version
