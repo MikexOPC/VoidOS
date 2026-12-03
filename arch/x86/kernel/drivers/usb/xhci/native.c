@@ -1,5 +1,6 @@
 #include "native.h"
 #include "arch/x86/kernel/timer/tsc/tsc.h"
+#include "arch/x86/kernel/drivers/memory/iommu/intel/manager/manager.h"
 #include <intrin.h>
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/kernel/interrupts/apic/probe.h"
@@ -203,6 +204,11 @@ static void *transport_alloc_dma_page_private(void *context, uint64_t *phys_out)
 
     uint64_t page_phys = 0ULL;
     if (!x86_heap_virt_to_phys((uintptr_t)page, &page_phys))
+        return NULL;
+
+    uint32_t iommu_did = 0U;
+    if (!x86_iommu_attach_device((uint8_t)rt->Bus, (uint8_t)rt->Device, (uint8_t)rt->Function, &iommu_did) ||
+        !x86_iommu_map_phys_pages(iommu_did, page_phys, 1U, 1))
         return NULL;
 
     for (uint32_t i = 0; i < 4096U; ++i)

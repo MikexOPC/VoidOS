@@ -434,7 +434,8 @@ int kernel_virtio_net_init(
         return KERNEL_NET_ERR_UNSUPPORTED;
 
     uint32_t drv_feat_lo = dev_feat_lo & (VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS);
-    uint32_t drv_feat_hi = VIRTIO_NET_F_VERSION_1_HI;
+    // OASIS VirtIO 1.2 §6: negotiate VIRTIO_F_ACCESS_PLATFORM (bit 33 = word 1 bit 1) when offered.
+    uint32_t drv_feat_hi = VIRTIO_NET_F_VERSION_1_HI | (dev_feat_hi & (1U << 1));
     if (!mmio_write_private(transport, VIRTIO_NET_REGION_COMMON, COMMON_GFSELECT, 4U, 0U) ||
         !mmio_write_private(transport, VIRTIO_NET_REGION_COMMON, COMMON_GF, 4U, drv_feat_lo) ||
         !mmio_write_private(transport, VIRTIO_NET_REGION_COMMON, COMMON_GFSELECT, 4U, 1U) ||

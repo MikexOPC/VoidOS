@@ -22,6 +22,7 @@
 #include "arch/x86/kernel/drivers/storage/virtio_blk/native.h"
 #include "arch/x86/kernel/drivers/net/virtio_net/native.h"
 #include "arch/x86/kernel/drivers/net/e1000/native.h"
+#include "arch/x86/kernel/drivers/memory/iommu/intel/manager/manager.h"
 #include "arch/x86/kernel/drivers/storage/ahci/native.h"
 #include "arch/x86/kernel/drivers/storage/nvme/native.h"
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
@@ -215,6 +216,9 @@ int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
         !x86_watchdog_valid() || env->Window != watchdog->Env.Window || env->Mapping != watchdog->Env.Mapping) return 0;
     session.Env = *env; session.Clock = *clock;
     session.Persistent = persistent != 0;
+    if (!x86_iommu_start(env, directory, clock)) {
+        kernel_log(2, "IOMMU_START_FAILED");
+    }
     if (!x86_virtio_blk_start(env, directory, clock)) {
         kernel_log(3, "VIRTIO_BLK_START_FAILED"); return 0;
     }

@@ -216,6 +216,9 @@ int kernel_virtio_blk_init(
         (void)mmio_write_private(transport, VIRTIO_REGION_COMMON, COMMON_STATUS, 1, VIRTIO_STATUS_FAILED);
         return KERNEL_STORAGE_ERR_CORRUPT;
     }
+    // OASIS VirtIO 1.2 §6: negotiate VIRTIO_F_ACCESS_PLATFORM (bit 33 = word 1 bit 1) when offered.
+    if ((feat_high & (1U << 1)) != 0U)
+        drv_high |= (1U << 1);
 
     if (!mmio_write_private(transport, VIRTIO_REGION_COMMON, COMMON_GFSELECT, 4, 0) ||
         !mmio_write_private(transport, VIRTIO_REGION_COMMON, COMMON_GF, 4, drv_low) ||

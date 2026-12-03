@@ -1,5 +1,6 @@
 #include "native.h"
 #include "arch/x86/kernel/timer/tsc/tsc.h"
+#include "arch/x86/kernel/drivers/memory/iommu/intel/manager/manager.h"
 #include <intrin.h>
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "arch/x86/kernel/interrupts/registry/registry.h"
@@ -420,6 +421,11 @@ int x86_nvme_start(
         return 0;
     uint64_t dma_phys = 0ULL;
     if (!x86_heap_virt_to_phys((uintptr_t)dma_pages, &dma_phys))
+        return 0;
+
+    uint32_t iommu_did = 0U;
+    if (!x86_iommu_attach_device((uint8_t)nvme_rt.Bus, (uint8_t)nvme_rt.Device, (uint8_t)nvme_rt.Function, &iommu_did) ||
+        !x86_iommu_map_virt_pages(iommu_did, dma_pages, NVME_DMA_PAGES, 1))
         return 0;
 
     nvme_rt.Window = env->Window;

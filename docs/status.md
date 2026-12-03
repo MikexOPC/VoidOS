@@ -125,7 +125,14 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
   vengono caricati dal VFS.
 - La vista utente conserva le mapping supervisor minime per le transizioni.
   Le mitigazioni speculative (`IA32_SPEC_CTRL` IBRS/STIBP) vengono abilitate su BSP e su tutti gli AP quando supportate dalla CPU. **ASLR userspace** è attivo con `kernel_random_u64()` su tutti i processi Ring 3: base ELF PIE (`ET_DYN` + `R_X86_64_RELATIVE`, ~12 bit), stack utente su PT dedicata in `[0x02000000, 0x10000000)` con guard page e jitter 16B (~23 bit) e mapping SHM su 384 slot PD (768 MiB); manca ancora KASLR del kernel.
-- L'isolamento DMA tramite Intel VT-d IOMMU è attivo oggi solo sul driver VirtIO-GPU; i driver PCI AHCI, NVMe, VirtIO-blk, xHCI e VirtIO-net usano ancora DMA fisico diretto (`x86_heap_virt_to_phys`).
+- L'isolamento DMA tramite **Intel VT-d IOMMU multi-device** (`DRHD`, 3/4-level
+  second-level page tables per-BDF, deny-by-default su tutta la RAM non mappata,
+  `RMRR` rifiutato fail-safe) è compilato nell'immagine di produzione `ordinary`
+  e collegato a `VirtIO-blk`, `AHCI`, `NVMe`, `xHCI`, `VirtIO-net` ed `e1000`/`e1000e`
+  (con fallback automatico `KERNEL_IOMMU_ABSENT` quando `DMAR` è assente).
+  Verificato live su QEMU q35 con `-device intel-iommu,intremap=off` (`TE=1`,
+  `VirtIO-blk`, `e1000e`, `VirtIO-net`, `xHCI`, mount VFS, DHCP + ping senza fault);
+  non ancora provato su hardware fisico reale.
 - Dubbio accettato il 15 novembre 2026: in 1 sessione su 21 con tre QEMU
   paralleli un AP non ha confermato lo shootdown TLB entro 1 s (`K4TLBACK`).
   Causa ignota; nove ripetizioni diagnostiche non lo hanno riprodotto.

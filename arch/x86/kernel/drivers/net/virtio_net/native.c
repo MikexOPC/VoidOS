@@ -4,6 +4,7 @@
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "arch/x86/kernel/interrupts/registry/registry.h"
 #include "arch/x86/kernel/timer/tsc/tsc.h"
+#include "arch/x86/kernel/drivers/memory/iommu/intel/manager/manager.h"
 #include "arch/x86/mm/devices/lapic.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/mm/paging/heap/authority.h"
@@ -494,6 +495,11 @@ int x86_virtio_net_start(
 
     uint64_t dma_phys = 0ULL;
     if (!x86_heap_virt_to_phys((uintptr_t)dma_pages, &dma_phys))
+        return 0;
+
+    uint32_t iommu_did = 0U;
+    if (!x86_iommu_attach_device((uint8_t)vnet_rt.Bus, (uint8_t)vnet_rt.Device, (uint8_t)vnet_rt.Function, &iommu_did) ||
+        !x86_iommu_map_virt_pages(iommu_did, dma_pages, VIRTIO_NET_DMA_PAGES, 1))
         return 0;
 
     vnet_rt.Window = env->Window;

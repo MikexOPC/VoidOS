@@ -578,6 +578,14 @@ e1000_host = executable(
 )
 test('e1000_host', e1000_host, env: runtime)
 
+vtd_manager_host = executable(
+    'vtd_manager_host',
+    repo / 'arch/x86/kernel/drivers/memory/iommu/intel/manager/core.c',
+    'arch/x86/kernel/drivers/memory/iommu/vtd_manager_test.c',
+    include_directories: inc,
+)
+test('vtd_manager_host', vtd_manager_host, env: runtime)
+
 # ====== NVMe storage driver ======
 
 nvme_host = executable(
