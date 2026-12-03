@@ -464,13 +464,14 @@ static void handle_frame_private(const uint8_t *frame, uint32_t len)
     }
 
     if (ip.Protocol == KNET_IP_PROTO_TCP && knet_state.Configured && ip.DstIp == knet_state.Ip)
-        knet_tcp_handle_segment_internal(&ip, l4, l4_len);
+        knet_tcp_handle_segment_internal(&ip, eth.Src, l4, l4_len);
 }
 
 // ====== knet_poll_locked_internal ======
 
 uint32_t knet_poll_locked_internal(void)
 {
+    knet_tcp_reap_time_wait_internal();
     if (!knet_state.Dev || !knet_state.Dev->Ops || !knet_state.Dev->Ops->PollRx)
         return 0U;
     uint8_t frame[KERNEL_NET_MAX_FRAME_BYTES];

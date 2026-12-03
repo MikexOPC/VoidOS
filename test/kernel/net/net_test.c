@@ -556,6 +556,65 @@ static void zwnd_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
     }
 }
 
+// ====== server_on_tx ======
+
+static uint32_t srv_synack_seen;
+static uint32_t srv_synack_seq;
+static uint32_t srv_synack_ack;
+static uint32_t srv_fin_seen;
+static uint32_t srv_fin_seq;
+static uint32_t srv_rst_seen;
+static uint32_t srv_pure_ack_seen;
+static uint8_t  srv_tx_buf[64];
+static uint32_t srv_tx_len;
+static uint32_t srv_cli_next_seq;
+
+static void server_on_tx(void *nic_ptr, const uint8_t *frame, uint32_t len)
+{
+    (void)nic_ptr;
+    KNET_ETH_INFO eth;
+    KNET_IPV4_INFO ip;
+    KNET_TCP_INFO tcp;
+    if (!knet_eth_parse(frame, len, &eth) || eth.EtherType != KNET_ETHERTYPE_IPV4)
+        return;
+    if (!knet_ipv4_parse(frame + eth.PayloadOffset, eth.PayloadLen, &ip) || ip.Protocol != KNET_IP_PROTO_TCP)
+        return;
+    const uint8_t *l4 = frame + eth.PayloadOffset + ip.HeaderLen;
+    if (!knet_tcp_parse(ip.SrcIp, ip.DstIp, l4, ip.PayloadLen, &tcp))
+        return;
+    if ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK)) == (KNET_TCP_SYN | KNET_TCP_ACK)) {
+        ++srv_synack_seen;
+        srv_synack_seq = tcp.Seq;
+        srv_synack_ack = tcp.Ack;
+        return;
+    }
+    if ((tcp.Flags & KNET_TCP_RST) != 0U) {
+        ++srv_rst_seen;
+        return;
+    }
+    if ((tcp.Flags & KNET_TCP_FIN) != 0U) {
+        ++srv_fin_seen;
+        srv_fin_seq = tcp.Seq;
+        return;
+    }
+    if (tcp.PayloadLen > 0U) {
+        uint32_t take = tcp.PayloadLen;
+        if (srv_tx_len + take > sizeof(srv_tx_buf))
+            take = (uint32_t)sizeof(srv_tx_buf) - srv_tx_len;
+        if (take > 0U) {
+            memcpy(srv_tx_buf + srv_tx_len, l4 + tcp.HeaderLen, take);
+            srv_tx_len += take;
+        }
+        push_tcp_frame(
+            GW_MAC, ip.DstIp, ip.SrcIp, tcp.DstPort, tcp.SrcPort,
+            srv_cli_next_seq, tcp.Seq + tcp.PayloadLen, KNET_TCP_ACK, NULL, 0U
+        );
+        return;
+    }
+    if (tcp.Flags == KNET_TCP_ACK)
+        ++srv_pure_ack_seen;
+}
+
 int main(void)
 {
     CHECK(kernel_heap_init(&test_heap, heap_arena, 160U));
@@ -789,6 +848,83 @@ int main(void)
     CHECK(zwnd_probe_len == 1U);
     CHECK(zwnd_total_acked == 6U);
     kernel_net_close_owned(102ULL);
+
+    // 12. TCP server listen + 3-way handshake + accept + bidirectional recv/send.
+    KERNEL_HEAP_STATS before_srv = kernel_heap_stats(&test_heap);
+    mock_nic.OnTx = server_on_tx;
+    srv_synack_seen = 0U;
+    srv_fin_seen = 0U;
+    srv_rst_seen = 0U;
+    srv_pure_ack_seen = 0U;
+    srv_tx_len = 0U;
+    memset(srv_tx_buf, 0, sizeof(srv_tx_buf));
+
+    CHECK(kernel_net_tcp_listen(200ULL, 0U) == KERNEL_NET_ERR_PARAM);
+    int hl = kernel_net_tcp_listen(200ULL, 8080U);
+    CHECK(hl >= 1);
+    CHECK(kernel_net_tcp_listen(201ULL, 8080U) == KERNEL_NET_ERR_FULL);
+
+    const uint32_t cli_ip = IP4(10, 0, 2, 50);
+    const uint16_t cli_port = 40001U;
+    const uint32_t cli_isn = 50000U;
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), cli_port, 8080U, cli_isn, 0U, KNET_TCP_SYN, NULL, 0U);
+    kernel_net_poll();
+    CHECK(srv_synack_seen == 1U);
+    CHECK(srv_synack_ack == cli_isn + 1U);
+
+    // Complete 3-way handshake with piggybacked client payload.
+    const uint8_t cli_msg[] = "HELLO_SRV";
+    srv_cli_next_seq = cli_isn + 1U + 9U;
+    push_tcp_frame(
+        GW_MAC, cli_ip, IP4(10, 0, 2, 15), cli_port, 8080U,
+        cli_isn + 1U, srv_synack_seq + 1U, KNET_TCP_PSH | KNET_TCP_ACK, cli_msg, 9U
+    );
+    uint32_t peer_ip = 0U;
+    uint16_t peer_port = 0U;
+    int hc = kernel_net_tcp_accept(200ULL, hl, 100U, &peer_ip, &peer_port);
+    CHECK(hc >= 1);
+    CHECK(peer_ip == cli_ip);
+    CHECK(peer_port == cli_port);
+
+    uint8_t srv_rx[32] = {0};
+    CHECK(kernel_net_tcp_recv(200ULL, hc, srv_rx, sizeof(srv_rx), 100U) == 9);
+    CHECK(memcmp(srv_rx, "HELLO_SRV", 9) == 0);
+    CHECK(kernel_net_tcp_send(200ULL, hc, (const uint8_t *)"WORLD_CLI", 9U, 100U) == 9);
+    CHECK(srv_tx_len == 9U);
+    CHECK(memcmp(srv_tx_buf, "WORLD_CLI", 9) == 0);
+
+    // 13. TIME_WAIT on clean close: retransmitted peer FIN receives ACK, then slot reaps.
+    CHECK(kernel_net_tcp_close(200ULL, hc) == KERNEL_NET_OK);
+    CHECK(srv_fin_seen >= 1U);
+    uint32_t acks_before_fin = srv_pure_ack_seen;
+    push_tcp_frame(
+        GW_MAC, cli_ip, IP4(10, 0, 2, 15), cli_port, 8080U,
+        srv_cli_next_seq, srv_fin_seq + 1U, KNET_TCP_FIN | KNET_TCP_ACK, NULL, 0U
+    );
+    kernel_net_poll();
+    CHECK(srv_pure_ack_seen == acks_before_fin + 1U);
+
+    // Expire TIME_WAIT after fallback poll threshold (64 polls without clock).
+    for (uint32_t p = 0U; p < 70U; ++p)
+        kernel_net_poll();
+    acks_before_fin = srv_pure_ack_seen;
+    push_tcp_frame(
+        GW_MAC, cli_ip, IP4(10, 0, 2, 15), cli_port, 8080U,
+        srv_cli_next_seq, srv_fin_seq + 1U, KNET_TCP_FIN | KNET_TCP_ACK, NULL, 0U
+    );
+    kernel_net_poll();
+    CHECK(srv_pure_ack_seen == acks_before_fin);
+
+    // 14. Closing listener resets and frees pending unaccepted SYN_RCVD children with zero leaks.
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 40002U, 8080U, 60000U, 0U, KNET_TCP_SYN, NULL, 0U);
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 40003U, 8080U, 70000U, 0U, KNET_TCP_SYN, NULL, 0U);
+    kernel_net_poll();
+    uint32_t rsts_before_close = srv_rst_seen;
+    CHECK(kernel_net_tcp_close(200ULL, hl) == KERNEL_NET_OK);
+    CHECK(srv_rst_seen == rsts_before_close + 2U);
+    KERNEL_HEAP_STATS after_srv = kernel_heap_stats(&test_heap);
+    CHECK(after_srv.FreePages == before_srv.FreePages);
+    CHECK(after_srv.Objects == before_srv.Objects);
 
     printf("PASS net_host\n");
     return 0;

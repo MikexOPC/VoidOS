@@ -20,6 +20,9 @@
 #define KNET_TCP_RTO_MIN_MS  200U
 #define KNET_TCP_RTO_MAX_MS  3000U
 #define KNET_TCP_MAX_RETRANS 4U
+#define KNET_TCP_LISTEN_BACKLOG 8U   // Max pending unaccepted children per LISTEN socket.
+#define KNET_TCP_TIME_WAIT_MS   2000U // Bounded 2*MSL TIME_WAIT duration in milliseconds.
+#define KNET_TCP_TIME_WAIT_POLLS 64U // Fallback reap threshold when no clock is attached.
 #define KNET_UDP_WAIT_CAP   1500U
 #define KNET_MAX_WAITERS    4U     // Concurrent ICMP/UDP/ARP waiter slots (lock released during WaitEvent).
 
@@ -27,6 +30,9 @@
 #define KNET_TCP_SYN_SENT    1U
 #define KNET_TCP_ESTABLISHED 2U
 #define KNET_TCP_PEER_CLOSED 3U
+#define KNET_TCP_LISTEN      4U
+#define KNET_TCP_SYN_RCVD    5U
+#define KNET_TCP_TIME_WAIT   6U
 
 typedef struct {
     uint64_t  OwnerPid;
@@ -52,6 +58,11 @@ typedef struct {
     uint32_t  RttvarMs;
     uint32_t  RtoMs;
     uint32_t  DupAckCount;
+    uint32_t  PendingAccept;
+    uint32_t  ListenSlot;
+    uint32_t  ListenGen;
+    uint32_t  TimeWaitStart;
+    uint32_t  TimeWaitSpins;
 } KNET_TCP_CONN;
 
 typedef struct {
@@ -146,6 +157,12 @@ uint32_t knet_poll_locked_internal(void);
 void     knet_wait_rx_internal(void);
 int      knet_arp_resolve_locked_internal(uint32_t target_ip, uint8_t mac_out[6], uint32_t timeout_ms, int *lock_held);
 uint16_t knet_ephemeral_port_internal(void);
-void     knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l4, uint32_t l4_len);
+void     knet_tcp_handle_segment_internal(
+    const KNET_IPV4_INFO *ip,
+    const uint8_t src_mac[6],
+    const uint8_t *l4,
+    uint32_t l4_len
+);
+void     knet_tcp_reap_time_wait_internal(void);
 
 #endif

@@ -655,6 +655,42 @@ static BOOT_U64 sys_net_tcp_close(X86_PROCESS_CPU *cpu, BOOT_U64 handle)
     return (BOOT_U64)(int64_t)kernel_net_tcp_close(cpu->Pid, (int)handle);
 }
 
+// ====== sys_net_tcp_listen ======
+
+static BOOT_U64 sys_net_tcp_listen(X86_PROCESS_CPU *cpu, BOOT_U64 port)
+{
+    if (!cpu || !cpu->Pid || port == 0ULL || port > 65535ULL)
+        return RESULT_RANGE;
+    return (BOOT_U64)(int64_t)kernel_net_tcp_listen(cpu->Pid, (uint16_t)port);
+}
+
+// ====== sys_net_tcp_accept ======
+
+static BOOT_U64 sys_net_tcp_accept(X86_PROCESS_CPU *cpu, BOOT_U64 listen_handle, BOOT_U64 timeout_ms, BOOT_U64 peer_out_ptr)
+{
+    if (!cpu || !cpu->Pid)
+        return RESULT_RANGE;
+    struct {
+        uint32_t  Ip;
+        uint16_t  Port;
+        uint16_t  Reserved;
+    } peer;
+    if (peer_out_ptr != 0ULL && x86_process_copy_range(peer_out_ptr, (BOOT_U64)sizeof(peer)) != 1)
+        return RESULT_RANGE;
+    uint32_t timeout = timeout_ms > 15000ULL ? 15000U : (uint32_t)timeout_ms;
+    peer.Ip = 0U;
+    peer.Port = 0U;
+    peer.Reserved = 0U;
+    int rc = kernel_net_tcp_accept(cpu->Pid, (int)listen_handle, timeout, &peer.Ip, &peer.Port);
+    if (rc > 0 && peer_out_ptr != 0ULL) {
+        if (x86_process_copy_user(cpu, (void *)peer_out_ptr, &peer, peer_out_ptr, (BOOT_U64)sizeof(peer), 1)) {
+            (void)kernel_net_tcp_close(cpu->Pid, rc);
+            return RESULT_RANGE;
+        }
+    }
+    return (BOOT_U64)(int64_t)rc;
+}
+
 // ====== x86_process_syscall_dispatch ======
 
 int x86_process_syscall_dispatch(BOOT_U64 *frame)
@@ -840,6 +876,12 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_RENAME) {
         GPR(frame, GPR_RAX) = sys_rename(cpu, GPR(frame, GPR_RDI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_NET_TCP_LISTEN) {
+        GPR(frame, GPR_RAX) = sys_net_tcp_listen(cpu, GPR(frame, GPR_RDI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_NET_TCP_ACCEPT) {
+        GPR(frame, GPR_RAX) = sys_net_tcp_accept(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;

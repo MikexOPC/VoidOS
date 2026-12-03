@@ -39,6 +39,89 @@ static KNET_TCP_CONN *tcp_lookup_slot_locked_private(uint32_t slot, uint64_t own
     return c;
 }
 
+// ====== tcp_free_slot_buffers_private ======
+
+static void tcp_free_slot_buffers_private(KNET_TCP_CONN *c)
+{
+    KERNEL_HEAP *heap = knet_state.Heap;
+    if (heap && c->RxBuf)
+        (void)kernel_heap_free(heap, c->RxBuf);
+    if (heap && c->RxOooBuf)
+        (void)kernel_heap_free(heap, c->RxOooBuf);
+    c->RxBuf = NULL;
+    c->RxOooBuf = NULL;
+    c->RxHead = 0U;
+    c->RxTail = 0U;
+    c->RxCount = 0U;
+    c->RxOooCount = 0U;
+    c->FinPending = 0U;
+}
+
+// ====== knet_tcp_reap_time_wait_internal ======
+
+// RFC 9293 §3.10.7.4: expire TIME_WAIT slots after bounded 2*MSL window.
+void knet_tcp_reap_time_wait_internal(void)
+{
+    if (!knet_state.Tcp || !knet_state.TcpCap)
+        return;
+    uint32_t limit = knet_ticks_for_ms_internal(KNET_TCP_TIME_WAIT_MS);
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *c = &knet_state.Tcp[i];
+        if (c->State != KNET_TCP_TIME_WAIT)
+            continue;
+        int expired = 0;
+        if (knet_state.HasClock) {
+            if (kernel_clock_elapsed(&knet_state.Clock, c->TimeWaitStart) >= limit)
+                expired = 1;
+        } else {
+            ++c->TimeWaitSpins;
+            if (c->TimeWaitSpins >= KNET_TCP_TIME_WAIT_POLLS)
+                expired = 1;
+        }
+        if (expired) {
+            c->OwnerPid = 0ULL;
+            c->PendingAccept = 0U;
+            c->State = KNET_TCP_CLOSED;
+        }
+    }
+}
+
+// ====== tcp_alloc_slot_locked_private ======
+
+static int tcp_alloc_slot_locked_private(void)
+{
+    knet_tcp_reap_time_wait_internal();
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        if (knet_state.Tcp[i].State == KNET_TCP_CLOSED)
+            return (int)i;
+    }
+    uint32_t prev_cap = knet_state.TcpCap;
+    if (tcp_grow_table_locked_private())
+        return (int)prev_cap;
+
+    // Table at ceiling: recycle the oldest TIME_WAIT slot under pressure.
+    int best = -1;
+    uint32_t best_age = 0U;
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *c = &knet_state.Tcp[i];
+        if (c->State != KNET_TCP_TIME_WAIT)
+            continue;
+        uint32_t age = knet_state.HasClock
+            ? kernel_clock_elapsed(&knet_state.Clock, c->TimeWaitStart)
+            : c->TimeWaitSpins;
+        if (best < 0 || age >= best_age) {
+            best = (int)i;
+            best_age = age;
+        }
+    }
+    if (best >= 0) {
+        knet_state.Tcp[best].OwnerPid = 0ULL;
+        knet_state.Tcp[best].PendingAccept = 0U;
+        knet_state.Tcp[best].State = KNET_TCP_CLOSED;
+    }
+    return best;
+}
+
 // ====== tcp_close_slot_locked_private ======
 
 static void tcp_close_slot_locked_private(uint32_t slot, uint64_t owner_pid, uint32_t gen, int drain_poll, int *lock_held)
@@ -47,27 +130,52 @@ static void tcp_close_slot_locked_private(uint32_t slot, uint64_t owner_pid, uin
     if (!c)
         return;
 
+    if (c->State == KNET_TCP_LISTEN) {
+        for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+            KNET_TCP_CONN *ch = &knet_state.Tcp[i];
+            if (ch->State != KNET_TCP_CLOSED && ch->PendingAccept &&
+                ch->ListenSlot == slot && ch->ListenGen == gen) {
+                if (ch->RemoteIp != 0U) {
+                    (void)knet_send_tcp_segment_internal(
+                        ch->RemoteMac, knet_state.Ip, ch->RemoteIp,
+                        ch->LocalPort, ch->RemotePort, ch->SndNxt, ch->RcvNxt,
+                        KNET_TCP_RST | KNET_TCP_ACK, 0U, NULL, 0U
+                    );
+                }
+                tcp_free_slot_buffers_private(ch);
+                ch->PendingAccept = 0U;
+                ch->OwnerPid = 0ULL;
+                ch->State = KNET_TCP_CLOSED;
+            }
+        }
+        c = tcp_lookup_slot_locked_private(slot, owner_pid, gen);
+        if (!c)
+            return;
+        tcp_free_slot_buffers_private(c);
+        c->PendingAccept = 0U;
+        c->OwnerPid = 0ULL;
+        c->State = KNET_TCP_CLOSED;
+        return;
+    }
+
+    int enter_time_wait = 0;
     if (c->State == KNET_TCP_ESTABLISHED && c->RxCount > 0U) {
         // RFC 2525 §2.17: closing with unread RX data sends RST so the peer does not assume delivery.
-        uint8_t rst_seg[20];
-        uint32_t rlen = knet_tcp_build(
-            rst_seg, sizeof(rst_seg), knet_state.Ip, c->RemoteIp,
+        (void)knet_send_tcp_segment_internal(
+            c->RemoteMac, knet_state.Ip, c->RemoteIp,
             c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
             KNET_TCP_RST | KNET_TCP_ACK, 0U, NULL, 0U
         );
-        if (rlen)
-            (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, rst_seg, rlen);
     } else if (c->State == KNET_TCP_ESTABLISHED || c->State == KNET_TCP_PEER_CLOSED) {
-        uint8_t fin_seg[20];
+        enter_time_wait = 1;
         uint32_t fin_seq = c->SndNxt;
         c->SndNxt += 1U;
-        uint32_t flen = knet_tcp_build(
-            fin_seg, sizeof(fin_seg), knet_state.Ip, c->RemoteIp,
+        uint16_t fin_wnd = (uint16_t)(KNET_TCP_RX_CAP - c->RxCount);
+        (void)knet_send_tcp_segment_internal(
+            c->RemoteMac, knet_state.Ip, c->RemoteIp,
             c->LocalPort, c->RemotePort, fin_seq, c->RcvNxt,
-            KNET_TCP_FIN | KNET_TCP_ACK, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount), NULL, 0U
+            KNET_TCP_FIN | KNET_TCP_ACK, fin_wnd, NULL, 0U
         );
-        if (flen)
-            (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, fin_seg, flen);
         if (drain_poll) {
             uint32_t start = 0U;
             if (knet_state.HasClock)
@@ -80,10 +188,14 @@ static void tcp_close_slot_locked_private(uint32_t slot, uint64_t owner_pid, uin
                 c = tcp_lookup_slot_locked_private(slot, owner_pid, gen);
                 if (!c || (c->State == KNET_TCP_PEER_CLOSED && (int32_t)(c->SndUna - c->SndNxt) >= 0))
                     break;
-                if (!retransmitted && flen &&
+                if (!retransmitted &&
                     ((knet_state.HasClock && kernel_clock_elapsed(&knet_state.Clock, start) >= half) ||
                      (!knet_state.HasClock && spin == 8U))) {
-                    (void)knet_send_ipv4_mac_internal(c->RemoteMac, knet_state.Ip, c->RemoteIp, KNET_IP_PROTO_TCP, fin_seg, flen);
+                    (void)knet_send_tcp_segment_internal(
+                        c->RemoteMac, knet_state.Ip, c->RemoteIp,
+                        c->LocalPort, c->RemotePort, fin_seq, c->RcvNxt,
+                        KNET_TCP_FIN | KNET_TCP_ACK, fin_wnd, NULL, 0U
+                    );
                     retransmitted = 1;
                 }
                 if (!rx) {
@@ -103,17 +215,18 @@ static void tcp_close_slot_locked_private(uint32_t slot, uint64_t owner_pid, uin
     c = tcp_lookup_slot_locked_private(slot, owner_pid, gen);
     if (!c)
         return;
-    KERNEL_HEAP *heap = knet_state.Heap;
-    if (heap && c->RxBuf)
-        (void)kernel_heap_free(heap, c->RxBuf);
-    if (heap && c->RxOooBuf)
-        (void)kernel_heap_free(heap, c->RxOooBuf);
-    c->RxBuf = NULL;
-    c->RxOooBuf = NULL;
-    c->RxOooCount = 0U;
-    c->FinPending = 0U;
+    tcp_free_slot_buffers_private(c);
+    c->PendingAccept = 0U;
     c->OwnerPid = 0ULL;
-    c->State = KNET_TCP_CLOSED;
+    if (enter_time_wait) {
+        c->State = KNET_TCP_TIME_WAIT;
+        c->TimeWaitSpins = 0U;
+        c->TimeWaitStart = 0U;
+        if (knet_state.HasClock)
+            (void)kernel_clock_now(&knet_state.Clock, &c->TimeWaitStart);
+    } else {
+        c->State = KNET_TCP_CLOSED;
+    }
 }
 
 // ====== tcp_ooo_clear_range_private ======
@@ -212,7 +325,12 @@ static void tcp_rtt_update_private(KNET_TCP_CONN *c, uint32_t sample_ms)
 
 // ====== knet_tcp_handle_segment_internal ======
 
-void knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l4, uint32_t l4_len)
+void knet_tcp_handle_segment_internal(
+    const KNET_IPV4_INFO *ip,
+    const uint8_t src_mac[6],
+    const uint8_t *l4,
+    uint32_t l4_len
+)
 {
     if (!knet_state.Tcp || !knet_state.TcpCap)
         return;
@@ -221,9 +339,58 @@ void knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l
         return;
     for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
         KNET_TCP_CONN *c = &knet_state.Tcp[i];
-        if (c->State == KNET_TCP_CLOSED || c->RemoteIp != ip->SrcIp ||
-            c->RemotePort != tcp.SrcPort || c->LocalPort != tcp.DstPort)
+        if (c->State == KNET_TCP_CLOSED || c->State == KNET_TCP_LISTEN ||
+            c->RemoteIp != ip->SrcIp || c->RemotePort != tcp.SrcPort || c->LocalPort != tcp.DstPort)
             continue;
+
+        if (c->State == KNET_TCP_TIME_WAIT) {
+            if ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK | KNET_TCP_RST)) == KNET_TCP_SYN) {
+                // RFC 9293 §3.10.7.4: recycle TIME_WAIT on fresh SYN for a listening socket.
+                c->OwnerPid = 0ULL;
+                c->PendingAccept = 0U;
+                c->State = KNET_TCP_CLOSED;
+                break;
+            }
+            if ((tcp.Flags & KNET_TCP_FIN) != 0U) {
+                (void)knet_send_tcp_segment_internal(
+                    c->RemoteMac, knet_state.Ip, c->RemoteIp,
+                    c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
+                    KNET_TCP_ACK, 0U, NULL, 0U
+                );
+                c->TimeWaitSpins = 0U;
+                if (knet_state.HasClock)
+                    (void)kernel_clock_now(&knet_state.Clock, &c->TimeWaitStart);
+            }
+            return;
+        }
+
+        if (c->State == KNET_TCP_SYN_RCVD) {
+            if ((tcp.Flags & KNET_TCP_RST) != 0U) {
+                if (tcp.Seq == c->RcvNxt) {
+                    tcp_free_slot_buffers_private(c);
+                    c->PendingAccept = 0U;
+                    c->OwnerPid = 0ULL;
+                    c->State = KNET_TCP_CLOSED;
+                }
+                return;
+            }
+            if ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK)) == KNET_TCP_SYN &&
+                tcp.Seq + 1U == c->RcvNxt) {
+                (void)knet_send_tcp_segment_internal(
+                    c->RemoteMac, knet_state.Ip, c->RemoteIp,
+                    c->LocalPort, c->RemotePort, c->SndUna, c->RcvNxt,
+                    KNET_TCP_SYN | KNET_TCP_ACK, (uint16_t)(KNET_TCP_RX_CAP - c->RxCount), NULL, 0U
+                );
+                return;
+            }
+            if ((tcp.Flags & KNET_TCP_ACK) != 0U && tcp.Ack == c->SndNxt) {
+                c->SndUna = tcp.Ack;
+                c->PeerWindow = tcp.Window ? tcp.Window : KNET_TCP_MSS;
+                c->State = KNET_TCP_ESTABLISHED;
+            } else {
+                return;
+            }
+        }
 
         if ((tcp.Flags & KNET_TCP_RST) != 0U) {
             if (c->State == KNET_TCP_SYN_SENT) {
@@ -349,6 +516,75 @@ void knet_tcp_handle_segment_internal(const KNET_IPV4_INFO *ip, const uint8_t *l
         }
         return;
     }
+
+    // RFC 9293 §3.10.7.2: passive open on matching LISTEN socket.
+    if ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK | KNET_TCP_RST)) != KNET_TCP_SYN || !src_mac)
+        return;
+    int listen_idx = -1;
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *l = &knet_state.Tcp[i];
+        if (l->State == KNET_TCP_LISTEN && l->LocalPort == tcp.DstPort) {
+            listen_idx = (int)i;
+            break;
+        }
+    }
+    if (listen_idx < 0 || !knet_state.Heap)
+        return;
+
+    uint32_t listen_slot = (uint32_t)listen_idx;
+    uint32_t listen_gen = knet_state.Tcp[listen_slot].Gen;
+    uint64_t owner_pid = knet_state.Tcp[listen_slot].OwnerPid;
+    uint32_t pending = 0U;
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *ch = &knet_state.Tcp[i];
+        if (ch->State != KNET_TCP_CLOSED && ch->PendingAccept &&
+            ch->ListenSlot == listen_slot && ch->ListenGen == listen_gen) {
+            ++pending;
+        }
+    }
+    if (pending >= KNET_TCP_LISTEN_BACKLOG)
+        return;
+
+    int child_idx = tcp_alloc_slot_locked_private();
+    if (child_idx < 0)
+        return;
+    uint8_t *rx_buf = (uint8_t *)kernel_heap_alloc(knet_state.Heap, KNET_TCP_RX_CAP, 16U);
+    if (!rx_buf)
+        return;
+
+    uint32_t gen = ++knet_state.NextTcpGen;
+    if (!gen)
+        gen = ++knet_state.NextTcpGen;
+
+    KNET_TCP_CONN *ch = &knet_state.Tcp[child_idx];
+    for (uint32_t i = 0; i < sizeof(*ch); ++i)
+        ((uint8_t *)ch)[i] = 0U;
+    ch->OwnerPid = owner_pid;
+    ch->Gen = gen;
+    ch->State = KNET_TCP_SYN_RCVD;
+    ch->RemoteIp = ip->SrcIp;
+    for (uint32_t i = 0; i < 6U; ++i)
+        ch->RemoteMac[i] = src_mac[i];
+    ch->LocalPort = tcp.DstPort;
+    ch->RemotePort = tcp.SrcPort;
+    ch->PeerWindow = tcp.Window ? tcp.Window : KNET_TCP_MSS;
+    uint32_t isn = (uint32_t)knet_random_u64_internal();
+    if (!isn)
+        isn = 1U;
+    ch->SndUna = isn;
+    ch->SndNxt = isn + 1U;
+    ch->RcvNxt = tcp.Seq + 1U;
+    ch->RxBuf = rx_buf;
+    ch->RtoMs = KNET_TCP_RTO_INIT_MS;
+    ch->PendingAccept = 1U;
+    ch->ListenSlot = listen_slot;
+    ch->ListenGen = listen_gen;
+
+    (void)knet_send_tcp_segment_internal(
+        ch->RemoteMac, knet_state.Ip, ch->RemoteIp,
+        ch->LocalPort, ch->RemotePort, ch->SndUna, ch->RcvNxt,
+        KNET_TCP_SYN | KNET_TCP_ACK, (uint16_t)KNET_TCP_RX_CAP, NULL, 0U
+    );
 }
 
 // ====== kernel_net_tcp_open ======
@@ -374,20 +610,10 @@ int kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, 
         return rc;
     }
 
-    int slot_idx = -1;
-    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
-        if (knet_state.Tcp[i].State == KNET_TCP_CLOSED) {
-            slot_idx = (int)i;
-            break;
-        }
-    }
+    int slot_idx = tcp_alloc_slot_locked_private();
     if (slot_idx < 0) {
-        uint32_t prev_cap = knet_state.TcpCap;
-        if (!tcp_grow_table_locked_private()) {
-            knet_leave_internal();
-            return KERNEL_NET_ERR_FULL;
-        }
-        slot_idx = (int)prev_cap;
+        knet_leave_internal();
+        return KERNEL_NET_ERR_FULL;
     }
     uint32_t slot = (uint32_t)slot_idx;
 
@@ -494,6 +720,110 @@ int kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, 
     return KERNEL_NET_ERR_TIMEOUT;
 }
 
+// ====== kernel_net_tcp_listen ======
+
+int kernel_net_tcp_listen(uint64_t owner_pid, uint16_t local_port)
+{
+    if (!owner_pid || !local_port)
+        return KERNEL_NET_ERR_PARAM;
+    if (!knet_enter_internal())
+        return KERNEL_NET_ERR_IO;
+    if (!knet_state.Dev || !knet_state.Configured) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_PARAM;
+    }
+
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *c = &knet_state.Tcp[i];
+        if (c->State == KNET_TCP_LISTEN && c->LocalPort == local_port) {
+            knet_leave_internal();
+            return KERNEL_NET_ERR_FULL;
+        }
+    }
+
+    int slot_idx = tcp_alloc_slot_locked_private();
+    if (slot_idx < 0) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_FULL;
+    }
+    uint32_t slot = (uint32_t)slot_idx;
+    uint32_t gen = ++knet_state.NextTcpGen;
+    if (!gen)
+        gen = ++knet_state.NextTcpGen;
+
+    KNET_TCP_CONN *c = &knet_state.Tcp[slot];
+    for (uint32_t i = 0; i < sizeof(*c); ++i)
+        ((uint8_t *)c)[i] = 0U;
+    c->OwnerPid = owner_pid;
+    c->Gen = gen;
+    c->State = KNET_TCP_LISTEN;
+    c->LocalPort = local_port;
+
+    knet_leave_internal();
+    return (int)(slot + 1U);
+}
+
+// ====== kernel_net_tcp_accept ======
+
+int kernel_net_tcp_accept(
+    uint64_t owner_pid,
+    int listen_handle,
+    uint32_t timeout_ms,
+    uint32_t *peer_ip_out,
+    uint16_t *peer_port_out
+)
+{
+    if (!owner_pid || listen_handle < 1)
+        return KERNEL_NET_ERR_PARAM;
+    if (!knet_enter_internal())
+        return KERNEL_NET_ERR_IO;
+    uint32_t listen_slot = (uint32_t)(listen_handle - 1);
+    if (!knet_state.Tcp || listen_slot >= knet_state.TcpCap) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_PARAM;
+    }
+
+    KNET_TCP_CONN *l = &knet_state.Tcp[listen_slot];
+    if (l->State != KNET_TCP_LISTEN || l->OwnerPid != owner_pid) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_PARAM;
+    }
+    uint32_t listen_gen = l->Gen;
+
+    uint32_t start = 0U;
+    if (knet_state.HasClock)
+        (void)kernel_clock_now(&knet_state.Clock, &start);
+    uint32_t limit = knet_ticks_for_ms_internal(timeout_ms ? timeout_ms : 2500U);
+
+    for (uint32_t spin = 0; !knet_wait_expired_internal(start, limit, spin, 500000U); ++spin) {
+        uint32_t rx = knet_poll_locked_internal();
+        l = tcp_lookup_slot_locked_private(listen_slot, owner_pid, listen_gen);
+        if (!l || l->State != KNET_TCP_LISTEN) {
+            knet_leave_internal();
+            return KERNEL_NET_ERR_IO;
+        }
+        for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+            KNET_TCP_CONN *ch = &knet_state.Tcp[i];
+            if (ch->PendingAccept && ch->ListenSlot == listen_slot && ch->ListenGen == listen_gen &&
+                (ch->State == KNET_TCP_ESTABLISHED || ch->State == KNET_TCP_PEER_CLOSED)) {
+                ch->PendingAccept = 0U;
+                if (peer_ip_out)
+                    *peer_ip_out = ch->RemoteIp;
+                if (peer_port_out)
+                    *peer_port_out = ch->RemotePort;
+                knet_leave_internal();
+                return (int)(i + 1U);
+            }
+        }
+        if (!rx) {
+            if (!knet_yield_wait_internal())
+                return KERNEL_NET_ERR_IO;
+        }
+    }
+    knet_leave_internal();
+    return KERNEL_NET_ERR_TIMEOUT;
+}
+
 // ====== kernel_net_tcp_send ======
 
 int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uint32_t len, uint32_t timeout_ms)
@@ -509,7 +839,7 @@ int kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uin
     }
 
     KNET_TCP_CONN *c = &knet_state.Tcp[slot];
-    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid) {
+    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid || c->PendingAccept) {
         knet_leave_internal();
         return KERNEL_NET_ERR_PARAM;
     }
@@ -681,7 +1011,7 @@ int kernel_net_tcp_recv(uint64_t owner_pid, int handle, uint8_t *out, uint32_t c
     }
 
     KNET_TCP_CONN *c = &knet_state.Tcp[slot];
-    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid) {
+    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid || c->PendingAccept) {
         knet_leave_internal();
         return KERNEL_NET_ERR_PARAM;
     }
@@ -758,7 +1088,7 @@ int kernel_net_tcp_close(uint64_t owner_pid, int handle)
     }
 
     KNET_TCP_CONN *c = &knet_state.Tcp[slot];
-    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid) {
+    if (c->State == KNET_TCP_CLOSED || c->OwnerPid != owner_pid || c->PendingAccept) {
         knet_leave_internal();
         return KERNEL_NET_ERR_PARAM;
     }

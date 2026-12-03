@@ -161,6 +161,14 @@ int  kernel_net_udp_exchange(
 );
 int  kernel_net_dns_resolve(const char *hostname, uint32_t host_len, uint32_t *ip_out, uint32_t timeout_ms);
 int  kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, uint32_t timeout_ms);
+int  kernel_net_tcp_listen(uint64_t owner_pid, uint16_t local_port);
+int  kernel_net_tcp_accept(
+    uint64_t owner_pid,
+    int listen_handle,
+    uint32_t timeout_ms,
+    uint32_t *peer_ip_out,
+    uint16_t *peer_port_out
+);
 int  kernel_net_tcp_send(uint64_t owner_pid, int handle, const uint8_t *data, uint32_t len, uint32_t timeout_ms);
 int  kernel_net_tcp_recv(uint64_t owner_pid, int handle, uint8_t *out, uint32_t cap, uint32_t timeout_ms);
 int  kernel_net_tcp_close(uint64_t owner_pid, int handle);

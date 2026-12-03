@@ -43,7 +43,8 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   `0x49` o polling, fallback automatico quando `VirtIO-net` è assente) dietro
   interfaccia astratta `KERNEL_NET_DEVICE`, stack di protocolli `no_std`
   panic-free in Rust (`Ethernet II`, `ARP`, `IPv4`, `ICMP`, `UDP`, `DHCPv4`,
-  `DNS` RFC 1035, `TCP` client RFC 9293), syscall `30..36` (`SYS_NET_*`),
+  `DNS` RFC 1035, `TCP` client/server RFC 9293 con `listen`/`accept` e `TIME_WAIT`),
+  syscall `30..36, 40..41` (`SYS_NET_*`),
   wrapper `libvoid` e comandi reali `net`, `ping <ip|host>`, `http <host> [path]`
   nel Terminale Ring 3 (`avvia.bat` avvia QEMU con `-netdev user -device virtio-net-pci`).
 - NX, WP, SMEP, SMAP, UMIP, guard page, canary, entropia hardware e CSPRNG
@@ -89,10 +90,11 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
 - Hardware fisico non è ancora stato provato (inclusi driver NIC fisici reali).
   Il boot è fail-closed sull'entropia hardware: richiede CPU x86-64 con `RDRAND`
   o `RDSEED` (`KERNEL_ENTROPY_ABSENT` arresta l'avvio per scelta di sicurezza).
-- Lo stack di rete supporta solo IPv4, client TCP (con riordino RX out-of-order
-  on-demand + FIN OOO, stima RTT/RTO RFC 6298 con backoff esponenziale, Fast
-  Retransmit RFC 5681 su 3 dup-ACK, zero-window probe e Window Update ACK;
-  niente listen/accept né TLS/HTTPS), `VirtIO-net` e **Intel `e1000e` (`82574L`,
+- Lo stack di rete supporta solo IPv4, TCP client/server RFC 9293 (con `listen`/`accept`
+  + backlog, `SYN_RCVD`, `TIME_WAIT` 2 s con ACK su FIN duplicati e reap, riordino RX
+  out-of-order on-demand + FIN OOO, stima RTT/RTO RFC 6298 con backoff esponenziale,
+  Fast Retransmit RFC 5681 su 3 dup-ACK, zero-window probe e Window Update ACK;
+  niente TLS/HTTPS), `VirtIO-net` e **Intel `e1000e` (`82574L`,
   MSI `0x49`)** verificati live su QEMU SLIRP (`DHCP` + `ping`); `e1000` PCI
   legacy (`82540EM`, senza MSI) inizializza ma va in timeout DHCP su QEMU TCG.
 - USB xHCI supporta hub USB 2.0 esterni in cascata fino a 5 livelli (tier 1..5,

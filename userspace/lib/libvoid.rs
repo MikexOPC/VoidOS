@@ -47,6 +47,8 @@ pub const SYS_NET_TCP_CLOSE: u64 = 36;
 pub const SYS_MKDIR: u64 = 37;
 pub const SYS_RMDIR: u64 = 38;
 pub const SYS_RENAME: u64 = 39;
+pub const SYS_NET_TCP_LISTEN: u64 = 40;
+pub const SYS_NET_TCP_ACCEPT: u64 = 41;
 
 // ====== flags and errors ======
 
@@ -696,10 +698,34 @@ pub fn net_tcp_recv(handle: u64, out: &mut [u8]) -> i64 {
     raw_syscall(SYS_NET_TCP_RECV, handle, out.as_mut_ptr() as u64, out.len() as u64)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct NetTcpPeer {
+    pub ip: u32,
+    pub port: u16,
+    pub reserved: u16,
+}
+
 #[cfg(not(test))]
 #[inline]
 pub fn net_tcp_close(handle: u64) -> i64 {
     raw_syscall(SYS_NET_TCP_CLOSE, handle, 0, 0)
+}
+
+#[cfg(not(test))]
+#[inline]
+pub fn net_tcp_listen(port: u16) -> i64 {
+    raw_syscall(SYS_NET_TCP_LISTEN, port as u64, 0, 0)
+}
+
+#[cfg(not(test))]
+#[inline]
+pub fn net_tcp_accept(listen_handle: u64, timeout_ms: u32, peer_out: Option<&mut NetTcpPeer>) -> i64 {
+    let ptr = match peer_out {
+        Some(p) => p as *mut NetTcpPeer as u64,
+        None => 0,
+    };
+    raw_syscall(SYS_NET_TCP_ACCEPT, listen_handle, timeout_ms as u64, ptr)
 }
 
 #[cfg(not(test))]
