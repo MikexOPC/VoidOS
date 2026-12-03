@@ -6,6 +6,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 const MIN_ALIGN: usize = 16;
 const MAGIC_FREE: u32 = 0x4652_4545;
 const MAGIC_USED: u32 = 0x5553_4544;
+const MAGIC_CORRUPT: u32 = 0xBAD0_DEAD;
+const CANARY_TAIL: u64 = 0xD1E5_C0DE_5AFE_CA4E;
+const CANARY_SIZE: usize = core::mem::size_of::<u64>();
+const POISON_BYTE: u8 = 0xCC;
 
 #[repr(C, align(16))]
 struct BlockHeader {
@@ -33,6 +37,7 @@ pub struct HeapCore {
     region_count: usize,
     head: *mut BlockHeader,
     initialized: bool,
+    corrupted_frees: usize,
 }
 
 impl HeapCore {
@@ -42,7 +47,12 @@ impl HeapCore {
             region_count: 0,
             head: ptr::null_mut(),
             initialized: false,
+            corrupted_frees: 0,
         }
+    }
+
+    pub fn corrupted_frees(&self) -> usize {
+        self.corrupted_frees
     }
 
     fn contains(&self, addr: usize) -> bool {
@@ -106,7 +116,11 @@ impl HeapCore {
             return ptr::null_mut();
         }
         let align = layout.align().max(MIN_ALIGN);
-        let req_size = align_up(layout.size(), MIN_ALIGN);
+        let req_with_canary = match layout.size().checked_add(CANARY_SIZE) {
+            Some(n) => n,
+            None => return ptr::null_mut(),
+        };
+        let req_size = align_up(req_with_canary, MIN_ALIGN);
 
         let mut prev: *mut BlockHeader = ptr::null_mut();
         let mut cur = self.head;
@@ -171,6 +185,9 @@ impl HeapCore {
                 unsafe {
                     (*alloc_blk).magic = MAGIC_USED;
                     (*alloc_blk).next = ptr::null_mut();
+                    let final_size = (*alloc_blk).size;
+                    let tail_ptr = ((alloc_blk as usize) + final_size - CANARY_SIZE) as *mut u64;
+                    ptr::write_volatile(tail_ptr, CANARY_TAIL ^ (alloc_blk as u64));
                 }
                 if prev.is_null() {
                     self.head = replacement;
@@ -216,8 +233,24 @@ impl HeapCore {
         }
         unsafe {
             if (*blk).magic != MAGIC_USED {
+                self.corrupted_frees += 1;
                 return;
             }
+            let blk_size = (*blk).size;
+            if blk_size < HEADER_SIZE + CANARY_SIZE {
+                (*blk).magic = MAGIC_CORRUPT;
+                self.corrupted_frees += 1;
+                return;
+            }
+            let tail_ptr = ((blk as usize) + blk_size - CANARY_SIZE) as *const u64;
+            if ptr::read_volatile(tail_ptr) != (CANARY_TAIL ^ (blk as u64)) {
+                // Quarantine corrupted block instead of returning it to the free list.
+                (*blk).magic = MAGIC_CORRUPT;
+                self.corrupted_frees += 1;
+                return;
+            }
+            let payload_len = blk_size - HEADER_SIZE;
+            ptr::write_bytes(((blk as usize) + HEADER_SIZE) as *mut u8, POISON_BYTE, payload_len);
             (*blk).magic = MAGIC_FREE;
         }
 
@@ -400,5 +433,40 @@ mod tests {
             heap.dealloc(p4, big);
         }
         assert!(heap.free_bytes() > initial_free + 100 * 1024);
+        assert_eq!(heap.corrupted_frees(), 0);
+    }
+
+    #[test]
+    fn poison_and_tail_canary_quarantine() {
+        let mut backing = vec![0u8; 64 * 1024];
+        let mut heap = HeapCore::empty();
+        assert!(unsafe { heap.init(backing.as_mut_ptr() as usize, backing.len()) });
+
+        let layout = Layout::from_size_align(48, 16).unwrap();
+        let p = unsafe { heap.alloc(layout) };
+        assert!(!p.is_null());
+        unsafe {
+            ptr::write_bytes(p, 0x42, 48);
+            heap.dealloc(p, layout);
+            // Payload must be poisoned with 0xCC after dealloc.
+            for i in 0..48 {
+                assert_eq!(ptr::read_volatile(p.add(i)), POISON_BYTE);
+            }
+            // Double free must be rejected and counted.
+            heap.dealloc(p, layout);
+        }
+        assert_eq!(heap.corrupted_frees(), 1);
+
+        // Corrupt the tail canary -> block must be quarantined and not returned to free list.
+        let p2 = unsafe { heap.alloc(layout) };
+        assert!(!p2.is_null());
+        let free_before = heap.free_bytes();
+        unsafe {
+            // Tail canary lives at the end of the rounded block (48 + 8 = 56 -> aligned to 64; tail at +56..+64).
+            ptr::write_volatile(p2.add(56), 0xFF);
+            heap.dealloc(p2, layout);
+        }
+        assert_eq!(heap.corrupted_frees(), 2);
+        assert_eq!(heap.free_bytes(), free_before);
     }
 }

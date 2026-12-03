@@ -132,10 +132,14 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
   (32–96 MiB in passi da 2 MiB) ed **espandibile automaticamente a runtime**
   su OOM (`kernel_heap_set_grow` + `x86_heap_grow_private`, segmenti multipli
   da 2 MiB + traduzione DMA multi-segmento `x86_heap_virt_to_phys`, fino a
-  6 MiB di slab), allocatore fisico a 4096 lease / 4096 extent (validazione
-  hot-path O(Count)) e limiti SHM fino a 512 oggetti / 2048 mapping / 64 MiB
-  per oggetto. Il primo `init` resta incorporato; i programmi successivi
-  vengono caricati dal VFS.
+  6 MiB di slab), protetto con **canary 64-bit casuale per-boot da CSPRNG
+  miscelato per indirizzo**, **randomizzazione della scelta slot negli slab**
+  (`kernel_heap_set_entropy`), zero-fill e poison-on-free `0xCC`; anche l'heap
+  userspace (`userspace/lib/heap.rs`) applica **tail canary per-blocco con
+  quarantena su corruzione** e **poison-on-free `0xCC`**. Allocatore fisico a
+  4096 lease / 4096 extent (validazione hot-path O(Count)) e limiti SHM fino
+  a 512 oggetti / 2048 mapping / 64 MiB per oggetto. Il primo `init` resta
+  incorporato; i programmi successivi vengono caricati dal VFS.
 - La vista utente conserva le mapping supervisor minime per le transizioni.
   Le mitigazioni speculative (`IA32_SPEC_CTRL` IBRS/STIBP) vengono abilitate su BSP e su tutti gli AP quando supportate dalla CPU. **ASLR userspace** è attivo con `kernel_random_u64()` su tutti i processi Ring 3: base ELF PIE (`ET_DYN` + `R_X86_64_RELATIVE`, ~12 bit), stack utente su PT dedicata in `[0x02000000, 0x10000000)` con guard page e jitter 16B (~23 bit) e mapping SHM su 384 slot PD (768 MiB); manca ancora KASLR del kernel.
 - L'isolamento DMA tramite **Intel VT-d IOMMU multi-device** (`DRHD`, 3/4-level

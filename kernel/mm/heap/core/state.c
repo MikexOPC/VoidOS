@@ -93,6 +93,7 @@ int kh_initialize(KERNEL_HEAP *heap, uintptr_t base, uint32_t pages) {
     if (!os_bitmap_init(&heap->Used, heap->UsedWords, pages)) ks_fail_stop("HEAP_PRIVATE_INIT_FAILED");
     heap->Base = base; heap->Pages = pages;
     heap->Stats.FreePages = pages;
+    heap->Canary = KERNEL_HEAP_CANARY;
     if (!kernel_lock_initialize(&heap->Gate, KH_RANK)) ks_fail_stop("HEAP_LOCK_INITIALIZATION_FAILED");
     heap->Self = (uintptr_t)heap; heap->Ready = 1;
     return 1;

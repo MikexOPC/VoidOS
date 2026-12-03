@@ -27,7 +27,7 @@ int kh_retire(KERNEL_HEAP *heap, void *pointer, KH_TRANSFER *transfer) {
         uint32_t size = 16U << heap->SlabClass[slab], offset = (uint32_t)(address & 4095), slot = offset / size;
         OS_BITMAP used = {heap->SlotWords[slab], 4096 / size}, busy = {heap->BusyWords[slab], 4096 / size};
         if (offset % size || !os_bitmap_test(&used, slot) || os_bitmap_test(&busy, slot)) return reject_private(heap);
-        if (*(volatile uint64_t *)(address + size - 8) != KERNEL_HEAP_CANARY) return reject_private(heap);
+        if (*(volatile uint64_t *)(address + size - 8) != kh_slot_canary(heap, address)) return reject_private(heap);
         (void)os_bitmap_set(&busy, slot);
         *transfer = (KH_TRANSFER){address, size, page, slab, slot, 1, 1};
     }

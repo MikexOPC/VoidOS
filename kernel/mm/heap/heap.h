@@ -56,11 +56,16 @@ typedef struct {
     KERNEL_LOCK Gate;
     uint32_t    NextPage;
     uint16_t    SlabHint[KERNEL_HEAP_CLASSES];
+    uint64_t    Canary;
+    uint64_t    RngState;
+    uint32_t    Randomize;
+    uint32_t    ReservedPad;
     KERNEL_HEAP_GROW_FN  Grow;
     void                *GrowContext;
 } KERNEL_HEAP;
 
 int       kernel_heap_init(KERNEL_HEAP *heap, void *base, uint32_t pages);
+int       kernel_heap_set_entropy(KERNEL_HEAP *heap, uint64_t canary, uint64_t seed);
 int       kernel_heap_grow(KERNEL_HEAP *heap, uint32_t additional_pages);
 int       kernel_heap_set_grow(KERNEL_HEAP *heap, KERNEL_HEAP_GROW_FN grow_fn, void *context);
 // bytes 1..; alignment a power of two up to 4096 (0 = 16). Zeroed memory or 0.

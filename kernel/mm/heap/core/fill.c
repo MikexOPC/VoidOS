@@ -13,7 +13,7 @@ void kh_fill(KERNEL_HEAP *heap, const KH_TRANSFER *transfer) {
     uint8_t value = transfer->Release ? KERNEL_HEAP_POISON : 0;
     for (uint64_t index = 0; index < bytes; ++index) data[index] = value;
     if (transfer->Small && !transfer->Release)
-        *(volatile uint64_t *)(transfer->Address + transfer->Bytes - 8) = KERNEL_HEAP_CANARY;
+        *(volatile uint64_t *)(transfer->Address + transfer->Bytes - 8) = kh_slot_canary(heap, transfer->Address);
 #ifdef KERNEL_HEAP_TEST_FILL
     kh_test_fill(heap, transfer, 1);
 #endif

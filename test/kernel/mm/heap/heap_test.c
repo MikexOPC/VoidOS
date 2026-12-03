@@ -188,12 +188,62 @@ static void grow_cases(void)
     CHECK(kernel_heap_stats(&gheap).FreePages == 16 && kernel_heap_valid(&gheap));
 }
 
+// ====== entropy_cases ======
+
+static void entropy_cases(void)
+{
+    static KERNEL_HEAP eheap;
+    static _Alignas(4096) uint8_t backing[4 * 4096];
+    memset(&eheap, 0, sizeof(eheap));
+    memset(backing, 0, sizeof(backing));
+    CHECK(kernel_heap_init(&eheap, backing, 4));
+
+    // Reject zero canary, then install per-boot random canary and RNG seed.
+    CHECK(!kernel_heap_set_entropy(&eheap, 0ULL, 0x123456789ABCDEFULL));
+    CHECK(kernel_heap_set_entropy(&eheap, 0xA55A112233445566ULL, 0x9E3779B97F4A7C15ULL));
+
+    // Allocate two 24-byte objects (32-byte slab class): must get distinct per-address canaries.
+    uint8_t *a = (uint8_t *)kernel_heap_alloc(&eheap, 24, 16);
+    uint8_t *b = (uint8_t *)kernel_heap_alloc(&eheap, 24, 16);
+    CHECK(a != NULL && b != NULL && a != b);
+    uint64_t ca = *(const volatile uint64_t *)(a + 24);
+    uint64_t cb = *(const volatile uint64_t *)(b + 24);
+    CHECK(ca != KERNEL_HEAP_CANARY && cb != KERNEL_HEAP_CANARY && ca != cb);
+
+    // Changing entropy after allocations exist must be rejected.
+    CHECK(!kernel_heap_set_entropy(&eheap, 0x1111222233334444ULL, 0x5555666677778888ULL));
+
+    // Corrupting 1 byte of per-address canary must be rejected on free.
+    a[24] ^= 0x01U;
+    CHECK(!kernel_heap_free(&eheap, a));
+    CHECK(kernel_heap_stats(&eheap).Rejected == 1U);
+    a[24] ^= 0x01U;
+    CHECK(kernel_heap_free(&eheap, a));
+    CHECK(kernel_heap_free(&eheap, b));
+
+    // Randomized slab slot selection: repeated single-slot alloc/free must hit multiple distinct slots.
+    void *first = kernel_heap_alloc(&eheap, 24, 16);
+    CHECK(first != NULL);
+    CHECK(kernel_heap_free(&eheap, first));
+    uint32_t distinct = 0U;
+    for (uint32_t i = 0U; i < 32U; ++i) {
+        void *p = kernel_heap_alloc(&eheap, 24, 16);
+        CHECK(p != NULL);
+        if (p != first)
+            ++distinct;
+        CHECK(kernel_heap_free(&eheap, p));
+    }
+    CHECK(distinct > 0U);
+    CHECK(kernel_heap_valid(&eheap));
+}
+
 // ====== main ======
 
 int main(void)
 {
     rejected_cases();
     grow_cases();
+    entropy_cases();
     random_cases();
     printf("PASS heap: %lu checks; 200000 random operations, grow, oracle, rejections, canary, poison, classes\n", checks);
     return 0;

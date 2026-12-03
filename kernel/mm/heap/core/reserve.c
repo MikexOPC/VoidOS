@@ -97,12 +97,41 @@ static int slab_private(KERNEL_HEAP *heap, uint32_t klass, uint32_t *slab) {
     return 1;
 }
 
+// ====== next_rng_private ======
+
+static uint64_t next_rng_private(KERNEL_HEAP *heap) {
+    uint64_t x = heap->RngState;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    heap->RngState = x;
+    return x * UINT64_C(0x2545F4914F6CDD1D);
+}
+
 // ====== find_free_slot_private ======
 
-static uint32_t find_free_slot_private(const KERNEL_HEAP *heap, uint32_t slab, uint32_t slots) {
+static uint32_t find_free_slot_private(KERNEL_HEAP *heap, uint32_t slab, uint32_t slots) {
     uint32_t words = (slots + 63U) >> 6;
-    for (uint32_t w = 0; w < words; ++w) {
+    if (!heap->Randomize || slots <= 1U) {
+        for (uint32_t w = 0; w < words; ++w) {
+            uint64_t free_bits = ~heap->SlotWords[slab][w];
+            if (!free_bits) continue;
+            unsigned long bit = 0;
+            if (_BitScanForward64(&bit, free_bits)) {
+                uint32_t slot = (w << 6) + (uint32_t)bit;
+                if (slot < slots) return slot;
+            }
+        }
+        return slots;
+    }
+    uint32_t start = (uint32_t)(next_rng_private(heap) % (uint64_t)slots);
+    uint32_t start_word = start >> 6;
+    uint32_t start_bit = start & 63U;
+    for (uint32_t step = 0; step <= words; ++step) {
+        uint32_t w = (start_word + step) % words;
         uint64_t free_bits = ~heap->SlotWords[slab][w];
+        if (step == 0U && start_bit > 0U)
+            free_bits &= ~((1ULL << start_bit) - 1ULL);
         if (!free_bits) continue;
         unsigned long bit = 0;
         if (_BitScanForward64(&bit, free_bits)) {

@@ -5,6 +5,7 @@
 #include "arch/x86/mm/window/access.h"
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "kernel/diagnostics/log.h"
+#include "kernel/security/random.h"
 #include "lib/memory/address_ranges.h"
 typedef struct { const X86_HEAP_BINDING *Owner; BOOT_U32 Index; } HEAP_WRITE;
 static X86_HEAP_BINDING binding;
@@ -434,6 +435,11 @@ int x86_heap_kernel_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW *w
         !kernel_heap_set_grow(&heap, x86_heap_grow_private, &binding)
     )
     return 0;
+
+    uint64_t heap_canary = 0ULL;
+    uint64_t heap_seed = 0ULL;
+    if (kernel_random_u64(&heap_canary) && kernel_random_u64(&heap_seed) && heap_canary != 0ULL)
+        (void)kernel_heap_set_entropy(&heap, heap_canary, heap_seed);
 
     started = 1;
 #ifdef KERNEL_TEST_KERNEL_HEAP

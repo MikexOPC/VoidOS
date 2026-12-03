@@ -19,6 +19,22 @@ int kernel_heap_init(KERNEL_HEAP *heap, void *base, uint32_t pages) {
     return result;
 }
 
+// ====== kernel_heap_set_entropy ======
+
+int kernel_heap_set_entropy(KERNEL_HEAP *heap, uint64_t canary, uint64_t seed) {
+    KH_ACCESS access = {0};
+    if (!canary || !kh_enter(heap, &access)) return 0;
+    int result = 0;
+    if (kh_shape(heap) && heap->Stats.Objects == 0 && heap->Stats.Pending == 0) {
+        heap->Canary = canary;
+        heap->RngState = seed ? seed : (canary ^ UINT64_C(0xA0761D6478BD642F));
+        heap->Randomize = 1U;
+        result = 1;
+    }
+    kh_leave(&access);
+    return result;
+}
+
 // ====== kernel_heap_grow ======
 
 int kernel_heap_grow(KERNEL_HEAP *heap, uint32_t additional_pages) {
