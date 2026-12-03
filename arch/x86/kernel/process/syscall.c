@@ -4,6 +4,7 @@
 #include "manager.h"
 #include "kernel/mm/heap/heap.h"
 #include "kernel/vfs/vfs.h"
+#include "lib/memory/copy.h"
 #include "arch/x86/kernel/cpu/percpu/internal.h"
 #ifdef KERNEL_PS2_INPUT
 #include "arch/x86/kernel/scheduler/irq/preempt.h"
@@ -55,10 +56,8 @@ static BOOT_U64 copy_checked(X86_PROCESS_CPU *cpu, void *target, const void *sou
             chunk = sizeof(cpu->CopyScratch);
         // Critical section: UserRoot CR3, STAC/CLAC, and per-CPU CopyScratch must stay atomic.
         uint64_t saved_if = ks_irq_save();
-        if (write) {
-            for (BOOT_U64 i = 0; i < chunk; ++i)
-                cpu->CopyScratch[i] = src_bytes[offset + i];
-        }
+        if (write)
+            os_mem_copy(cpu->CopyScratch, src_bytes + offset, (size_t)chunk);
         cpu->CopyPointer = pointer + offset;
         cpu->CopyLength = chunk;
         cpu->CopyWrite = write;
@@ -68,10 +67,8 @@ static BOOT_U64 copy_checked(X86_PROCESS_CPU *cpu, void *target, const void *sou
         cpu->CopyPointer = 0;
         cpu->CopyLength = 0;
         if (__readeflags() & FLAG_AC) process_die("PROCESS_AC_RETAINED");
-        if (!failed && !write) {
-            for (BOOT_U64 i = 0; i < chunk; ++i)
-                dst_bytes[offset + i] = cpu->CopyScratch[i];
-        }
+        if (!failed && !write)
+            os_mem_copy(dst_bytes + offset, cpu->CopyScratch, (size_t)chunk);
         ks_irq_restore(saved_if);
         if (failed) {
             --cpu->SyscallNoSuspend;
@@ -81,6 +78,28 @@ static BOOT_U64 copy_checked(X86_PROCESS_CPU *cpu, void *target, const void *sou
     }
     --cpu->SyscallNoSuspend;
     return 0;
+}
+
+// ====== copy_range_chunked_private ======
+
+static BOOT_U32 copy_range_chunked_private(BOOT_U64 pointer, BOOT_U64 length, BOOT_U64 max_len)
+{
+    if (length > max_len)
+        return 3U;
+    if (!length)
+        return x86_process_copy_range(pointer, 0ULL);
+    for (BOOT_U64 off = 0ULL; off < length; ) {
+        BOOT_U64 chunk = length - off;
+        if (chunk > MAX_COPY)
+            chunk = MAX_COPY;
+        if (pointer > ~0ULL - off)
+            return 2U;
+        BOOT_U32 range = x86_process_copy_range(pointer + off, chunk);
+        if (range != 1U)
+            return range;
+        off += chunk;
+    }
+    return 1U;
 }
 
 // ====== x86_process_copy_user ======
@@ -131,9 +150,11 @@ static BOOT_U64 sys_send(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 pointer
         ? kernel_ipc_send_check(cpu->Table, cpu->Pid, handle, len)
         : x86_ipc_send_check(cpu->IpcChannel, cpu->IpcEndpoint, handle, len);
     if (status) return status;
-    unsigned char data[IPC_MESSAGE_BYTES] = {0};
+    unsigned char data[IPC_MESSAGE_BYTES];
     if (x86_process_copy_range(pointer, len) != 1 ||
         copy_checked(cpu, data, (const void *)pointer, pointer, len, 0)) return RESULT_RANGE;
+    if (len < IPC_MESSAGE_BYTES)
+        os_mem_zero(data + len, (size_t)(IPC_MESSAGE_BYTES - len));
     if (cpu->Table) {
         uint32_t wake_task = KERNEL_TASK_NONE;
         return kernel_ipc_send(cpu->Table, cpu->Pid, handle, data, len, &wake_task);
@@ -145,10 +166,11 @@ static BOOT_U64 sys_send(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 pointer
 
 static BOOT_U64 sys_recv(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 pointer, BOOT_U64 capacity)
 {
-    unsigned char data[IPC_MESSAGE_BYTES] = {0};
+    unsigned char data[IPC_MESSAGE_BYTES];
+    BOOT_U64 cap_eff = capacity > IPC_MESSAGE_BYTES ? IPC_MESSAGE_BYTES : capacity;
     BOOT_U64 len = cpu->Table
-        ? kernel_ipc_peek(cpu->Table, cpu->Pid, handle, data, capacity)
-        : x86_ipc_peek(cpu->IpcChannel, cpu->IpcEndpoint, handle, data, capacity);
+        ? kernel_ipc_peek(cpu->Table, cpu->Pid, handle, data, cap_eff)
+        : x86_ipc_peek(cpu->IpcChannel, cpu->IpcEndpoint, handle, data, cap_eff);
     if (len > sizeof(data)) return len;
     if (!len || x86_process_copy_range(pointer, len) != 1 ||
         copy_checked(cpu, (void *)pointer, data, pointer, len, 1)) return RESULT_RANGE;
@@ -186,12 +208,29 @@ static BOOT_U64 copy_user_path_private(
     return 0;
 }
 
+// ====== syscall_has_cap_private ======
+
+static int syscall_has_cap_private(X86_PROCESS_CPU *cpu, uint32_t flag)
+{
+    if (!cpu || !cpu->Pid)
+        return 0;
+    if (!cpu->Table)
+        return 1;
+    KERNEL_PROCESS_BUDGET budget = {0};
+    if (!kernel_process_get_budget(cpu->Table, cpu->Pid, &budget))
+        return 0;
+    return (budget.Flags & flag) != 0U;
+}
+
 // ====== sys_open ======
 
 static BOOT_U64 sys_open(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path_len, BOOT_U64 flags)
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if ((flags & (KERNEL_VFS_O_WRONLY | KERNEL_VFS_O_RDWR | KERNEL_VFS_O_CREAT | KERNEL_VFS_O_TRUNC)) != 0ULL &&
+        !syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE))
+        return RESULT_QUOTA;
     if (cpu->Table) {
         KERNEL_PROCESS_BUDGET budget = {0};
         if (kernel_process_get_budget(cpu->Table, cpu->Pid, &budget) &&
@@ -214,12 +253,13 @@ static BOOT_U64 sys_read(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BO
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
     if (!length) return 0;
-    BOOT_U32 range = x86_process_copy_range(buf_ptr, length);
+    BOOT_U64 want = length > SYS_IO_CHUNK ? SYS_IO_CHUNK : length;
+    BOOT_U32 range = copy_range_chunked_private(buf_ptr, want, SYS_IO_CHUNK);
     if (range == 3) return RESULT_LENGTH;
     if (range != 1) return RESULT_RANGE;
-    unsigned char data[MAX_COPY] = {0};
+    unsigned char data[SYS_IO_CHUNK];
     uint32_t bytes_read = 0;
-    if (kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)length, &bytes_read) != KERNEL_STORAGE_OK)
+    if (kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)want, &bytes_read) != KERNEL_STORAGE_OK)
         return RESULT_UNKNOWN;
     if (bytes_read && copy_checked(cpu, (void *)buf_ptr, data, buf_ptr, bytes_read, 1))
         return RESULT_RANGE;
@@ -232,15 +272,17 @@ static BOOT_U64 sys_write_file(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_p
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     if (!length) return 0;
-    BOOT_U32 range = x86_process_copy_range(buf_ptr, length);
+    BOOT_U64 chunk = length > SYS_IO_CHUNK ? SYS_IO_CHUNK : length;
+    BOOT_U32 range = copy_range_chunked_private(buf_ptr, chunk, SYS_IO_CHUNK);
     if (range == 3) return RESULT_LENGTH;
     if (range != 1) return RESULT_RANGE;
-    unsigned char data[MAX_COPY] = {0};
-    if (copy_checked(cpu, data, (const void *)buf_ptr, buf_ptr, length, 0))
+    unsigned char data[SYS_IO_CHUNK];
+    if (copy_checked(cpu, data, (const void *)buf_ptr, buf_ptr, chunk, 0))
         return RESULT_RANGE;
     uint32_t written = 0;
-    if (kernel_vfs_write(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)length, &written) != KERNEL_STORAGE_OK)
+    if (kernel_vfs_write(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)chunk, &written) != KERNEL_STORAGE_OK)
         return RESULT_UNKNOWN;
     return (BOOT_U64)written;
 }
@@ -260,6 +302,7 @@ static BOOT_U64 sys_unlink(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 pat
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
@@ -272,6 +315,7 @@ static BOOT_U64 sys_mkdir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
@@ -284,6 +328,7 @@ static BOOT_U64 sys_rmdir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
@@ -303,6 +348,7 @@ static BOOT_U64 sys_rename(X86_PROCESS_CPU *cpu, BOOT_U64 args_ptr)
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     X86_RENAME_ARGS args = {0};
     if (x86_process_copy_range(args_ptr, sizeof(args)) != 1 ||
         copy_checked(cpu, &args, (const void *)args_ptr, args_ptr, sizeof(args), 0))
@@ -478,6 +524,7 @@ static BOOT_U64 sys_sync(X86_PROCESS_CPU *cpu)
 {
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     return kernel_vfs_sync(vfs) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
@@ -486,6 +533,7 @@ static BOOT_U64 sys_sync(X86_PROCESS_CPU *cpu)
 static BOOT_U64 sys_console_read(X86_PROCESS_CPU *cpu, BOOT_U64 buf_ptr, BOOT_U64 buf_len)
 {
     if (!cpu->Pid) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_CONSOLE)) return RESULT_QUOTA;
     if (!buf_len) return 0ULL;
     if (buf_len > MAX_COPY) return RESULT_LENGTH;
     BOOT_U32 range = x86_process_copy_range(buf_ptr, buf_len);
@@ -573,8 +621,10 @@ static BOOT_U64 sys_net_info(X86_PROCESS_CPU *cpu, BOOT_U64 out_ptr)
 
 // ====== sys_net_ping ======
 
-static BOOT_U64 sys_net_ping(BOOT_U64 ip, BOOT_U64 timeout_ms)
+static BOOT_U64 sys_net_ping(X86_PROCESS_CPU *cpu, BOOT_U64 ip, BOOT_U64 timeout_ms)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     uint32_t rtt = 0U;
     uint32_t tmo = (timeout_ms > 0 && timeout_ms <= 5000ULL) ? (uint32_t)timeout_ms : 2000U;
     int rc = kernel_net_ping((uint32_t)ip, tmo, &rtt);
@@ -585,6 +635,8 @@ static BOOT_U64 sys_net_ping(BOOT_U64 ip, BOOT_U64 timeout_ms)
 
 static BOOT_U64 sys_net_resolve(X86_PROCESS_CPU *cpu, BOOT_U64 host_ptr, BOOT_U64 host_len, BOOT_U64 ip_out_ptr)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!host_ptr || !host_len || host_len > 253ULL || !ip_out_ptr ||
         x86_process_copy_range(host_ptr, host_len) != 1 ||
         x86_process_copy_range(ip_out_ptr, sizeof(uint32_t)) != 1)
@@ -605,6 +657,8 @@ static BOOT_U64 sys_net_resolve(X86_PROCESS_CPU *cpu, BOOT_U64 host_ptr, BOOT_U6
 
 static BOOT_U64 sys_net_tcp_open(X86_PROCESS_CPU *cpu, BOOT_U64 ip, BOOT_U64 port, BOOT_U64 timeout_ms)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid || !ip || !port || port > 65535ULL)
         return RESULT_RANGE;
     uint32_t tmo = (timeout_ms > 0 && timeout_ms <= 5000ULL) ? (uint32_t)timeout_ms : 3000U;
@@ -616,12 +670,14 @@ static BOOT_U64 sys_net_tcp_open(X86_PROCESS_CPU *cpu, BOOT_U64 ip, BOOT_U64 por
 
 static BOOT_U64 sys_net_tcp_send(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 data_ptr, BOOT_U64 len)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid || !data_ptr || !len)
         return RESULT_RANGE;
-    uint32_t chunk = len > MAX_COPY ? MAX_COPY : (uint32_t)len;
-    if (x86_process_copy_range(data_ptr, chunk) != 1)
+    uint32_t chunk = len > SYS_IO_CHUNK ? SYS_IO_CHUNK : (uint32_t)len;
+    if (copy_range_chunked_private(data_ptr, chunk, SYS_IO_CHUNK) != 1U)
         return RESULT_RANGE;
-    uint8_t buf[MAX_COPY];
+    uint8_t buf[SYS_IO_CHUNK];
     if (x86_process_copy_user(cpu, buf, (const void *)data_ptr, data_ptr, chunk, 0))
         return RESULT_RANGE;
     int rc = kernel_net_tcp_send(cpu->Pid, (int)handle, buf, chunk, 3000U);
@@ -632,12 +688,14 @@ static BOOT_U64 sys_net_tcp_send(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64
 
 static BOOT_U64 sys_net_tcp_recv(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 out_ptr, BOOT_U64 cap)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid || !out_ptr || !cap)
         return RESULT_RANGE;
-    uint32_t want = cap > MAX_COPY ? MAX_COPY : (uint32_t)cap;
-    if (x86_process_copy_range(out_ptr, want) != 1)
+    uint32_t want = cap > SYS_IO_CHUNK ? SYS_IO_CHUNK : (uint32_t)cap;
+    if (copy_range_chunked_private(out_ptr, want, SYS_IO_CHUNK) != 1U)
         return RESULT_RANGE;
-    uint8_t buf[MAX_COPY];
+    uint8_t buf[SYS_IO_CHUNK];
     int rc = kernel_net_tcp_recv(cpu->Pid, (int)handle, buf, want, 2500U);
     if (rc > 0) {
         if (x86_process_copy_user(cpu, (void *)out_ptr, buf, out_ptr, (BOOT_U64)rc, 1))
@@ -650,6 +708,8 @@ static BOOT_U64 sys_net_tcp_recv(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64
 
 static BOOT_U64 sys_net_tcp_close(X86_PROCESS_CPU *cpu, BOOT_U64 handle)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid)
         return RESULT_RANGE;
     return (BOOT_U64)(int64_t)kernel_net_tcp_close(cpu->Pid, (int)handle);
@@ -659,6 +719,8 @@ static BOOT_U64 sys_net_tcp_close(X86_PROCESS_CPU *cpu, BOOT_U64 handle)
 
 static BOOT_U64 sys_net_tcp_listen(X86_PROCESS_CPU *cpu, BOOT_U64 port)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid || port == 0ULL || port > 65535ULL)
         return RESULT_RANGE;
     return (BOOT_U64)(int64_t)kernel_net_tcp_listen(cpu->Pid, (uint16_t)port);
@@ -668,6 +730,8 @@ static BOOT_U64 sys_net_tcp_listen(X86_PROCESS_CPU *cpu, BOOT_U64 port)
 
 static BOOT_U64 sys_net_tcp_accept(X86_PROCESS_CPU *cpu, BOOT_U64 listen_handle, BOOT_U64 timeout_ms, BOOT_U64 peer_out_ptr)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_NET))
+        return RESULT_QUOTA;
     if (!cpu || !cpu->Pid)
         return RESULT_RANGE;
     struct {
@@ -851,7 +915,7 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         GPR(frame, GPR_RAX) = sys_net_info(cpu, GPR(frame, GPR_RDI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_NET_PING) {
-        GPR(frame, GPR_RAX) = sys_net_ping(GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        GPR(frame, GPR_RAX) = sys_net_ping(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_NET_RESOLVE) {
         GPR(frame, GPR_RAX) = sys_net_resolve(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));

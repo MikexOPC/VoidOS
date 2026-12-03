@@ -37,6 +37,7 @@
 // 3584 pages = 14 MiB image ceiling, matching KERNEL_PROCESS_MAX_IMAGE_PAGES and Rust MAX_IMAGE_PAGES.
 #define MAX_IMAGE_PAGES 3584U
 #define MAX_COPY 256U
+#define SYS_IO_CHUNK 4096U
 #define TEXT_BLOCK 128U
 // Intel SDM 325462-089, vol. 3A, Fig. 12-8: LVT Timer +320h, vector bits 7:0.
 // Reserve 44h for the process timer so the PS/2 keyboard can use 41h.
@@ -285,7 +286,7 @@ typedef struct {
     BOOT_U64                    WaitHandle;
     X86_PROCESS_RESULT         *Current;
     unsigned char               Buffer[MAX_COPY + 1];
-    unsigned char               CopyScratch[256];
+    unsigned char               CopyScratch[SYS_IO_CHUNK];
 } X86_PROCESS_CPU;
 
 _Static_assert(offsetof(X86_PROCESS_CPU, KernelRoot) == 0, "X86_PROCESS_CPU KernelRoot offset");

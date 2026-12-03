@@ -175,7 +175,10 @@ fn run_vfs_supervisor() -> ! {
             max_image_pages: 1024,
             max_open_files: 8,
             cpu_budget_ms: 2000,
-            flags: libvoid::BUDGET_FLAG_DISPLAY | libvoid::BUDGET_FLAG_SPAWN,
+            flags: libvoid::BUDGET_FLAG_DISPLAY
+                | libvoid::BUDGET_FLAG_SPAWN
+                | libvoid::BUDGET_FLAG_FS_WRITE
+                | libvoid::BUDGET_FLAG_NET,
         },
     };
     let ui_pid = libvoid::spawn(b"/bin/ui.elf", Some(&ui_args));

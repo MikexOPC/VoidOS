@@ -179,11 +179,16 @@ impl Applications {
             app.scale_progress = if self.verify { 1.0 } else { 0.05 };
             return true;
         }
+        let app_flags = match kind {
+            0 => libvoid::BUDGET_FLAG_FS_WRITE | libvoid::BUDGET_FLAG_NET,
+            2 => libvoid::BUDGET_FLAG_FS_WRITE,
+            _ => 0,
+        };
         let budget = libvoid::SpawnBudget {
             max_image_pages: 128,
             max_open_files: 8,
             cpu_budget_ms: 2000,
-            flags: 0,
+            flags: app_flags,
         };
         let mut child = libvoid::ConnectedChild::default();
         if libvoid::spawn_connected(path, budget, &mut child) <= 0 {

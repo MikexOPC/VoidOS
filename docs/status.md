@@ -12,12 +12,16 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   sessione PS/2 possiede e rilascia task, stack, IRQ e binding. Il BSP resta
   attivo dopo `exit` e senza PS/2. Task e affinità usano tabelle dinamiche, con
   capacità x86 fino a 64 task e 222 vettori sottoscrivibili per CPU.
-- Processi Ring 3 isolati, canali IPC e syscall protette con stack syscall
-  per processo (16 KiB, mappato solo in `KernelRoot`) e sospensione sicura
-  delle syscall lunghe via timer quando `IF=1`, `lock_depth == 0` e fuori da
-  copia/sezioni transazionali. Il VFS carica ELF dal disco FAT32. `proc`
-  verifica IPC BSP/AP, VFS, fault isolato e cleanup. L'immagine utente arriva
-  a 14 MiB (3584 pagine su 8 PT), con stack da 64 KiB e guard page.
+- Processi Ring 3 isolati, canali IPC (copia diretta senza staging ridondante
+  e `os_mem_copy` 64-bit in `lib/memory/copy.h`) e syscall protette con stack
+  syscall per processo (16 KiB, mappato solo in `KernelRoot`), `CopyScratch` e
+  chunk I/O VFS/TCP da **4 KiB**, capability granulari derivate dal padre
+  (`SPAWN`, `DISPLAY`, `FS_WRITE`, `NET`, `CONSOLE`), quota TCP per-PID (64
+  socket/PID) e sospensione sicura delle syscall lunghe via timer quando `IF=1`,
+  `lock_depth == 0` e fuori da copia/sezioni transazionali. Il VFS carica ELF
+  dal disco FAT32. `proc` verifica IPC BSP/AP, VFS, fault isolato e cleanup.
+  L'immagine utente arriva a 14 MiB (3584 pagine su 8 PT), con stack da 64 KiB
+  e guard page.
 - VirtIO-blk (MSI-X, vettore `0x44`), AHCI SATA (MSI, vettore `0x45`) e
   **NVMe PCIe 2.0c** (`01:08:02`, MSI-X vettore `0x48`, fallback
   `KERNEL_NVME_ABSENT` se assente, mount automatico su `/` in assenza di

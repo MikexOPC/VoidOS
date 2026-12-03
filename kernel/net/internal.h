@@ -11,6 +11,7 @@
 #define KNET_ARP_MAX_CAP    512U   // Bounded LAN neighbor cache; grows dynamically on heap.
 #define KNET_TCP_INIT_CAP   32U
 #define KNET_TCP_MAX_CAP    1024U  // Dynamic TCP table upper bound on heap.
+#define KNET_TCP_MAX_PER_PID 64U   // Per-process socket quota to prevent local table exhaustion DoS.
 #define KNET_TCP_RX_CAP     8192U
 #define KNET_TCP_RX_MASK    (KNET_TCP_RX_CAP - 1U)
 #define KNET_TCP_OOO_BITMAP (KNET_TCP_RX_CAP / 8U)

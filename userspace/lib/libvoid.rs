@@ -60,6 +60,9 @@ pub const O_TRUNC: u64 = 1 << 9;
 
 pub const BUDGET_FLAG_SPAWN: u32 = 1;
 pub const BUDGET_FLAG_DISPLAY: u32 = 2;
+pub const BUDGET_FLAG_FS_WRITE: u32 = 4;
+pub const BUDGET_FLAG_NET: u32 = 8;
+pub const BUDGET_FLAG_CONSOLE: u32 = 16;
 
 pub const INPUT_NONE: u32 = 0;
 pub const INPUT_KEY: u32 = 1;

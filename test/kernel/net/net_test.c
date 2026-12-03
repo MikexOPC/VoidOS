@@ -926,6 +926,19 @@ int main(void)
     CHECK(after_srv.FreePages == before_srv.FreePages);
     CHECK(after_srv.Objects == before_srv.Objects);
 
+    // 15. Per-PID TCP socket quota (64/PID) prevents local DoS without blocking other PIDs.
+    KERNEL_HEAP_STATS before_quota = kernel_heap_stats(&test_heap);
+    for (uint16_t i = 0U; i < 64U; ++i)
+        CHECK(kernel_net_tcp_listen(300ULL, (uint16_t)(9000U + i)) >= 1);
+    CHECK(kernel_net_tcp_listen(300ULL, 9064U) == KERNEL_NET_ERR_FULL);
+    CHECK(kernel_net_tcp_open(300ULL, IP4(93, 184, 216, 34), 80U, 100U) == KERNEL_NET_ERR_FULL);
+    CHECK(kernel_net_tcp_listen(301ULL, 9064U) >= 1);
+    kernel_net_close_owned(300ULL);
+    kernel_net_close_owned(301ULL);
+    KERNEL_HEAP_STATS after_quota = kernel_heap_stats(&test_heap);
+    // Table may have grown from 64 to 128 entries; object count must return to baseline.
+    CHECK(after_quota.Objects == before_quota.Objects);
+
     printf("PASS net_host\n");
     return 0;
 }

@@ -27,6 +27,21 @@ static int tcp_grow_table_locked_private(void)
     return 1;
 }
 
+// ====== tcp_count_owned_locked_private ======
+
+static uint32_t tcp_count_owned_locked_private(uint64_t owner_pid)
+{
+    uint32_t count = 0U;
+    if (!knet_state.Tcp || !owner_pid)
+        return 0U;
+    for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
+        KNET_TCP_CONN *c = &knet_state.Tcp[i];
+        if (c->State != KNET_TCP_CLOSED && c->State != KNET_TCP_TIME_WAIT && c->OwnerPid == owner_pid)
+            ++count;
+    }
+    return count;
+}
+
 // ====== tcp_lookup_slot_locked_private ======
 
 static KNET_TCP_CONN *tcp_lookup_slot_locked_private(uint32_t slot, uint64_t owner_pid, uint32_t gen)
@@ -601,6 +616,10 @@ int kernel_net_tcp_open(uint64_t owner_pid, uint32_t dst_ip, uint16_t dst_port, 
         knet_leave_internal();
         return KERNEL_NET_ERR_PARAM;
     }
+    if (tcp_count_owned_locked_private(owner_pid) >= KNET_TCP_MAX_PER_PID) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_FULL;
+    }
 
     uint8_t dst_mac[6];
     int rc = knet_arp_resolve_locked_internal(dst_ip, dst_mac, 1500U, &lock_held);
@@ -731,6 +750,10 @@ int kernel_net_tcp_listen(uint64_t owner_pid, uint16_t local_port)
     if (!knet_state.Dev || !knet_state.Configured) {
         knet_leave_internal();
         return KERNEL_NET_ERR_PARAM;
+    }
+    if (tcp_count_owned_locked_private(owner_pid) >= KNET_TCP_MAX_PER_PID) {
+        knet_leave_internal();
+        return KERNEL_NET_ERR_FULL;
     }
 
     for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {

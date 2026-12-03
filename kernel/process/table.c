@@ -1,5 +1,6 @@
 #include "table.h"
 #include "kernel/sync/internal.h"
+#include "lib/memory/copy.h"
 
 extern uint64_t x86_ipc_open(KERNEL_IPC_CHANNEL *channel);
 extern void x86_ipc_close(KERNEL_IPC_CHANNEL *channel);
@@ -22,19 +23,14 @@ typedef struct {
 
 static void zero_bytes(void *pointer, size_t bytes)
 {
-    unsigned char *target = (unsigned char *)pointer;
-    for (size_t index = 0; index < bytes; ++index)
-        target[index] = 0;
+    os_mem_zero(pointer, bytes);
 }
 
 // ====== copy_bytes ======
 
 static void copy_bytes(void *target_pointer, const void *source_pointer, size_t bytes)
 {
-    unsigned char *target = (unsigned char *)target_pointer;
-    const unsigned char *source = (const unsigned char *)source_pointer;
-    for (size_t index = 0; index < bytes; ++index)
-        target[index] = source[index];
+    os_mem_copy(target_pointer, source_pointer, bytes);
 }
 
 // ====== enter_private ======
@@ -875,11 +871,18 @@ uint64_t kernel_ipc_send(KERNEL_PROCESS_TABLE *table, uint64_t caller_pid, uint6
     uint64_t status = KERNEL_IPC_INVALID;
     if (resolve_handle_private(table, caller_pid, handle, &slot, &side, NULL)) {
         uint64_t owner = slot->EndpointBase | side;
-        unsigned char staging[KERNEL_IPC_MESSAGE_BYTES];
-        zero_bytes(staging, sizeof(staging));
-        if (len >= 1 && len <= KERNEL_IPC_MESSAGE_BYTES)
-            copy_bytes(staging, bytes, (size_t)len);
-        status = x86_ipc_send(&slot->Channel, owner, owner, staging, len);
+        if (len == KERNEL_IPC_MESSAGE_BYTES) {
+            status = x86_ipc_send(&slot->Channel, owner, owner, bytes, len);
+        } else {
+            unsigned char staging[KERNEL_IPC_MESSAGE_BYTES];
+            if (len >= 1 && len < KERNEL_IPC_MESSAGE_BYTES) {
+                os_mem_copy(staging, bytes, (size_t)len);
+                os_mem_zero(staging + len, (size_t)(KERNEL_IPC_MESSAGE_BYTES - len));
+            } else {
+                os_mem_zero(staging, sizeof(staging));
+            }
+            status = x86_ipc_send(&slot->Channel, owner, owner, staging, len);
+        }
         if (status == len) {
             uint32_t peer = side ^ 1U;
             if (slot->WaiterTask[peer] != KERNEL_TASK_NONE) {
@@ -906,11 +909,14 @@ uint64_t kernel_ipc_peek(KERNEL_PROCESS_TABLE *table, uint64_t caller_pid, uint6
     uint64_t status = KERNEL_IPC_INVALID;
     if (resolve_handle_private(table, caller_pid, handle, &slot, &side, NULL)) {
         uint64_t owner = slot->EndpointBase | side;
-        unsigned char staging[KERNEL_IPC_MESSAGE_BYTES];
-        zero_bytes(staging, sizeof(staging));
-        status = x86_ipc_peek(&slot->Channel, owner, owner, staging, capacity);
-        if (status >= 1 && status <= KERNEL_IPC_MESSAGE_BYTES && status <= capacity)
-            copy_bytes(bytes, staging, (size_t)status);
+        if (capacity >= KERNEL_IPC_MESSAGE_BYTES) {
+            status = x86_ipc_peek(&slot->Channel, owner, owner, bytes, capacity);
+        } else {
+            unsigned char staging[KERNEL_IPC_MESSAGE_BYTES];
+            status = x86_ipc_peek(&slot->Channel, owner, owner, staging, capacity);
+            if (status >= 1 && status <= KERNEL_IPC_MESSAGE_BYTES && status <= capacity)
+                os_mem_copy(bytes, staging, (size_t)status);
+        }
     }
     leave_private(&access);
     return status;
