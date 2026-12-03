@@ -46,9 +46,27 @@ jobs:
 
       - name: QEMU with OVMF
         run: |
+          $qemuExe = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
           choco install qemu --no-progress -y
+          $chocoRc = $LASTEXITCODE
+          $ErrorActionPreference = $prevPref
+          if ($chocoRc -ne 0 -or !(Test-Path $qemuExe)) {
+            Write-Host "Chocolatey QEMU install failed (rc=$chocoRc), falling back to MSYS2 UCRT64 QEMU..."
+            & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-qemu
+            if ($LASTEXITCODE -ne 0) { throw "MSYS2 QEMU install failed" }
+            $msysBin = "C:\msys64\ucrt64\bin"
+            $msysShare = "C:\msys64\ucrt64\share\qemu"
+            if (!(Test-Path "$msysBin\share")) {
+              New-Item -ItemType Junction -Path "$msysBin\share" -Target $msysShare | Out-Null
+            }
+            $qemuDir = "$env:ProgramFiles\qemu"
+            if (Test-Path $qemuDir) { Remove-Item -Recurse -Force $qemuDir }
+            New-Item -ItemType Junction -Path $qemuDir -Target $msysBin | Out-Null
+          }
           Get-ChildItem "$env:ProgramFiles\qemu\share\edk2-x86_64-code.fd", "$env:ProgramFiles\qemu\share\edk2-i386-vars.fd"
-          & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" --version
+          & $qemuExe --version
 
       - name: NASM
         run: ./arch/x86/kernel/cpu/percpu/startup/scripts/assembler.ps1 -Download
