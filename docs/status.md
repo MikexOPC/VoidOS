@@ -69,6 +69,15 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   limitato a 16 step per evitare freeze del dispatcher, `/bin/ui.elf` privato
   di `KERNEL_BUDGET_FLAG_CONSOLE`, e controllo di salute + recovery automatico
   collegati a `integrity/`.
+- Modulo separato **`manager/lifecycle/`** (`manager/lifecycle/lifecycle.{h,c}`
+  + planner `no_std` panic-free Rust in `manager/lifecycle/security/rust/planner.rs`,
+  zero allocazioni heap, dual-canary CSPRNG + `lifecycle_seal()`): costruisce
+  e valida il piano a **pesi e sottopesi** (`1.0 iommu` → `2.0..2.3`
+  storage/USB → `3.0 vfs` / `3.1 net` → `4.0 security+integrity`), passa
+  l'handoff firmato dal bootloader UEFI (`LIFECYCLE_HANDOFF_READY` in
+  `BOOT_START_INFO`, 560 byte), orchestra accensione ordinata
+  (`KERNEL_LIFECYCLE_BOOT_OK`) e spegnimento inverso pulito
+  (`KERNEL_LIFECYCLE_SHUTDOWN_OK`).
 - NX, WP, SMEP, SMAP, UMIP, guard page, canary, entropia hardware e CSPRNG
   hanno verifiche nell'immagine ordinaria. KPTI esclude heap kernel, vista
   ricorsiva, backbuffer GUI e slot device dalla vista utente, e abilita

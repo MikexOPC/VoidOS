@@ -29,6 +29,7 @@
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/kernel/process/gui.h"
 #include "integrity/integrity.h"
+#include "manager/lifecycle/lifecycle.h"
 #include "kernel/vfs/vfs.h"
 #include "kernel/net/net.h"
 #include "kernel/security/random.h"
@@ -226,6 +227,237 @@ static int integrity_boot_setup_private(void)
     return kernel_log(0, "KERNEL_INTEGRITY_BOOT_OK");
 }
 
+typedef struct {
+    const X86_WATCHDOG_ENV       *Env;
+    const X86_PM_CLOCK           *Clock;
+    const KERNEL_ACPI_DIRECTORY  *Directory;
+} LIFECYCLE_BOOT_CTX;
+
+static LIFECYCLE_BOOT_CTX g_lc_ctx;
+
+// ====== lc_clock_ms_private ======
+
+static uint64_t lc_clock_ms_private(void *ctx)
+{
+    (void)ctx;
+    return x86_gui_uptime_now_ms();
+}
+
+// ====== lc_start_iommu_private ======
+
+static int lc_start_iommu_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_iommu_start(b->Env, b->Directory, b->Clock))
+        kernel_log(2, "IOMMU_START_FAILED");
+    return 1;
+}
+
+// ====== lc_start_virtio_blk_private ======
+
+static int lc_start_virtio_blk_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_virtio_blk_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "VIRTIO_BLK_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_virtio_blk_private ======
+
+static int lc_stop_virtio_blk_private(void *ctx)
+{
+    (void)ctx;
+    x86_virtio_blk_stop();
+    return 1;
+}
+
+// ====== lc_start_ahci_private ======
+
+static int lc_start_ahci_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_ahci_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "AHCI_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_ahci_private ======
+
+static int lc_stop_ahci_private(void *ctx)
+{
+    (void)ctx;
+    x86_ahci_stop();
+    return 1;
+}
+
+// ====== lc_start_nvme_private ======
+
+static int lc_start_nvme_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_nvme_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "NVME_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_nvme_private ======
+
+static int lc_stop_nvme_private(void *ctx)
+{
+    (void)ctx;
+    x86_nvme_stop();
+    return 1;
+}
+
+// ====== lc_start_xhci_private ======
+
+static int lc_start_xhci_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_xhci_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "XHCI_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_xhci_private ======
+
+static int lc_stop_xhci_private(void *ctx)
+{
+    (void)ctx;
+    x86_xhci_stop();
+    return 1;
+}
+
+// ====== lc_start_vfs_private ======
+
+static int lc_start_vfs_private(void *ctx)
+{
+    (void)ctx;
+    kernel_vfs_set_clock(x86_rtc_fat_timestamp);
+    if (!kernel_vfs_system_start(kernel_heap(), x86_virtio_blk_cache(), x86_ahci_cache(),
+            x86_xhci_msc_cache(), x86_nvme_cache())) {
+        kernel_log(3, "VFS_START_FAILED");
+        return 0;
+    }
+    for (uint32_t usb_idx = 1U; usb_idx < XHCI_MAX_MSC_DEVICES; ++usb_idx) {
+        KERNEL_BLOCK_CACHE *extra_usb = x86_xhci_msc_cache_at(usb_idx);
+        const char *extra_prefix = x86_xhci_msc_mount_at(usb_idx);
+        if (extra_usb && extra_prefix &&
+            kernel_vfs_mount_fat(kernel_vfs(), extra_prefix, extra_usb) == KERNEL_STORAGE_OK) {
+            (void)kernel_text("KERNEL_VFS_USB_EXTRA_MOUNTED: ");
+            (void)kernel_text(extra_prefix);
+            (void)kernel_text("\n");
+        }
+    }
+    return 1;
+}
+
+// ====== lc_start_net_private ======
+
+static int lc_start_net_private(void *ctx)
+{
+    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
+    if (!x86_virtio_net_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "VIRTIO_NET_START_FAILED");
+        return 0;
+    }
+    if (!x86_virtio_net_device() && !x86_e1000_start(b->Env, b->Directory, b->Clock)) {
+        kernel_log(3, "E1000_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_net_private ======
+
+static int lc_stop_net_private(void *ctx)
+{
+    (void)ctx;
+    x86_virtio_net_stop();
+    x86_e1000_stop();
+    return 1;
+}
+
+// ====== lc_start_security_private ======
+
+static int lc_start_security_private(void *ctx)
+{
+    (void)ctx;
+#ifdef KERNEL_USER_PROCESS
+    int user_allowed = x86_user_mode_allowed();
+#else
+    int user_allowed = 0;
+#endif
+    if (!kernel_security_audit_wx_and_guards(user_allowed) ||
+        !kernel_security_audit_speculative()) {
+        kernel_log(3, "SECURITY_AUDIT_FAILED");
+        return 0;
+    }
+    if (!integrity_boot_setup_private()) {
+        kernel_log(3, "INTEGRITY_BOOT_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lifecycle_boot_run_private ======
+
+static int lifecycle_boot_run_private(const X86_WATCHDOG_ENV *env,
+                                      const X86_PM_CLOCK *clock,
+                                      const KERNEL_ACPI_DIRECTORY *directory)
+{
+    const LIFECYCLE_BOOT_HANDOFF *handoff = NULL;
+    uint64_t canary = 0ULL;
+    if (env && env->Context && env->Context->Info.Lifecycle.Magic != 0U)
+        handoff = &env->Context->Info.Lifecycle;
+    if (lifecycle_init(handoff) != LIFECYCLE_OK)
+        return 0;
+    if (!kernel_random_u64(&canary) || canary == 0ULL ||
+        lifecycle_set_canary(canary) != LIFECYCLE_OK)
+        return 0;
+
+    g_lc_ctx.Env = env;
+    g_lc_ctx.Clock = clock;
+    g_lc_ctx.Directory = directory;
+
+    const LIFECYCLE_NODE_DESC nodes[] = {
+        { 1U,  LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "iommu", lc_start_iommu_private, NULL, &g_lc_ctx },
+        { 20U, 1U, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "virtio_blk", lc_start_virtio_blk_private, lc_stop_virtio_blk_private, &g_lc_ctx },
+        { 21U, 1U, 2U, 1U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+          "ahci", lc_start_ahci_private, lc_stop_ahci_private, &g_lc_ctx },
+        { 22U, 1U, 2U, 2U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+          "nvme", lc_start_nvme_private, lc_stop_nvme_private, &g_lc_ctx },
+        { 23U, 1U, 2U, 3U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+          "xhci", lc_start_xhci_private, lc_stop_xhci_private, &g_lc_ctx },
+        { 30U, 20U, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "vfs", lc_start_vfs_private, NULL, &g_lc_ctx },
+        { 31U, 1U, 3U, 1U, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK,
+          "net", lc_start_net_private, lc_stop_net_private, &g_lc_ctx },
+        { 40U, 30U, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "security", lc_start_security_private, NULL, &g_lc_ctx },
+    };
+    for (uint32_t i = 0U; i < (uint32_t)(sizeof(nodes) / sizeof(nodes[0])); ++i) {
+        if (lifecycle_register(&nodes[i]) != LIFECYCLE_OK)
+            return 0;
+    }
+    if (lifecycle_seal() != LIFECYCLE_OK)
+        return 0;
+    if (lifecycle_run_startup(lc_clock_ms_private, NULL) != LIFECYCLE_OK)
+        return 0;
+    return kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK");
+}
+
 // ====== x86_ps2_after_dispatch ======
 
 int x86_ps2_after_dispatch(void)
@@ -268,12 +500,9 @@ int x86_ps2_after_dispatch(void)
             !x86_irq_registry_unbind(x86_irq_registry(),&session.Mouse.Token) || !x86_ps2_mouse_route_apply(&session,2)) return 0;
 #endif
     }
-    x86_virtio_blk_stop();
-    x86_ahci_stop();
-    x86_nvme_stop();
-    x86_xhci_stop();
-    x86_virtio_net_stop();
-    x86_e1000_stop();
+    if (lifecycle_run_shutdown(lc_clock_ms_private, NULL) != LIFECYCLE_OK)
+        return 0;
+    (void)kernel_log(0, "KERNEL_LIFECYCLE_SHUTDOWN_OK");
 #ifdef KERNEL_AP_TASKS
     // The dispatcher must still own the scheduler while xcn_close drains event 7.
     if (xis_native.Count >= 2 && (!kernel_text("KERNEL_AP_TASK_JOBS: ") ||
@@ -342,54 +571,8 @@ int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
         !x86_watchdog_valid() || env->Window != watchdog->Env.Window || env->Mapping != watchdog->Env.Mapping) return 0;
     session.Env = *env; session.Clock = *clock;
     session.Persistent = persistent != 0;
-    if (!x86_iommu_start(env, directory, clock)) {
-        kernel_log(2, "IOMMU_START_FAILED");
-    }
-    if (!x86_virtio_blk_start(env, directory, clock)) {
-        kernel_log(3, "VIRTIO_BLK_START_FAILED"); return 0;
-    }
-    if (!x86_ahci_start(env, directory, clock)) {
-        kernel_log(3, "AHCI_START_FAILED"); return 0;
-    }
-    if (!x86_nvme_start(env, directory, clock)) {
-        kernel_log(3, "NVME_START_FAILED"); return 0;
-    }
-    if (!x86_xhci_start(env, directory, clock)) {
-        kernel_log(3, "XHCI_START_FAILED"); return 0;
-    }
-    if (!x86_virtio_net_start(env, directory, clock)) {
-        kernel_log(3, "VIRTIO_NET_START_FAILED"); return 0;
-    }
-    if (!x86_virtio_net_device() && !x86_e1000_start(env, directory, clock)) {
-        kernel_log(3, "E1000_START_FAILED"); return 0;
-    }
-    kernel_vfs_set_clock(x86_rtc_fat_timestamp);
-    if (!kernel_vfs_system_start(kernel_heap(), x86_virtio_blk_cache(), x86_ahci_cache(), x86_xhci_msc_cache(), x86_nvme_cache())) {
-        kernel_log(3, "VFS_START_FAILED"); return 0;
-    }
-    for (uint32_t usb_idx = 1U; usb_idx < XHCI_MAX_MSC_DEVICES; ++usb_idx) {
-        KERNEL_BLOCK_CACHE *extra_usb = x86_xhci_msc_cache_at(usb_idx);
-        const char *extra_prefix = x86_xhci_msc_mount_at(usb_idx);
-        if (extra_usb && extra_prefix &&
-            kernel_vfs_mount_fat(kernel_vfs(), extra_prefix, extra_usb) == KERNEL_STORAGE_OK) {
-            (void)kernel_text("KERNEL_VFS_USB_EXTRA_MOUNTED: ");
-            (void)kernel_text(extra_prefix);
-            (void)kernel_text("\n");
-        }
-    }
-#ifdef KERNEL_USER_PROCESS
-    if (!kernel_security_audit_wx_and_guards(x86_user_mode_allowed()) ||
-        !kernel_security_audit_speculative()) {
-        kernel_log(3, "SECURITY_AUDIT_FAILED"); return 0;
-    }
-#else
-    if (!kernel_security_audit_wx_and_guards(0) ||
-        !kernel_security_audit_speculative()) {
-        kernel_log(3, "SECURITY_AUDIT_FAILED"); return 0;
-    }
-#endif
-    if (!integrity_boot_setup_private()) {
-        kernel_log(3, "INTEGRITY_BOOT_FAILED"); return 0;
+    if (!lifecycle_boot_run_private(env, clock, directory)) {
+        kernel_log(3, "LIFECYCLE_BOOT_FAILED"); return 0;
     }
 #ifdef KERNEL_USER_PROCESS
     if (x86_user_mode_allowed() && x86_process_manager_ready()) {
