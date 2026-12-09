@@ -604,6 +604,11 @@ int vfs_resolve_path_private(
         while (*cursor == '/')
             ++cursor;
 
+        if ((comp_len == 1U && start[0] == '.') ||
+            (comp_len == 2U && start[0] == '.' && start[1] == '.')
+        )
+            return KERNEL_STORAGE_ERR_ARG;
+
         FAT_NODE_LOC child;
         int status = search_directory_private(
             mount,

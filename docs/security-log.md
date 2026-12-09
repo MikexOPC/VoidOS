@@ -13,3 +13,10 @@
 - **Mitigazioni applicate:** `PROCESS_PLAN` allocato su heap per singola chiamata; spinlock atomico `manager_holdings_lock` attorno a `manager_held_pages`; `kernel_process_reap()` eseguito prima del rilascio di `arch`/`Slot`; spinlock atomico `heap_grow_lock` in `x86_heap_grow_private()`; fail-closed su fallimento RNG in `image.c` e `binding.c`.
 - **Test eseguiti:** build `kernel.elf` 0 warning; 10/10 boot consecutivi QEMU SMP (`--ordinary-shell --smp 4`) PASS.
 - **Limiti residui:** KPTI parziale (`SLOT_IMAGE` mappato in `UserRoot`) e guard page sullo stack syscall restano debito aperto (interventi ABI separati); non provato su hardware fisico.
+
+## 2026-12-09 — Task A3: Mitigazione SYN flood TCP e VFS traversal / FD unlink TOCTOU
+- **Area:** Stack TCP (`kernel/net/tcp.c`), VFS (`kernel/vfs/vfs.c`, `kernel/vfs/write.c`).
+- **Rischi identificati:** SYN flood DoS permanente su `LISTEN` (allocazione immediata di 8 KiB `RxBuf` per SYN senza reaper su `SYN_RCVD`); path traversal `..`/`.` non bloccato in `vfs_resolve_path_private()` (bypass del controllo anti-ciclo in `rename()`); `kernel_vfs_unlink()` che liberava cluster mentre un altro processo teneva un FD aperto (TOCTOU path-swap).
+- **Mitigazioni applicate:** `knet_tcp_reap_time_wait_internal()` esteso al reaping automatico degli slot `SYN_RCVD` scaduti e allocazione di `RxBuf` (8 KiB) ritardata al completamento handshake (`ESTABLISHED`); rigetto esplicito di `.` e `..` in `vfs_resolve_path_private()`; `kernel_vfs_unlink()` rifiuta l'eliminazione se esiste un FD aperto sullo stesso percorso.
+- **Test eseguiti:** `net_host` (ASan) PASS; `vfs_fat_host` (ASan, inclusi test negativi su `..`/`.` e `unlink` con FD aperto) PASS; build `kernel.elf` 0 warning; 3/3 boot QEMU SMP (`--ordinary-shell --smp 4`).
+- **Limiti residui:** non introdotto SYN cookie crittografico (rimane backlog limitato ma ora autoripulente e senza allocazione `RxBuf` pre-handshake); Challenge ACK rate-limit e quota spazio disco `FS_WRITE` restano debito aperto.

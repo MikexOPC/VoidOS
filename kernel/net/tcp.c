@@ -82,7 +82,7 @@ void knet_tcp_reap_time_wait_internal(void)
     uint32_t limit = knet_ticks_for_ms_internal(KNET_TCP_TIME_WAIT_MS);
     for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
         KNET_TCP_CONN *c = &knet_state.Tcp[i];
-        if (c->State != KNET_TCP_TIME_WAIT)
+        if (c->State != KNET_TCP_TIME_WAIT && c->State != KNET_TCP_SYN_RCVD)
             continue;
         int expired = 0;
         if (knet_state.HasClock) {
@@ -94,6 +94,7 @@ void knet_tcp_reap_time_wait_internal(void)
                 expired = 1;
         }
         if (expired) {
+            tcp_free_slot_buffers_private(c);
             c->OwnerPid = 0ULL;
             c->PendingAccept = 0U;
             c->State = KNET_TCP_CLOSED;
@@ -399,6 +400,17 @@ void knet_tcp_handle_segment_internal(
                 return;
             }
             if ((tcp.Flags & KNET_TCP_ACK) != 0U && tcp.Ack == c->SndNxt) {
+                if (!c->RxBuf) {
+                    if (!knet_state.Heap)
+                        return;
+                    c->RxBuf = (uint8_t *)kernel_heap_alloc(knet_state.Heap, KNET_TCP_RX_CAP, 16U);
+                    if (!c->RxBuf) {
+                        c->PendingAccept = 0U;
+                        c->OwnerPid = 0ULL;
+                        c->State = KNET_TCP_CLOSED;
+                        return;
+                    }
+                }
                 c->SndUna = tcp.Ack;
                 c->PeerWindow = tcp.Window ? tcp.Window : KNET_TCP_MSS;
                 c->State = KNET_TCP_ESTABLISHED;
@@ -546,6 +558,7 @@ void knet_tcp_handle_segment_internal(
     if (listen_idx < 0 || !knet_state.Heap)
         return;
 
+    knet_tcp_reap_time_wait_internal();
     uint32_t listen_slot = (uint32_t)listen_idx;
     uint32_t listen_gen = knet_state.Tcp[listen_slot].Gen;
     uint64_t owner_pid = knet_state.Tcp[listen_slot].OwnerPid;
@@ -562,9 +575,6 @@ void knet_tcp_handle_segment_internal(
 
     int child_idx = tcp_alloc_slot_locked_private();
     if (child_idx < 0)
-        return;
-    uint8_t *rx_buf = (uint8_t *)kernel_heap_alloc(knet_state.Heap, KNET_TCP_RX_CAP, 16U);
-    if (!rx_buf)
         return;
 
     uint32_t gen = ++knet_state.NextTcpGen;
@@ -589,7 +599,12 @@ void knet_tcp_handle_segment_internal(
     ch->SndUna = isn;
     ch->SndNxt = isn + 1U;
     ch->RcvNxt = tcp.Seq + 1U;
-    ch->RxBuf = rx_buf;
+    // Defer 8 KiB RxBuf allocation until ESTABLISHED to limit SYN flood heap pressure.
+    ch->RxBuf = NULL;
+    ch->TimeWaitStart = 0U;
+    ch->TimeWaitSpins = 0U;
+    if (knet_state.HasClock)
+        (void)kernel_clock_now(&knet_state.Clock, &ch->TimeWaitStart);
     ch->RtoMs = KNET_TCP_RTO_INIT_MS;
     ch->PendingAccept = 1U;
     ch->ListenSlot = listen_slot;

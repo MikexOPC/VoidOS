@@ -418,6 +418,14 @@ int main(void)
         CHECK(kernel_vfs_stat(&vfs, "/DST", &mv_st) == KERNEL_STORAGE_ERR_NOT_FOUND);
         CHECK(kernel_vfs_read_file(&vfs, "/SRC/Destinazione/Spostato Finale.txt", 0U, mv_rbuf, sizeof(mv_rbuf) - 1U, &rbytes) == KERNEL_STORAGE_OK);
         CHECK(rbytes == (uint32_t)strlen(payload) && strcmp(mv_rbuf, payload) == 0);
+
+        // Negative security checks: reject ".." / "." traversal and unlink while file descriptor is open.
+        CHECK(kernel_vfs_stat(&vfs, "/SRC/../SRC", &mv_st) == KERNEL_STORAGE_ERR_ARG);
+        CHECK(kernel_vfs_stat(&vfs, "/SRC/./Destinazione", &mv_st) == KERNEL_STORAGE_ERR_ARG);
+        uint32_t open_fd = 0U;
+        CHECK(kernel_vfs_open(&vfs, 99ULL, "/SRC/Destinazione/Spostato Finale.txt", KERNEL_VFS_O_RDONLY, &open_fd) == KERNEL_STORAGE_OK);
+        CHECK(kernel_vfs_unlink(&vfs, "/SRC/Destinazione/Spostato Finale.txt") == KERNEL_STORAGE_ERR_ARG);
+        CHECK(kernel_vfs_close(&vfs, 99ULL, open_fd) == KERNEL_STORAGE_OK);
         CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_OK);
 
         KERNEL_VFS_STAT moved_dir_st;

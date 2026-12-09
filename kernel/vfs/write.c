@@ -877,6 +877,29 @@ int kernel_vfs_unlink(KERNEL_VFS *vfs, const char *path)
         return KERNEL_STORAGE_ERR_ARG;
     }
 
+    // Reject unlinking a file that still has an open descriptor (prevents FD path-swap TOCTOU).
+    for (uint32_t i = 0U; i < vfs->OpenCapacity; ++i) {
+        if (!vfs->OpenFiles[i].InUse)
+            continue;
+        const char *a = vfs->OpenFiles[i].Path;
+        const char *b = path;
+        int same = 1;
+        while (*a != '\0' || *b != '\0') {
+            char ca = (*a >= 'a' && *a <= 'z') ? (char)(*a - 32) : *a;
+            char cb = (*b >= 'a' && *b <= 'z') ? (char)(*b - 32) : *b;
+            if (ca != cb) {
+                same = 0;
+                break;
+            }
+            ++a;
+            ++b;
+        }
+        if (same) {
+            vfs_leave_private(&access);
+            return KERNEL_STORAGE_ERR_ARG;
+        }
+    }
+
     // Mark the directory entry (and any preceding LFN entries) deleted (0xE5) on disk BEFORE freeing
     // the FAT cluster chain so a directory write error never leaves a visible file referencing freed clusters.
     uint32_t old_first = node.FirstCluster;
