@@ -389,6 +389,26 @@ static void test_rtc_calendar(void)
     assert(kernel_gui_rtc_to_epoch(2026, 1, 1, 24, 0, 0, &valid) == 0ULL && !valid);
 }
 
+// ====== test_shm_per_pid_quota ======
+
+static void test_shm_per_pid_quota(KERNEL_HEAP *heap)
+{
+    KERNEL_GUI gui;
+    assert(kernel_gui_init(&gui, heap));
+    uint64_t ids[KERNEL_GUI_MAX_SHM_PER_PID] = {0};
+    for (uint32_t i = 0; i < KERNEL_GUI_MAX_SHM_PER_PID; ++i) {
+        assert(kernel_gui_shm_create(&gui, 777ULL, 1U, 0x100000ULL + (uint64_t)i * 4096ULL, 0, &ids[i]));
+    }
+    uint64_t extra = 0;
+    assert(!kernel_gui_shm_create(&gui, 777ULL, 1U, 0x900000ULL, 0, &extra));
+    // Another PID must still succeed.
+    assert(kernel_gui_shm_create(&gui, 778ULL, 1U, 0x901000ULL, 0, &extra));
+    assert(kernel_gui_shm_release_unmapped(&gui, extra, NULL, NULL, NULL));
+    for (uint32_t i = 0; i < KERNEL_GUI_MAX_SHM_PER_PID; ++i)
+        assert(kernel_gui_shm_release_unmapped(&gui, ids[i], NULL, NULL, NULL));
+    assert(kernel_gui_destroy(&gui));
+}
+
 // ====== main ======
 
 int main(void)
@@ -399,6 +419,7 @@ int main(void)
     test_input_ring(&heap);
     test_shm_lifecycle_and_growth(&heap);
     test_shm_authorization_and_pin(&heap);
+    test_shm_per_pid_quota(&heap);
     test_budget_display_flag();
     test_rtc_calendar();
     _aligned_free(backing);

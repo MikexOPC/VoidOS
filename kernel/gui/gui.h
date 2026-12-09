@@ -15,6 +15,8 @@
 #define KERNEL_GUI_SHM_MAX_MAPPINGS   2048U
 // Up to 64 MiB per SHM object (16384 * 4 KiB), sufficient for 4K framebuffers and large app surfaces.
 #define KERNEL_GUI_SHM_MAX_PAGES      16384U
+// Per-PID anti-DoS cap on non-display SHM objects to prevent physical OOM from Ring 3.
+#define KERNEL_GUI_MAX_SHM_PER_PID    64U
 // Bounded input event ring (power-of-two capacity for hardware PS/2 bursts).
 #define KERNEL_GUI_INPUT_CAPACITY     256U
 // Maximum dirty rectangles accepted per SYS_DISPLAY_PRESENT call.

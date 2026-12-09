@@ -125,16 +125,19 @@ static BOOT_U64 sys_write(X86_PROCESS_CPU *cpu, BOOT_U64 pointer, BOOT_U64 lengt
         return RESULT_RANGE;
     }
     x86_process_console_filter(cpu->Buffer, length);
-    if (!kernel_text("USER: ")) process_die("PROCESS_CONSOLE_FAILED");
+    if (!kernel_text("USER: ")) return RESULT_UNKNOWN;
     for (BOOT_U64 offset = 0; offset < length; offset += TEXT_BLOCK) {
         BOOT_U64 end = offset + TEXT_BLOCK < length ? offset + TEXT_BLOCK : length;
         unsigned char saved = cpu->Buffer[end];
         cpu->Buffer[end] = 0;
-        if (!kernel_text((const char *)cpu->Buffer + offset)) process_die("PROCESS_CONSOLE_FAILED");
+        if (!kernel_text((const char *)cpu->Buffer + offset)) {
+            cpu->Buffer[end] = saved;
+            return RESULT_UNKNOWN;
+        }
         cpu->Buffer[end] = saved;
     }
     if (cpu->Buffer[length - 1] != '\n') {
-        if (!kernel_text("\n")) process_die("PROCESS_CONSOLE_FAILED");
+        if (!kernel_text("\n")) return RESULT_UNKNOWN;
     }
     cpu->WrittenBytes += length;
     ++cpu->Current->Writes;
@@ -178,7 +181,7 @@ static BOOT_U64 sys_recv(X86_PROCESS_CPU *cpu, BOOT_U64 handle, BOOT_U64 pointer
     BOOT_U64 consumed = cpu->Table
         ? kernel_ipc_consume(cpu->Table, cpu->Pid, handle)
         : x86_ipc_consume(cpu->IpcChannel, cpu->IpcEndpoint, handle);
-    if (consumed) process_die("PROCESS_IPC_STATE");
+    if (consumed) return RESULT_UNKNOWN;
     return len;
 }
 
@@ -213,10 +216,8 @@ static BOOT_U64 copy_user_path_private(
 
 static int syscall_has_cap_private(X86_PROCESS_CPU *cpu, uint32_t flag)
 {
-    if (!cpu || !cpu->Pid)
+    if (!cpu || !cpu->Pid || !cpu->Table)
         return 0;
-    if (!cpu->Table)
-        return 1;
     KERNEL_PROCESS_BUDGET budget = {0};
     if (!kernel_process_get_budget(cpu->Table, cpu->Pid, &budget))
         return 0;
@@ -232,17 +233,20 @@ static BOOT_U64 sys_open(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path_
     if ((flags & (KERNEL_VFS_O_WRONLY | KERNEL_VFS_O_RDWR | KERNEL_VFS_O_CREAT | KERNEL_VFS_O_TRUNC)) != 0ULL &&
         !syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE))
         return RESULT_QUOTA;
+    uint32_t max_open = KERNEL_PROCESS_DEFAULT_OPEN_FILES;
     if (cpu->Table) {
         KERNEL_PROCESS_BUDGET budget = {0};
-        if (kernel_process_get_budget(cpu->Table, cpu->Pid, &budget) &&
-            kernel_vfs_count_owned(vfs, cpu->Pid) >= budget.MaxOpenFiles)
-            return RESULT_QUOTA;
+        if (kernel_process_get_budget(cpu->Table, cpu->Pid, &budget))
+            max_open = budget.MaxOpenFiles;
     }
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
     uint32_t fd = 0;
-    if (kernel_vfs_open(vfs, cpu->Pid, path, (uint32_t)flags, &fd) != KERNEL_STORAGE_OK)
+    int status = kernel_vfs_open_bounded(vfs, cpu->Pid, path, (uint32_t)flags, max_open, &fd);
+    if (status == KERNEL_STORAGE_ERR_NOMEM)
+        return RESULT_QUOTA;
+    if (status != KERNEL_STORAGE_OK)
         return RESULT_UNKNOWN;
     return (BOOT_U64)fd;
 }
@@ -371,6 +375,10 @@ static BOOT_U64 sys_spawn(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path
         return RESULT_QUOTA;
     if (!cpu->Table || !cpu->Pid || !x86_process_manager_ready())
         return RESULT_UNKNOWN;
+    // Per-PID direct child cap (16) to block fork-bombs from Ring 3.
+    uint64_t existing_children[16];
+    if (kernel_process_list_children(cpu->Table, cpu->Pid, existing_children, 16U) >= 16U)
+        return RESULT_QUOTA;
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
@@ -473,14 +481,9 @@ static BOOT_U64 sys_list_dir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 p
     BOOT_U64 buf_len = packed_lens & 0xFFFFFFFFULL;
     if (!buf_len) return 0ULL;
     if (buf_len > 4096ULL) return RESULT_LENGTH;
-    for (BOOT_U64 off = 0ULL; off < buf_len; ) {
-        BOOT_U64 chunk = buf_len - off;
-        if (chunk > MAX_COPY) chunk = MAX_COPY;
-        BOOT_U32 range = x86_process_copy_range(buf_ptr + off, chunk);
-        if (range == 3) return RESULT_LENGTH;
-        if (range != 1) return RESULT_RANGE;
-        off += chunk;
-    }
+    BOOT_U32 range = copy_range_chunked_private(buf_ptr, buf_len, 4096ULL);
+    if (range == 3) return RESULT_LENGTH;
+    if (range != 1) return RESULT_RANGE;
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;

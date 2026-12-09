@@ -635,6 +635,17 @@ int kernel_gui_shm_create(KERNEL_GUI *gui, uint64_t pid, uint32_t pages,
     GUI_ACCESS access;
     if (!enter_private(gui, &access))
         return 0;
+    if (!is_display) {
+        uint32_t owned = 0;
+        for (uint32_t index = 0; index < gui->ShmObjectCapacity; ++index) {
+            if (gui->ShmObjects[index].Active && gui->ShmObjects[index].CreatorPid == pid)
+                ++owned;
+        }
+        if (owned >= KERNEL_GUI_MAX_SHM_PER_PID) {
+            leave_private(&access);
+            return 0;
+        }
+    }
     int ok = 0;
     if (gui->ShmObjectCount >= gui->ShmObjectCapacity && !grow_shm_objects_private(gui)) {
         leave_private(&access);

@@ -1227,13 +1227,14 @@ static int grow_open_files_private(KERNEL_VFS *vfs)
     return 1;
 }
 
-// ====== kernel_vfs_open ======
+// ====== kernel_vfs_open_bounded ======
 
-int kernel_vfs_open(
+int kernel_vfs_open_bounded(
     KERNEL_VFS *vfs,
     uint64_t owner_pid,
     const char *path,
     uint32_t flags,
+    uint32_t max_open_files,
     uint32_t *fd_out
 )
 {
@@ -1268,6 +1269,18 @@ int kernel_vfs_open(
     if (!vfs_enter_private(vfs, &access))
         return KERNEL_STORAGE_ERR_ARG;
 
+    if (max_open_files > 0U && owner_pid != 0ULL) {
+        uint32_t owned = 0U;
+        for (uint32_t i = 0; i < vfs->OpenCapacity; ++i) {
+            if (vfs->OpenFiles[i].InUse && vfs->OpenFiles[i].OwnerPid == owner_pid)
+                ++owned;
+        }
+        if (owned >= max_open_files) {
+            vfs_leave_private(&access);
+            return KERNEL_STORAGE_ERR_NOMEM;
+        }
+    }
+
     uint32_t slot = UINT32_MAX;
     for (uint32_t i = 0; i < vfs->OpenCapacity; ++i) {
         if (!vfs->OpenFiles[i].InUse) {
@@ -1297,6 +1310,19 @@ int kernel_vfs_open(
 
     vfs_leave_private(&access);
     return KERNEL_STORAGE_OK;
+}
+
+// ====== kernel_vfs_open ======
+
+int kernel_vfs_open(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    const char *path,
+    uint32_t flags,
+    uint32_t *fd_out
+)
+{
+    return kernel_vfs_open_bounded(vfs, owner_pid, path, flags, 0U, fd_out);
 }
 
 // ====== kernel_vfs_read ======

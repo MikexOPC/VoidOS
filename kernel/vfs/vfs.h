@@ -210,6 +210,14 @@ int  kernel_vfs_open(
     uint32_t flags,
     uint32_t *fd_out
 );
+int  kernel_vfs_open_bounded(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    const char *path,
+    uint32_t flags,
+    uint32_t max_open_files,
+    uint32_t *fd_out
+);
 int  kernel_vfs_read(
     KERNEL_VFS *vfs,
     uint64_t owner_pid,
