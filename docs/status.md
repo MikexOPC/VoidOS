@@ -90,8 +90,11 @@ init e la shell. Le verifiche attuali sono su QEMU/OVMF q35 TCG.
   diretto su framebuffer GOP dei log precoci e delle schermate di panic.
 - Preparazione PC fisico: boot supportato senza COM1, senza controller PS/2
   (`KERNEL_PS2_INPUT_ABSENT` con apertura console/GUI e input USB xHCI), da
-  chiavetta USB come root `/` in assenza di VirtIO-blk (`KERNEL_VFS_USB_ROOT_MOUNTED`)
-  e con skip non bloccante dei dischi SATA AHCI non-FAT (`KERNEL_VFS_BOOT_SKIPPED`).
+  chiavetta USB come root `/` in assenza di VirtIO-blk (`KERNEL_VFS_USB_ROOT_MOUNTED`),
+  supporto partizioni **GPT** (`0xEE` + `"EFI PART"` + ESP/Basic Data GUID) nel
+  VFS FAT32, generatore Rust `qemu_runner usb-image` (`voidos-usb.img` 64 MiB
+  GPT + ESP FAT32, guida in `docs/usb-boot.md`) e skip non bloccante dei dischi
+  SATA AHCI non-FAT (`KERNEL_VFS_BOOT_SKIPPED`).
 - La shell offre `help`, `print`, `status`, `bridge status`, `proc`, `fl`,
   `rp`, `write`, `rm`, `sync`, `ap`, `gui`, `exit`.
 - Il desktop (`gui`) avvia il compositor Slint e il Terminale come processo

@@ -178,8 +178,33 @@ int kernel_vfs_mount_fat(KERNEL_VFS *vfs, const char *prefix, KERNEL_BLOCK_CACHE
 
     uint64_t part_lba = 0;
     if (kfat_detect_partition_lba(sector, disk_sectors, &part_lba) != KFAT_OK) {
-        leave_private(&access);
-        return KERNEL_STORAGE_ERR_CORRUPT;
+        int found_gpt = 0;
+        if (kfat_is_protective_mbr(sector) && disk_sectors >= 6ULL) {
+            uint8_t gpt_buf[512];
+            uint64_t entry_lba = 0;
+            uint32_t entry_count = 0;
+            uint32_t entry_size = 0;
+            if (kernel_block_cache_read_sectors(cache, 1ULL, 1U, gpt_buf) == KERNEL_STORAGE_OK &&
+                kfat_parse_gpt_header(gpt_buf, disk_sectors, &entry_lba, &entry_count, &entry_size) == KFAT_OK
+            ) {
+                uint32_t per_sec = 512U / entry_size;
+                uint32_t scan_secs = per_sec ? ((entry_count + per_sec - 1U) / per_sec) : 0U;
+                if (scan_secs > 32U)
+                    scan_secs = 32U;
+                for (uint32_t s = 0U; s < scan_secs && entry_lba + (uint64_t)s < disk_sectors; ++s) {
+                    if (kernel_block_cache_read_sectors(cache, entry_lba + (uint64_t)s, 1U, gpt_buf) != KERNEL_STORAGE_OK)
+                        break;
+                    if (kfat_find_gpt_fat_lba(gpt_buf, entry_size, disk_sectors, &part_lba) == KFAT_OK) {
+                        found_gpt = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!found_gpt) {
+            leave_private(&access);
+            return KERNEL_STORAGE_ERR_CORRUPT;
+        }
     }
 
     if (part_lba != 0ULL) {

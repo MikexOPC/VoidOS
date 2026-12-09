@@ -108,6 +108,27 @@ fn read_le32(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
+// ====== read_le64 ======
+
+fn read_le64(bytes: &[u8], offset: usize) -> u64 {
+    let lo = read_le32(bytes, offset) as u64;
+    let hi = read_le32(bytes, offset + 4) as u64;
+    lo | (hi << 32)
+}
+
+// ====== guid_matches ======
+
+fn guid_matches(bytes: &[u8], offset: usize, target: &[u8; 16]) -> bool {
+    let mut i = 0usize;
+    while i < 16 {
+        if byte_at(bytes, offset + i) != target[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 // ====== looks_like_bpb ======
 
 fn looks_like_bpb(sector: &[u8]) -> bool {
@@ -275,6 +296,119 @@ pub unsafe extern "C" fn kfat_detect_partition_lba(
         }
         Err(code) => code,
     }
+}
+
+// ====== kfat_is_protective_mbr ======
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kfat_is_protective_mbr(sector0: *const u8) -> u32 {
+    if sector0.is_null() {
+        return 0;
+    }
+    let s = unsafe { core::slice::from_raw_parts(sector0, 512) };
+    if byte_at(s, 510) != 0x55 || byte_at(s, 511) != 0xAA {
+        return 0;
+    }
+    let mut part = 0usize;
+    while part < 4 {
+        let base = 446 + part * 16;
+        if byte_at(s, base + 4) == 0xEE {
+            return 1;
+        }
+        part += 1;
+    }
+    0
+}
+
+// ====== kfat_parse_gpt_header ======
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kfat_parse_gpt_header(
+    lba1: *const u8,
+    disk_sectors: u64,
+    entry_lba_out: *mut u64,
+    entry_count_out: *mut u32,
+    entry_size_out: *mut u32,
+) -> u32 {
+    if lba1.is_null()
+        || entry_lba_out.is_null()
+        || entry_count_out.is_null()
+        || entry_size_out.is_null()
+        || disk_sectors < 6
+    {
+        return KFAT_ERR_CORRUPT;
+    }
+    let s = unsafe { core::slice::from_raw_parts(lba1, 512) };
+    // UEFI Spec 2.10 §5.3.2: Signature "EFI PART" (0x5452415020494645 LE).
+    if read_le64(s, 0) != 0x5452_4150_2049_4645u64 {
+        return KFAT_ERR_CORRUPT;
+    }
+    let header_size = read_le32(s, 12);
+    let entry_lba = read_le64(s, 72);
+    let entry_count = read_le32(s, 80);
+    let entry_size = read_le32(s, 84);
+    if header_size < 92
+        || header_size > 512
+        || entry_lba < 2
+        || entry_lba >= disk_sectors
+        || entry_count == 0
+        || entry_size < 128
+        || entry_size > 512
+        || (entry_size & 7) != 0
+    {
+        return KFAT_ERR_CORRUPT;
+    }
+    unsafe {
+        *entry_lba_out = entry_lba;
+        *entry_count_out = entry_count;
+        *entry_size_out = entry_size;
+    }
+    KFAT_OK
+}
+
+// ====== kfat_find_gpt_fat_lba ======
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kfat_find_gpt_fat_lba(
+    entries_sector: *const u8,
+    entry_size: u32,
+    disk_sectors: u64,
+    part_lba_out: *mut u64,
+) -> u32 {
+    // UEFI Spec 2.10 §5.3.3: ESP GUID and Microsoft Basic Data GUID (mixed-endian).
+    const ESP_GUID: [u8; 16] = [
+        0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
+        0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B,
+    ];
+    const BASIC_DATA_GUID: [u8; 16] = [
+        0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+        0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7,
+    ];
+    if entries_sector.is_null()
+        || part_lba_out.is_null()
+        || entry_size < 128
+        || entry_size > 512
+        || disk_sectors == 0
+    {
+        return KFAT_ERR_CORRUPT;
+    }
+    let s = unsafe { core::slice::from_raw_parts(entries_sector, 512) };
+    let step = entry_size as usize;
+    let mut off = 0usize;
+    while off + 128 <= 512 {
+        if guid_matches(s, off, &ESP_GUID) || guid_matches(s, off, &BASIC_DATA_GUID) {
+            let start_lba = read_le64(s, off + 32);
+            let end_lba = read_le64(s, off + 40);
+            if start_lba > 0 && end_lba >= start_lba && end_lba < disk_sectors {
+                unsafe {
+                    *part_lba_out = start_lba;
+                }
+                return KFAT_OK;
+            }
+        }
+        off += step;
+    }
+    KFAT_ERR_CORRUPT
 }
 
 // ====== kfat_parse_bpb ======

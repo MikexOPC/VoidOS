@@ -112,6 +112,20 @@ typedef struct {
 } KERNEL_VFS;
 
 uint32_t kfat_detect_partition_lba(const uint8_t *sector0, uint64_t disk_sectors, uint64_t *lba_out);
+uint32_t kfat_is_protective_mbr(const uint8_t *sector0);
+uint32_t kfat_parse_gpt_header(
+    const uint8_t *lba1,
+    uint64_t disk_sectors,
+    uint64_t *entry_lba_out,
+    uint32_t *entry_count_out,
+    uint32_t *entry_size_out
+);
+uint32_t kfat_find_gpt_fat_lba(
+    const uint8_t *entries_sector,
+    uint32_t entry_size,
+    uint64_t disk_sectors,
+    uint64_t *part_lba_out
+);
 uint32_t kfat_parse_bpb(
     const uint8_t *bpb_sector,
     uint64_t partition_lba,
