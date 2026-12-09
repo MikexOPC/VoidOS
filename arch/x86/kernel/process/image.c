@@ -220,25 +220,31 @@ static void turn_finish(X86_PROCESS_CPU *cpu, X86_PROCESS_RESULT *result)
 
 int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
 {
-    static PROCESS_PLAN plan;
     BOOT_U64 budget;
     X86_PROCESS_CPU *cpu = x86_process_cpu_current();
-    if (!process_rt.Opened || !cpu || !image || !result) return 0;
+    KERNEL_HEAP *heap = kernel_heap();
+    if (!process_rt.Opened || !cpu || !image || !result || !heap) return 0;
     for (BOOT_U32 index = 0; index < 8; ++index) ((BOOT_U64 *)result)[index] = 0;
     process_rt.State = 0;
     advance(1);
     if (!kernel_physical_budget_read(process_rt.Window->Pool, &budget)) return 0;
     uint64_t pie_seed = 0ULL;
-    (void)kernel_random_u64(&pie_seed);
-    BOOT_U32 rejected = x86_process_plan_budgeted_aslr(image->Bytes, image->Length, MAX_IMAGE_PAGES, pie_seed, &plan);
+    if (!kernel_random_u64(&pie_seed)) return 0;
+    PROCESS_PLAN *plan = kernel_heap_alloc(heap, sizeof(*plan), 16);
+    if (!plan) return 0;
+    BOOT_U32 rejected = x86_process_plan_budgeted_aslr(image->Bytes, image->Length, MAX_IMAGE_PAGES, pie_seed, plan);
     if (rejected) {
+        (void)kernel_heap_free(heap, plan);
         result->Kind = X86_PROCESS_REJECTED;
         result->Code = rejected;
         advance(5);
         return kernel_physical_budget_matches(process_rt.Window->Pool, budget);
     }
+    BOOT_U64 entry_rip = plan->Entry;
     BOOT_U64 stack_top = STACK_TOP;
-    if (!map_image(image, &plan, &process_rt.Held, &stack_top)) return 0;
+    int mapped = map_image(image, plan, &process_rt.Held, &stack_top);
+    (void)kernel_heap_free(heap, plan);
+    if (!mapped) return 0;
     cpu->UserRoot = user_root_encode_private(process_rt.Held.Base, 1);
     advance(2);
     cpu->Current = result;
@@ -252,7 +258,7 @@ int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
 #ifdef KERNEL_TEST_K6_PROCESS
     if (process_probe_armed) process_probe_send();
 #endif
-    x86_process_enter(plan.Entry, stack_top, 0);
+    x86_process_enter(entry_rip, stack_top, 0);
     advance(4);
     turn_finish(cpu, result);
     if (!reap(cpu, &process_rt.Held) || !kernel_physical_budget_matches(process_rt.Window->Pool, budget)) {
@@ -267,20 +273,28 @@ int x86_process_run(const X86_PROCESS_IMAGE *image, X86_PROCESS_RESULT *result)
 int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_IMAGE *image,
     BOOT_U32 max_image_pages, BOOT_U32 cpu_budget_ms)
 {
-    static PROCESS_PLAN plan;
     X86_PROCESS_CPU *cpu = x86_process_cpu_current();
+    KERNEL_HEAP *heap = kernel_heap();
     uint64_t pie_seed = 0ULL;
-    (void)kernel_random_u64(&pie_seed);
-    if (!process_rt.Opened || !cpu || (cpu->Current && !cpu->InSyscall) || !slot || slot->Lease.Id || !image ||
+    if (!process_rt.Opened || !cpu || !heap || (cpu->Current && !cpu->InSyscall) || !slot || slot->Lease.Id || !image ||
         !max_image_pages || max_image_pages > MAX_IMAGE_PAGES || !cpu_budget_ms ||
-        x86_process_plan_budgeted_aslr(image->Bytes, image->Length, max_image_pages, pie_seed, &plan)) {
+        !kernel_random_u64(&pie_seed)) {
         return 0;
     }
+    PROCESS_PLAN *plan = kernel_heap_alloc(heap, sizeof(*plan), 16);
+    if (!plan)
+        return 0;
+    if (x86_process_plan_budgeted_aslr(image->Bytes, image->Length, max_image_pages, pie_seed, plan)) {
+        (void)kernel_heap_free(heap, plan);
+        return 0;
+    }
+    BOOT_U64 entry_rip = plan->Entry;
     BOOT_U64 stack_top = STACK_TOP;
     BOOT_U32 ticks = kernel_clock_ms(cpu->BudgetClock, cpu_budget_ms);
-    if (ticks == UINT32_MAX || !map_image(image, &plan, &slot->Lease, &stack_top)) return 0;
-    KERNEL_HEAP *heap = kernel_heap();
-    void *kstack = heap ? kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16) : 0;
+    int mapped = (ticks != UINT32_MAX) && map_image(image, plan, &slot->Lease, &stack_top);
+    (void)kernel_heap_free(heap, plan);
+    if (!mapped) return 0;
+    void *kstack = kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16);
     if (kstack) {
         *(volatile BOOT_U64 *)kstack = STACK_CANARY;
         slot->KernelStackBase = (BOOT_U64)(uintptr_t)kstack;
@@ -293,7 +307,7 @@ int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_
     slot->KernelRoot = cpu->KernelRoot;
     slot->ImageEntry = process_rt.ExpectedImage;
     slot->WindowEntry = process_rt.ExpectedWindows;
-    slot->Entry = plan.Entry;
+    slot->Entry = entry_rip;
     slot->StackTop = stack_top;
     slot->RemainingTicks = ticks;
     slot->RemainingIrqs = x86_process_budget_initial();

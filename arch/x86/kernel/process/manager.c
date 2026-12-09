@@ -4,7 +4,9 @@
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/mm/physical/holdings.h"
 #include "kernel/net/net.h"
+#include "kernel/sync/internal.h"
 #include "kernel/vfs/vfs.h"
+#include <intrin.h>
 
 typedef struct {
     X86_PROCESS_SLOT    Slot;
@@ -19,6 +21,7 @@ typedef struct {
 static KERNEL_PROCESS_TABLE manager_table;
 static KERNEL_HOLDING manager_holding;
 static uint64_t manager_held_pages;
+static volatile long manager_holdings_lock;
 static uint32_t manager_ready;
 
 // ====== exit_kind_private ======
@@ -113,12 +116,19 @@ static int spawn_private(const X86_PROCESS_IMAGE *image, uint64_t parent_pid,
     arch->InitialArg = 0;
     arch->WaitHandle = 0;
     uint64_t pages = arch->Slot.Lease.Pages;
-    if (!kernel_holdings_update(&manager_holding, manager_held_pages + pages)) {
+    uint64_t h_if = ks_irq_save();
+    while (_InterlockedCompareExchange(&manager_holdings_lock, 1L, 0L) != 0L)
+        _mm_pause();
+    int h_ok = kernel_holdings_update(&manager_holding, manager_held_pages + pages);
+    if (h_ok)
+        manager_held_pages += pages;
+    _InterlockedExchange(&manager_holdings_lock, 0L);
+    ks_irq_restore(h_if);
+    if (!h_ok) {
         (void)x86_process_slot_reap(&arch->Slot);
         (void)kernel_heap_free(heap, arch);
         return 0;
     }
-    manager_held_pages += pages;
     uint64_t pid = 0;
     if (!kernel_process_create_with_budget(&manager_table, parent_pid, flags,
         (uint64_t)(uintptr_t)arch, requested_budget, &pid) ||
@@ -126,8 +136,13 @@ static int spawn_private(const X86_PROCESS_IMAGE *image, uint64_t parent_pid,
     ) {
         if (pid)
             (void)kernel_process_reap(&manager_table, pid, NULL);
+        h_if = ks_irq_save();
+        while (_InterlockedCompareExchange(&manager_holdings_lock, 1L, 0L) != 0L)
+            _mm_pause();
         manager_held_pages -= pages;
         (void)kernel_holdings_update(&manager_holding, manager_held_pages);
+        _InterlockedExchange(&manager_holdings_lock, 0L);
+        ks_irq_restore(h_if);
         (void)x86_process_slot_reap(&arch->Slot);
         (void)kernel_heap_free(heap, arch);
         return 0;
@@ -358,20 +373,30 @@ int x86_process_reap(uint64_t pid, KERNEL_PROCESS_INFO *info_out)
         return 0;
     if (!reap_descendants_private(pid))
         return 0;
+    // Remove PID from the table before releasing arch/slot to prevent SMP UAF lookups.
+    if (!kernel_process_reap(&manager_table, pid, info_out))
+        return 0;
     x86_gui_release_owned(pid, &arch->Slot);
     if (kernel_vfs())
         kernel_vfs_close_owned(kernel_vfs(), pid);
     kernel_net_close_owned(pid);
     uint64_t pages = arch->Slot.Lease.Pages;
     if (!x86_process_slot_reap(&arch->Slot))
-        return 0;
-    if (pages > manager_held_pages)
+        kernel_panic("PROCESS_SLOT_REAP_FAILED");
+    uint64_t h_if = ks_irq_save();
+    while (_InterlockedCompareExchange(&manager_holdings_lock, 1L, 0L) != 0L)
+        _mm_pause();
+    if (pages > manager_held_pages) {
+        _InterlockedExchange(&manager_holdings_lock, 0L);
+        ks_irq_restore(h_if);
         kernel_panic("PROCESS_HOLDING_UNDERFLOW");
+    }
     manager_held_pages -= pages;
-    if (!kernel_holdings_update(&manager_holding, manager_held_pages))
+    int h_ok = kernel_holdings_update(&manager_holding, manager_held_pages);
+    _InterlockedExchange(&manager_holdings_lock, 0L);
+    ks_irq_restore(h_if);
+    if (!h_ok)
         kernel_panic("PROCESS_HOLDING_UPDATE_FAILED");
-    if (!kernel_process_reap(&manager_table, pid, info_out))
-        kernel_panic("PROCESS_TABLE_REAP_FAILED");
     if (!kernel_heap_free(heap, arch))
         kernel_panic("PROCESS_ARCH_FREE_FAILED");
     return 1;

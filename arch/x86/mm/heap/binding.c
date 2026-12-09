@@ -369,7 +369,10 @@ static int x86_heap_grow_private(
         return 0;
     }
 
+    static volatile long heap_grow_lock = 0L;
     uint64_t saved_if = ks_irq_save();
+    while (_InterlockedCompareExchange(&heap_grow_lock, 1L, 0L) != 0L)
+        _mm_pause();
     int ok = 1;
     for (BOOT_U32 k = 0; k < add_pts && ok; ++k) {
         HEAP_GROW_PT_REQ pt_req = {lease.Base + (BOOT_U64)k * 512ULL * 4096ULL};
@@ -382,6 +385,12 @@ static int x86_heap_grow_private(
         ok = x86_apic_borrow(owner->Window, auth->Tables.Base + 4096ULL, 0, 1, grow_pd_link_private, &pd_req);
     }
     _mm_mfence();
+    if (ok) {
+        auth->ExtraData[auth->ExtraCount] = lease;
+        ++auth->ExtraCount;
+        auth->TotalDataPages += add_pages;
+    }
+    _InterlockedExchange(&heap_grow_lock, 0L);
     ks_irq_restore(saved_if);
 
     if (!ok) {
@@ -390,9 +399,6 @@ static int x86_heap_grow_private(
         return 0;
     }
 
-    auth->ExtraData[auth->ExtraCount] = lease;
-    ++auth->ExtraCount;
-    auth->TotalDataPages += add_pages;
     *added_pages_out = add_pages;
     return 1;
 }
@@ -438,8 +444,12 @@ int x86_heap_kernel_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW *w
 
     uint64_t heap_canary = 0ULL;
     uint64_t heap_seed = 0ULL;
-    if (kernel_random_u64(&heap_canary) && kernel_random_u64(&heap_seed) && heap_canary != 0ULL)
-        (void)kernel_heap_set_entropy(&heap, heap_canary, heap_seed);
+    if (!kernel_random_u64(&heap_canary) ||
+        !kernel_random_u64(&heap_seed) ||
+        heap_canary == 0ULL ||
+        !kernel_heap_set_entropy(&heap, heap_canary, heap_seed)
+    )
+        return 0;
 
     started = 1;
 #ifdef KERNEL_TEST_KERNEL_HEAP
