@@ -135,6 +135,8 @@ int lifecycle_handoff_is_valid(const LIFECYCLE_BOOT_HANDOFF *in)
 
 int lifecycle_init(const LIFECYCLE_BOOT_HANDOFF *handoff)
 {
+    if (g_lifecycle.Initialized && g_lifecycle.Sealed)
+        return LIFECYCLE_ERR_SEALED;
     LIFECYCLE_BOOT_HANDOFF chosen;
     if (handoff) {
         if (!lifecycle_handoff_is_valid(handoff))
@@ -178,7 +180,7 @@ int lifecycle_register(const LIFECYCLE_NODE_DESC *desc)
     if (g_lifecycle.Sealed)
         return LIFECYCLE_ERR_SEALED;
     if (!desc || !desc->Name || desc->Name[0] == '\0' || desc->Weight == 0U ||
-        desc->Id == LIFECYCLE_PARENT_NONE)
+        desc->Id == LIFECYCLE_PARENT_NONE || (desc->Flags & ~LIFECYCLE_FLAGS_MASK) != 0U)
         return LIFECYCLE_ERR_INVALID;
     if (g_lifecycle.NodeCount >= LIFECYCLE_MAX_NODES)
         return LIFECYCLE_ERR_FULL;
@@ -257,6 +259,19 @@ int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
     for (uint32_t step = 0; step < g_lifecycle.PlannedCount; ++step) {
         uint32_t idx = g_lifecycle.StartupOrder[step];
         LIFECYCLE_NODE *node = &g_lifecycle.Nodes[idx];
+        if (node->Spec.ParentId != LIFECYCLE_PARENT_NONE) {
+            int parent_started = 0;
+            for (uint32_t p = 0; p < g_lifecycle.NodeCount; ++p) {
+                if (g_lifecycle.Nodes[p].Spec.Id == node->Spec.ParentId) {
+                    parent_started = (g_lifecycle.Nodes[p].State == LIFECYCLE_STATE_STARTED);
+                    break;
+                }
+            }
+            if (!parent_started) {
+                node->State = LIFECYCLE_STATE_SKIPPED;
+                continue;
+            }
+        }
         uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
         int ok = node->StartFn ? node->StartFn(node->Context) : 1;
         uint64_t t1 = read_clock_private(clock_ms, clock_ctx);
@@ -304,6 +319,7 @@ int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
     if (g_lifecycle.ShutdownDone)
         return LIFECYCLE_OK;
 
+    int any_stop_failed = 0;
     uint64_t total_t0 = read_clock_private(clock_ms, clock_ctx);
     for (uint32_t step = 0; step < g_lifecycle.PlannedCount; ++step) {
         uint32_t idx = g_lifecycle.ShutdownOrder[step];
@@ -311,17 +327,21 @@ int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
         if (node->State != LIFECYCLE_STATE_STARTED)
             continue;
         uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
-        if (node->StopFn)
-            (void)node->StopFn(node->Context);
+        int stop_ok = node->StopFn ? node->StopFn(node->Context) : 1;
         uint64_t t1 = read_clock_private(clock_ms, clock_ctx);
         node->StopMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
-        node->State = LIFECYCLE_STATE_STOPPED;
+        if (!stop_ok) {
+            node->State = LIFECYCLE_STATE_FAILED;
+            any_stop_failed = 1;
+        } else {
+            node->State = LIFECYCLE_STATE_STOPPED;
+        }
     }
 
     uint64_t total_t1 = read_clock_private(clock_ms, clock_ctx);
     g_lifecycle.TotalStopMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
     g_lifecycle.ShutdownDone = 1;
-    return LIFECYCLE_OK;
+    return any_stop_failed ? LIFECYCLE_ERR_STOP_FAILED : LIFECYCLE_OK;
 }
 
 // ====== lifecycle_query_node ======

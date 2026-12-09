@@ -15,6 +15,8 @@ pub const LIFECYCLE_PROFILE_SAFE: u16 = 3;
 pub const LIFECYCLE_FLAG_ESSENTIAL: u32 = 1;
 pub const LIFECYCLE_FLAG_PARALLEL: u32 = 2;
 pub const LIFECYCLE_FLAG_DEFER_OK: u32 = 4;
+pub const LIFECYCLE_FLAGS_MASK: u32 =
+    LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK;
 
 pub const LIFECYCLE_PLAN_OK: i32 = 0;
 pub const LIFECYCLE_PLAN_ERR_INVALID: i32 = -1;
@@ -102,7 +104,7 @@ pub extern "C" fn lifecycle_handoff_validate(handoff: *const LifecycleBootHandof
     {
         return 0;
     }
-    if h.max_weight == 0 || h.reserved != 0 {
+    if h.max_weight == 0 || h.flags != 0 || h.reserved != 0 {
         return 0;
     }
     if handoff_checksum_private(h) != h.checksum {
@@ -193,7 +195,10 @@ pub extern "C" fn lifecycle_plan_build(
         let Some(spec_i) = specs.get(i) else {
             return LIFECYCLE_PLAN_ERR_INVALID;
         };
-        if spec_i.id == LIFECYCLE_PARENT_NONE || spec_i.weight == 0 {
+        if spec_i.id == LIFECYCLE_PARENT_NONE
+            || spec_i.weight == 0
+            || (spec_i.flags & !LIFECYCLE_FLAGS_MASK) != 0
+        {
             return LIFECYCLE_PLAN_ERR_INVALID;
         }
         let mut j = i + 1;

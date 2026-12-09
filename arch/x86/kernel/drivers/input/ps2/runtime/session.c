@@ -131,7 +131,8 @@ static uint32_t integrity_check_heap_private(void *ctx, uint32_t *err_out)
 static uint32_t integrity_check_vfs_private(void *ctx, uint32_t *err_out)
 {
     (void)ctx;
-    if (!kernel_vfs()) {
+    KERNEL_VFS *vfs = kernel_vfs();
+    if (!vfs || vfs->MountCount == 0U) {
         if (err_out) *err_out = 1U;
         return INTEGRITY_STATE_FAILED;
     }
@@ -159,7 +160,8 @@ static int integrity_recover_net_private(void *ctx)
 {
     (void)ctx;
     kernel_net_poll();
-    return 1;
+    KERNEL_NET_INFO info = {0};
+    return (kernel_net_info(&info) && (!info.Present || info.LinkUp)) ? 1 : 0;
 }
 
 // ====== integrity_check_smp_private ======
@@ -484,6 +486,8 @@ int x86_ps2_after_dispatch(void)
         if (!kernel_ps2_stop(&session.Controller)) return 0;
 #endif
     }
+    if (kernel_vfs())
+        (void)kernel_vfs_sync(kernel_vfs());
     session.Quiet = 1; session.Ready = 1;
     // Drain any owned IRR (including trailing storage MSI/MSI-X) before releasing the handler; independent HPET ack.
     if (!x86_watchdog_idle(&session.Ready)) return 0;

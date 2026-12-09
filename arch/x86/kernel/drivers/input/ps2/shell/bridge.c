@@ -117,6 +117,8 @@ static void bridge_dispatch_private(void)
         (void)kernel_ipc_close_handle(table, KERNEL_PID_KERNEL, bridge_kernel_handle, &wake_task);
         bridge_kernel_handle = 0;
         (void)x86_process_kill(bridge_pid);
+        (void)x86_process_reap(bridge_pid, NULL);
+        bridge_pid = 0;
         bridge_failed = 1;
     }
     bridge_ready = passed;
@@ -471,14 +473,19 @@ int x86_shell_bridge_healthy(void)
 {
     if (!owner)
         return 1;
-    return (bridge_pid != 0ULL && !bridge_failed) ? 1 : 0;
+    if (!bridge_pid || !bridge_kernel_handle || bridge_failed)
+        return 0;
+    KERNEL_PROCESS_INFO info = {0};
+    if (!x86_process_query(bridge_pid, &info) || info.State == KERNEL_PROC_ZOMBIE)
+        return 0;
+    return 1;
 }
 
 // ====== x86_shell_bridge_recover ======
 
 int x86_shell_bridge_recover(void)
 {
-    if (!owner || bridge_pending || proc_phase || gui_phase)
+    if (!owner || bridge_pending || proc_phase)
         return 0;
     uint32_t wake_task = KERNEL_TASK_NONE;
     if (bridge_kernel_handle) {

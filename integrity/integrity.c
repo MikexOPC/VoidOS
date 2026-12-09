@@ -9,6 +9,7 @@ typedef struct {
     uint32_t              ErrorCode;
     uint32_t              RecoverCount;
     uint32_t              Ignored;
+    uint32_t              InProgress;
     uint64_t              LastNotifyMs;
     uint64_t              LastRecoverMs;
     INTEGRITY_CHECK_FN    Check;
@@ -34,6 +35,7 @@ typedef struct {
     uint32_t         EventHead;
     uint32_t         EventTail;
     uint32_t         EventCount;
+    uint32_t         DroppedEvents;
     uint64_t         TailCanary;
 } INTEGRITY_STATE_STORE;
 
@@ -101,6 +103,7 @@ static void enqueue_event_locked_private(uint32_t id, const INTEGRITY_ENTRY *e)
         // Drop oldest event to keep the latest state visible without heap allocation.
         g_integrity.EventHead = (g_integrity.EventHead + 1U) % INTEGRITY_EVENT_QUEUE_CAP;
         --g_integrity.EventCount;
+        ++g_integrity.DroppedEvents;
     }
     INTEGRITY_EVENT *ev = &g_integrity.Events[g_integrity.EventTail];
     ev->SubsystemId = id;
@@ -116,6 +119,8 @@ static void enqueue_event_locked_private(uint32_t id, const INTEGRITY_ENTRY *e)
 
 int integrity_init(void)
 {
+    if (g_integrity.Ready && g_integrity.Sealed)
+        return INTEGRITY_ERR_SEALED;
     os_mem_zero(&g_integrity, sizeof(g_integrity));
     if (!kernel_lock_initialize(&g_integrity.Lock, INTEGRITY_LOCK_RANK))
         return INTEGRITY_ERR_FAILED;
@@ -274,18 +279,23 @@ void integrity_poll_background(uint64_t now_ms)
     for (uint32_t id = 0U; id < count; ++id) {
         if (!enter_private(&access))
             return;
-        INTEGRITY_ENTRY snap = g_integrity.Entries[id];
+        INTEGRITY_ENTRY *slot = &g_integrity.Entries[id];
+        if (!slot->Active || (slot->PhaseMask & INTEGRITY_PHASE_BACKGROUND) == 0U || slot->InProgress) {
+            leave_private(&access);
+            continue;
+        }
+        slot->InProgress = 1U;
+        INTEGRITY_CHECK_FN check_fn = slot->Check;
+        void *ctx = slot->Context;
         leave_private(&access);
 
-        if (!snap.Active || (snap.PhaseMask & INTEGRITY_PHASE_BACKGROUND) == 0U)
-            continue;
-
         uint32_t err_code = 0U;
-        uint32_t res = snap.Check(snap.Context, &err_code);
+        uint32_t res = check_fn(ctx, &err_code);
 
         if (!enter_private(&access))
             return;
         INTEGRITY_ENTRY *e = &g_integrity.Entries[id];
+        e->InProgress = 0U;
         uint32_t prev = e->State;
         uint32_t next = integrity_policy_next_state(prev, res, e->RecoverCount);
         e->State = next;
@@ -332,6 +342,15 @@ int integrity_apply_action(uint32_t subsystem_id, uint32_t action, uint64_t now_
         return INTEGRITY_ERR_PARAM;
     }
     INTEGRITY_ENTRY *e = &g_integrity.Entries[subsystem_id];
+    if (e->InProgress) {
+        leave_private(&access);
+        return INTEGRITY_ERR_DENIED;
+    }
+    // Essential subsystems cannot be silenced with IGNORE from Ring 3.
+    if (action == INTEGRITY_ACTION_IGNORE && (e->PhaseMask & INTEGRITY_PHASE_ESSENTIAL) != 0U) {
+        leave_private(&access);
+        return INTEGRITY_ERR_DENIED;
+    }
     uint32_t allowed = integrity_policy_action_allowed(
         action,
         e->State,
@@ -350,6 +369,7 @@ int integrity_apply_action(uint32_t subsystem_id, uint32_t action, uint64_t now_
         return INTEGRITY_OK;
     }
 
+    e->InProgress = 1U;
     INTEGRITY_RECOVER_FN recover_fn = e->Recover;
     INTEGRITY_CHECK_FN check_fn = e->Check;
     void *ctx = e->Context;
@@ -365,10 +385,13 @@ int integrity_apply_action(uint32_t subsystem_id, uint32_t action, uint64_t now_
     if (!enter_private(&access))
         return INTEGRITY_ERR_FAILED;
     e = &g_integrity.Entries[subsystem_id];
+    e->InProgress = 0U;
     e->ErrorCode = err_code;
     e->State = integrity_policy_next_state(e->State, res, e->RecoverCount);
-    if (e->State == INTEGRITY_STATE_OK)
+    if (e->State == INTEGRITY_STATE_OK) {
         e->Ignored = 0U;
+        e->RecoverCount = 0U;
+    }
     leave_private(&access);
     return (rec_ok && res == INTEGRITY_STATE_OK) ? INTEGRITY_OK : INTEGRITY_ERR_FAILED;
 }

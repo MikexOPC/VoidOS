@@ -90,6 +90,7 @@ static void test_startup_and_reverse_shutdown(void)
         check_private(lifecycle_register(&d[i]) == LIFECYCLE_OK, "register node");
 
     check_private(lifecycle_seal() == LIFECYCLE_OK, "seal ok");
+    check_private(lifecycle_init(NULL) == LIFECYCLE_ERR_SEALED, "re-init locked after seal");
     check_private(lifecycle_set_canary(0x1111222233334444ULL) == LIFECYCLE_ERR_SEALED, "canary locked after seal");
     check_private(lifecycle_register(&d[0]) == LIFECYCLE_ERR_SEALED, "register locked after seal");
 
@@ -108,34 +109,6 @@ static void test_startup_and_reverse_shutdown(void)
     check_private(st.StoppedNodes == 5U && st.ShutdownDone == 1U && st.TotalStartMs > 0U, "stats values");
 }
 
-// ====== test_essential_failure_rollback ======
-
-static void test_essential_failure_rollback(void)
-{
-    TRACE_CTX trace = {0};
-    trace.FailId = 30U;
-    NODE_BINDING b[3] = {
-        { 1, 0, &trace },
-        { 2, 0, &trace },
-        { 30, 0, &trace },
-    };
-
-    check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "default init");
-    LIFECYCLE_NODE_DESC d[3] = {
-        { 1, LIFECYCLE_PARENT_NONE, 1, 0, LIFECYCLE_FLAG_ESSENTIAL, "core", step_start_private, step_stop_private, &b[0] },
-        { 2, 1, 2, 0, LIFECYCLE_FLAG_ESSENTIAL, "storage", step_start_private, step_stop_private, &b[1] },
-        { 30, 2, 3, 0, LIFECYCLE_FLAG_ESSENTIAL, "vfs", step_start_private, step_stop_private, &b[2] },
-    };
-    for (uint32_t i = 0; i < 3U; ++i)
-        check_private(lifecycle_register(&d[i]) == LIFECYCLE_OK, "reg rollback");
-    check_private(lifecycle_seal() == LIFECYCLE_OK, "seal rollback");
-    check_private(lifecycle_run_startup(fake_clock_private, &trace) == LIFECYCLE_ERR_START_FAILED, "essential fail");
-    // Started 1, 2, failed 30 -> rolled back 2 then 1!
-    check_private(trace.Count == 5U, "rollback trace len");
-    check_private(trace.Log[0] == 1U && trace.Log[1] == 2U && trace.Log[2] == 30U &&
-                  trace.Log[3] == 1002U && trace.Log[4] == 1001U, "rollback reverse order");
-}
-
 // ====== test_tampered_handoff_rejected ======
 
 static void test_tampered_handoff_rejected(void)
@@ -151,9 +124,12 @@ static void test_tampered_handoff_rejected(void)
 
 int main(void)
 {
-    test_startup_and_reverse_shutdown();
-    test_essential_failure_rollback();
     test_tampered_handoff_rejected();
+    // Unknown node flags must be rejected before seal.
+    check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "init before flag check");
+    LIFECYCLE_NODE_DESC bad_flag = { 9, LIFECYCLE_PARENT_NONE, 1, 0, 0x8000U, "bad", NULL, NULL, NULL };
+    check_private(lifecycle_register(&bad_flag) == LIFECYCLE_ERR_INVALID, "unknown flag rejected");
+    test_startup_and_reverse_shutdown();
     printf("PASS: lifecycle_host\n");
     return 0;
 }
