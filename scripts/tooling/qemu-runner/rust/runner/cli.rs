@@ -5,7 +5,8 @@ pub const USAGE: &str = "qemu_runner --image FILE [--boots 1..10] (--copy | --co
     \x20   [--root DIR] [--qemu-dir DIR] [--loader FILE] [--out DIR] [--inject drop|stop|quit]\n\
     qemu_runner dump BOOT_DIR\n\
     qemu_runner parity CAMPAIGN_DIR CAMPAIGN_DIR\n\
-    qemu_runner desktop [--tcg]";
+    qemu_runner desktop [--tcg]\n\
+    qemu_runner usb-image [--image FILE] [--loader FILE] [--out FILE]";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RunOptions {
@@ -27,6 +28,7 @@ pub struct RunOptions {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Mode {
     Desktop { tcg: bool },
+    UsbImage { image: Option<PathBuf>, loader: Option<PathBuf>, out: Option<PathBuf> },
     Run(RunOptions),
     Dump(PathBuf),
     Parity(PathBuf, PathBuf),
@@ -69,6 +71,21 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Mode, String
                 [option] if option == "--tcg" => Ok(Mode::Desktop { tcg: true }),
                 _ => Err("Usage: qemu_runner desktop [--tcg]".into()),
             };
+        }
+        Some("usb-image") => {
+            arguments.next();
+            let mut image = None;
+            let mut loader = None;
+            let mut out = None;
+            while let Some(flag) = arguments.next() {
+                match flag.as_str() {
+                    "--image" => image = Some(value_of(&mut arguments, "--image")?.into()),
+                    "--loader" => loader = Some(value_of(&mut arguments, "--loader")?.into()),
+                    "--out" => out = Some(value_of(&mut arguments, "--out")?.into()),
+                    other => return Err(format!("Unknown usb-image argument: {other}")),
+                }
+            }
+            return Ok(Mode::UsbImage { image, loader, out });
         }
         Some("dump") => {
             arguments.next();

@@ -474,3 +474,51 @@ fn host_execution_state() {
     let restored = unsafe { SetThreadExecutionState(previous | CONTINUOUS) };
     assert_eq!(restored, CONTINUOUS);
 }
+
+// ====== usb_image_gpt_and_fat32 ======
+
+#[test]
+fn usb_image_gpt_and_fat32() {
+    use qemu_runner_core::vm::usb_image;
+
+    assert!(usb_image::build_usb_image_bytes(&[], b"kern", &[]).is_err());
+    assert!(usb_image::build_usb_image_bytes(b"ldr", &[], &[]).is_err());
+
+    let loader = vec![0x4Du8; 1024];
+    let kernel = vec![0x7Fu8; 2048];
+    let init = vec![0x90u8; 512];
+    let img = usb_image::build_usb_image_bytes(&loader, &kernel, &[(b"INIT    ELF", &init)]).expect("usb image");
+    assert_eq!(img.len(), usb_image::TOTAL_SECTORS * usb_image::SECTOR_BYTES);
+
+    // Protective MBR (LBA 0)
+    assert_eq!(img[446 + 4], 0xEE);
+    assert_eq!(&img[510..512], &[0x55, 0xAA]);
+
+    // Primary GPT header (LBA 1) + CRC32 verification
+    let mut hdr = img[512..512 + 92].to_vec();
+    assert_eq!(&hdr[0..8], b"EFI PART");
+    let stored_crc = u32::from_le_bytes(hdr[16..20].try_into().unwrap());
+    hdr[16..20].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(usb_image::crc32_ieee(&hdr), stored_crc);
+
+    // Primary Partition Entry Array (LBA 2..33)
+    let entries = &img[2 * 512..2 * 512 + usb_image::GPT_ENTRY_COUNT * usb_image::GPT_ENTRY_BYTES];
+    assert_eq!(&entries[0..16], &usb_image::ESP_TYPE_GUID);
+    let stored_entries_crc = u32::from_le_bytes(hdr[88..92].try_into().unwrap());
+    assert_eq!(usb_image::crc32_ieee(entries), stored_entries_crc);
+
+    // Backup GPT header (last LBA)
+    let backup_off = (usb_image::TOTAL_SECTORS - 1) * 512;
+    let mut bhdr = img[backup_off..backup_off + 92].to_vec();
+    assert_eq!(&bhdr[0..8], b"EFI PART");
+    let stored_bcrc = u32::from_le_bytes(bhdr[16..20].try_into().unwrap());
+    bhdr[16..20].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(usb_image::crc32_ieee(&bhdr), stored_bcrc);
+
+    // FAT32 BPB at LBA 2048 + FSInfo + Backup Boot Sector
+    let part = &img[usb_image::PART_START_LBA * 512..];
+    assert_eq!(&part[82..90], b"FAT32   ");
+    assert_eq!(&part[510..512], &[0x55, 0xAA]);
+    assert_eq!(&part[512..516], &0x4161_5252u32.to_le_bytes());
+    assert_eq!(&part[0..512], &part[6 * 512..7 * 512]);
+}

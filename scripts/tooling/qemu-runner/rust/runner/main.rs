@@ -70,6 +70,21 @@ fn main() -> ExitCode {
     };
     let outcome = match mode {
         Mode::Desktop { tcg } => qemu_runner_core::desktop::run(tcg),
+        Mode::UsbImage { image, loader, out } => {
+            let current = std::env::current_exe().map_err(|error| error.to_string());
+            match current.and_then(|exe| {
+                let root = cli::find_root(&exe).ok_or("Repository root not found")?;
+                let img_path = image.unwrap_or_else(|| root.join("kernel/build/meson-kernel/kernel.elf"));
+                let ldr_path = loader.unwrap_or_else(|| root.join(LOADER));
+                let out_path = out.unwrap_or_else(|| root.join("kernel/build/voidos-usb.img"));
+                let bytes = qemu_runner_core::vm::usb_image::write_usb_image(&img_path, &ldr_path, &out_path)?;
+                println!("USB_IMAGE_OK: {} ({bytes} bytes)", out_path.display());
+                Ok(true)
+            }) {
+                Ok(ok) => Ok(ok),
+                Err(err) => Err(err),
+            }
+        }
         Mode::Run(options) => run_campaign(options),
         Mode::Dump(directory) => {
             print!("{}", parity::dump_boot(&directory));
