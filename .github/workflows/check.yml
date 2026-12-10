@@ -52,55 +52,20 @@ jobs:
         timeout-minutes: 10
         run: |
           $qemuExe = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
-          Write-Host "Installing QEMU via Chocolatey (timeout 180s)..."
+          Write-Host "Installing pinned QEMU 2026.8.11 via Chocolatey (timeout 180s)..."
           $prevPref = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          choco install qemu --no-progress -y --execution-timeout=180
+          choco install qemu --version=2026.8.11 --no-progress -y --execution-timeout=180
           $rc = $LASTEXITCODE
           $ErrorActionPreference = $prevPref
-          $ready = ($rc -eq 0 -and (Test-Path $qemuExe))
-          if (!$ready) {
-            Write-Host "Chocolatey failed, falling back to MSYS2 UCRT64 QEMU..."
-            $msysBin = "C:\msys64\ucrt64\bin"
-            $msysShare = "C:\msys64\ucrt64\share\qemu"
-            & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-qemu
-            if ($LASTEXITCODE -ne 0 -or !(Test-Path "$msysBin\qemu-system-x86_64.exe")) {
-              throw "Both Chocolatey and MSYS2 QEMU install failed"
-            }
-            if (!(Test-Path "$msysBin\share")) {
-              New-Item -ItemType Junction -Path "$msysBin\share" -Target $msysShare | Out-Null
-            }
-            $pfShare = "$env:ProgramFiles\share"
-            if (!(Test-Path $pfShare)) { New-Item -ItemType Directory -Path $pfShare | Out-Null }
-            if (!(Test-Path "$pfShare\qemu")) {
-              New-Item -ItemType Junction -Path "$pfShare\qemu" -Target $msysShare | Out-Null
-            }
-            $qemuDir = "$env:ProgramFiles\qemu"
-            if (Test-Path $qemuDir) { Remove-Item -Recurse -Force $qemuDir }
-            New-Item -ItemType Junction -Path $qemuDir -Target $msysBin | Out-Null
-            Add-Content -Path $env:GITHUB_PATH -Value $msysBin
-            $env:PATH = "$msysBin;$env:PATH"
-          } else {
-            Add-Content -Path $env:GITHUB_PATH -Value "$env:ProgramFiles\qemu"
-            $env:PATH = "$env:ProgramFiles\qemu;$env:PATH"
+          if ($rc -ne 0 -or !(Test-Path $qemuExe)) {
+            throw "Chocolatey QEMU 2026.8.11 install failed (rc=$rc)"
           }
-          $shareDir = "$env:ProgramFiles\qemu\share"
-          $varsFile = "$shareDir\edk2-i386-vars.fd"
-          if (!(Test-Path $varsFile)) {
-            $altVars = Get-ChildItem $shareDir -Filter "edk2-*vars*.fd" | Select-Object -First 1
-            if ($altVars) {
-              Write-Host "Aliasing $($altVars.Name) -> edk2-i386-vars.fd"
-              Copy-Item $altVars.FullName $varsFile
-            } else {
-              Get-ChildItem $shareDir -Filter "edk2*"
-              throw "No edk2 vars firmware found in $shareDir"
-            }
-          }
-          Get-ChildItem "$shareDir\edk2-x86_64-code.fd", $varsFile
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:ProgramFiles\qemu"
+          $env:PATH = "$env:ProgramFiles\qemu;$env:PATH"
+          Get-ChildItem "$env:ProgramFiles\qemu\share\edk2-x86_64-code.fd", "$env:ProgramFiles\qemu\share\edk2-i386-vars.fd"
           & $qemuExe --version
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "Missing DLL diagnostic:"
-            & C:\msys64\usr\bin\ldd.exe $qemuExe | Select-String "not found"
             throw "qemu-system-x86_64 --version failed with exit code $LASTEXITCODE"
           }
 
