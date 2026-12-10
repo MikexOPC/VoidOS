@@ -9,6 +9,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: windows-2022
@@ -45,22 +49,16 @@ jobs:
           rustc --version
 
       - name: QEMU with OVMF
+        timeout-minutes: 10
         run: |
           $qemuExe = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
-          $ready = $false
-          for ($attempt = 1; $attempt -le 2; $attempt++) {
-            Write-Host "Installing QEMU via Chocolatey (attempt $attempt/2)..."
-            $prevPref = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            choco install qemu --no-progress -y
-            $rc = $LASTEXITCODE
-            $ErrorActionPreference = $prevPref
-            if ($rc -eq 0 -and (Test-Path $qemuExe)) {
-              $ready = $true
-              break
-            }
-            Start-Sleep -Seconds 5
-          }
+          Write-Host "Installing QEMU via Chocolatey (timeout 180s)..."
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          choco install qemu --no-progress -y --execution-timeout=180
+          $rc = $LASTEXITCODE
+          $ErrorActionPreference = $prevPref
+          $ready = ($rc -eq 0 -and (Test-Path $qemuExe))
           if (!$ready) {
             Write-Host "Chocolatey failed, falling back to MSYS2 UCRT64 QEMU..."
             $msysBin = "C:\msys64\ucrt64\bin"
