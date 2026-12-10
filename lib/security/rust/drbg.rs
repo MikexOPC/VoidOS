@@ -1,9 +1,5 @@
-#[allow(dead_code)]
-#[path = "../../../mac/hmac/rust/engine.rs"]
-mod hmac;
-
-use hmac::sha256::wipe::wipe;
-use hmac::{HmacSha256, TAG_BYTES};
+use crate::hmac::{HmacSha256, TAG_BYTES};
+use crate::memory::wipe;
 
 // ====== limiti SP 800-90A Rev. 1, Table 2 (SHA-256) ======
 
@@ -45,10 +41,16 @@ fn check_inputs(inputs: &[&[u8]]) -> Result<(), DrbgError> {
     }
 }
 
-fn keyed(key: &[u8; TAG_BYTES], pieces: &[&[u8]]) -> [u8; TAG_BYTES] {
-    let mut hmac = HmacSha256::new(key).expect("chiave di 32 byte");
-    for piece in pieces {
-        hmac.update(piece).expect("input entro 2^32 byte");
+fn keyed(key: &[u8; TAG_BYTES], value: &[u8; TAG_BYTES], sep: Option<u8>, provided: &[&[u8]]) -> [u8; TAG_BYTES] {
+    let Ok(mut hmac) = HmacSha256::new(key) else {
+        return [0u8; TAG_BYTES];
+    };
+    let _ = hmac.update(value);
+    if let Some(byte) = sep {
+        let _ = hmac.update(core::slice::from_ref(&byte));
+    }
+    for piece in provided {
+        let _ = hmac.update(piece);
     }
     hmac.finalize()
 }
@@ -59,14 +61,8 @@ impl HmacDrbg {
     fn update(&mut self, provided: &[&[u8]]) {
         let null = provided.iter().all(|piece| piece.is_empty());
         for separator in [0x00u8, 0x01] {
-            let mut pieces: [&[u8]; 6] = [&[]; 6];
-            pieces[0] = &self.value;
-            pieces[1] = core::slice::from_ref(&separator);
-            for (slot, piece) in pieces[2..].iter_mut().zip(provided) {
-                *slot = piece;
-            }
-            self.key = keyed(&self.key, &pieces[..2 + provided.len()]);
-            self.value = keyed(&self.key, &[&self.value]);
+            self.key = keyed(&self.key, &self.value, Some(separator), provided);
+            self.value = keyed(&self.key, &self.value, None, &[]);
             if null {
                 return;
             }
@@ -75,8 +71,6 @@ impl HmacDrbg {
 
 // ====== HmacDrbg::instantiate (10.1.2.3) ======
 
-    /// Checks lengths. For 256-bit strength the caller must supply at least
-    /// 256 bits of assessed min-entropy and a separate compliant nonce.
     pub fn instantiate(entropy: &[u8], nonce: &[u8], personalization: &[u8]) -> Result<Self, DrbgError> {
         if entropy.len() < MINIMUM_ENTROPY_BYTES {
             return Err(DrbgError::EntropyTooShort);
@@ -98,7 +92,9 @@ impl HmacDrbg {
 // ====== HmacDrbg::with_reseed_interval ======
 
     pub fn with_reseed_interval(mut self, interval: u64) -> Result<Self, DrbgError> {
-        if interval == 0 || interval > MAXIMUM_RESEED_INTERVAL {
+        if interval == 0
+            || interval > MAXIMUM_RESEED_INTERVAL
+        {
             return Err(DrbgError::InvalidReseedInterval);
         }
         self.reseed_interval = interval;
@@ -107,8 +103,6 @@ impl HmacDrbg {
 
 // ====== HmacDrbg::reseed (10.1.2.4) ======
 
-    /// Checks lengths. For 256-bit strength the caller must supply at least
-    /// 256 bits of fresh, assessed min-entropy.
     pub fn reseed(&mut self, entropy: &[u8], additional: &[u8]) -> Result<(), DrbgError> {
         if entropy.len() < MINIMUM_ENTROPY_BYTES {
             return Err(DrbgError::EntropyTooShort);
@@ -133,8 +127,10 @@ impl HmacDrbg {
             self.update(&[additional]);
         }
         for chunk in output.chunks_mut(TAG_BYTES) {
-            self.value = keyed(&self.key, &[&self.value]);
-            chunk.copy_from_slice(&self.value[..chunk.len()]);
+            self.value = keyed(&self.key, &self.value, None, &[]);
+            for (dst, src) in chunk.iter_mut().zip(self.value.iter()) {
+                *dst = *src;
+            }
         }
         self.update(&[additional]);
         self.reseed_counter += 1;

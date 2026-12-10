@@ -1,7 +1,6 @@
-#[path = "../../../../../../lib/security/mac/hmac/rust/hmac.rs"]
-mod hmac;
+extern crate void_security;
 
-use hmac::*;
+use void_security::hmac::*;
 
 // ====== supporto ======
 

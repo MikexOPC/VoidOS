@@ -1,7 +1,6 @@
-#[path = "../../../../../../lib/security/hash/sha256/rust/sha256.rs"]
-mod sha256;
+extern crate void_security;
 
-use sha256::*;
+use void_security::sha256::*;
 
 // ====== supporto ======
 

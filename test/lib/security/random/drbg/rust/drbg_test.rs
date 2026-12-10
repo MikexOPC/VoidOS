@@ -1,7 +1,6 @@
-#[path = "../../../../../../lib/security/random/drbg/rust/drbg.rs"]
-mod drbg;
+extern crate void_security;
 
-use drbg::*;
+use void_security::drbg::*;
 
 // ====== vettori CAVP ======
 

@@ -1,17 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 
-#[allow(dead_code, unused_attributes)]
-#[path = "../../../lib/security/entropy/rust/health.rs"]
-mod health;
-
-#[allow(dead_code)]
-#[path = "../../../lib/security/random/drbg/rust/engine.rs"]
-mod drbg;
+extern crate void_security;
 
 use core::mem::{align_of, size_of};
 use core::slice;
-use drbg::HmacDrbg;
-use health::{HealthConfig, HealthMonitor, HealthStatus};
+use void_security::drbg::HmacDrbg;
+use void_security::entropy::{self as health, HealthConfig, HealthMonitor, HealthStatus};
 
 // State storage passed from C is uint64_t[12] = 96 bytes, 8-byte aligned.
 const STATE_BYTES: usize = 96;

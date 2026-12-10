@@ -246,7 +246,8 @@ ordinary	rustc	--edition=2024	--crate-type=lib	--emit=obj	--target=x86_64-pc-win
 ordinary	rustc.exe	--edition=2024	--crate-type=lib	--emit=obj	--target	x86_64-pc-windows-msvc	-C	panic=abort	-C	opt-level=2	-D	warnings	{repo}/kernel/input/integration/rust/ffi/ps2.rs	-o	{out}/ps2-decoder.obj
 c	kernel/sync/lock.c
 c	kernel/sync/acquire.c
-rustc.exe	--edition=2024	--crate-type=staticlib	--crate-name	security_csprng	--target	x86_64-pc-windows-msvc	-D	warnings	-C	panic=abort	-C	opt-level=2	-C	overflow-checks=yes	-C	lto=fat	-C	codegen-units=1	{repo}/kernel/security/rust/csprng.rs	-o	{out}/kernel-security-csprng.lib
+rustc.exe	--edition=2024	--crate-type=rlib	--crate-name	void_security	--target	x86_64-pc-windows-msvc	-D	warnings	-C	panic=abort	-C	opt-level=2	-C	overflow-checks=yes	{repo}/lib/security/rust/lib.rs	-o	{out}/libvoid_security.rlib
+rustc.exe	--edition=2024	--crate-type=staticlib	--crate-name	security_csprng	--target	x86_64-pc-windows-msvc	--extern	void_security={out}/libvoid_security.rlib	-D	warnings	-C	panic=abort	-C	opt-level=2	-C	overflow-checks=yes	-C	lto=fat	-C	codegen-units=1	{repo}/kernel/security/rust/csprng.rs	-o	{out}/kernel-security-csprng.lib
 c	kernel/security/random.c	kernel-security-random.obj
 c	kernel/security/canary.c	kernel-security-canary.obj
 ml64.exe	/nologo	/W3	/WX	/c	/Fo{out}/arch-x86-kernel-security-canary.obj	{repo}/arch/x86/kernel/security/canary.asm
@@ -371,7 +372,7 @@ ordinary	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	integrity_policy
 ordinary	c	integrity/integrity.c	integrity.obj
 ordinary	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	lifecycle_planner	--emit=obj	--target	x86_64-pc-windows-msvc	-D	warnings	-C	panic=abort	-C	opt-level=2	{repo}/manager/lifecycle/security/rust/planner.rs	-o	{out}/lifecycle-planner.obj
 ordinary	c	manager/lifecycle/lifecycle.c	lifecycle.obj
-user	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	vfs_fat	--emit=obj	--target	x86_64-pc-windows-msvc	-D	warnings	-C	panic=abort	-C	opt-level=2	{repo}/kernel/vfs/rust/fat.rs	-o	{out}/vfs-fat.obj
+user	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	vfs_fat	--emit=obj	--target	x86_64-pc-windows-msvc	--extern	void_security={out}/libvoid_security.rlib	-D	warnings	-C	panic=abort	-C	opt-level=2	{repo}/kernel/vfs/rust/fat.rs	-o	{out}/vfs-fat.obj
 user	c	kernel/vfs/vfs.c	kernel-vfs.obj
 user	c	kernel/vfs/write.c	kernel-vfs-write.obj
 user	c	kernel/vfs/dir.c	kernel-vfs-dir.obj

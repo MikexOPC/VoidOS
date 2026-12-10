@@ -1,7 +1,6 @@
-#[path = "../../../../../lib/security/bounds/rust/bounds.rs"]
-mod bounds;
+extern crate void_security;
 
-use bounds::*;
+use void_security::bounds::*;
 
 // ====== oracolo a 128 bit ======
 

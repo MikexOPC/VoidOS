@@ -1,8 +1,4 @@
-#[allow(dead_code)]
-#[path = "../../../memory/rust/wipe.rs"]
-pub(crate) mod wipe;
-
-use wipe::wipe;
+use crate::memory::wipe;
 
 // ====== costanti FIPS 180-4 ======
 
@@ -64,6 +60,12 @@ fn small_sigma1(x: u32) -> u32 {
     x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10)
 }
 
+fn copy_bytes(dst: &mut [u8], src: &[u8]) {
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        *d = *s;
+    }
+}
+
 // ====== compress ======
 
 fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
@@ -118,7 +120,7 @@ impl Sha256 {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, security_test_hooks))]
     pub fn with_length(length: u64) -> Self {
         let mut hasher = Self::new();
         hasher.length = length;
@@ -135,11 +137,18 @@ impl Sha256 {
         }
         self.length = total;
         let mut rest = data;
-        if self.buffered != 0 {
+        if self.buffered != 0
+            && self.buffered < BLOCK_BYTES
+        {
             let take = rest.len().min(BLOCK_BYTES - self.buffered);
-            self.buffer[self.buffered..self.buffered + take].copy_from_slice(&rest[..take]);
-            self.buffered += take;
-            rest = &rest[take..];
+            if let (Some(dst), Some((head, tail))) = (
+                self.buffer.get_mut(self.buffered..self.buffered + take),
+                rest.split_at_checked(take),
+            ) {
+                copy_bytes(dst, head);
+                self.buffered += take;
+                rest = tail;
+            }
             if self.buffered < BLOCK_BYTES {
                 return Ok(());
             }
@@ -150,8 +159,10 @@ impl Sha256 {
         for block in blocks {
             compress(&mut self.state, block);
         }
-        self.buffer[..tail.len()].copy_from_slice(tail);
-        self.buffered = tail.len();
+        if let Some(dst) = self.buffer.get_mut(..tail.len()) {
+            copy_bytes(dst, tail);
+            self.buffered = tail.len();
+        }
         Ok(())
     }
 
@@ -159,13 +170,20 @@ impl Sha256 {
 
     pub fn finalize(mut self) -> [u8; DIGEST_BYTES] {
         let bits = self.length << 3;
-        self.buffer[self.buffered] = 0x80;
-        self.buffer[self.buffered + 1..].fill(0);
-        if self.buffered >= BLOCK_BYTES - 8 {
+        let pos = self.buffered.min(BLOCK_BYTES - 1);
+        if let Some(slot) = self.buffer.get_mut(pos) {
+            *slot = 0x80;
+        }
+        if let Some(rest) = self.buffer.get_mut(pos + 1..) {
+            rest.fill(0);
+        }
+        if pos >= BLOCK_BYTES - 8 {
             compress(&mut self.state, &self.buffer);
             self.buffer.fill(0);
         }
-        self.buffer[BLOCK_BYTES - 8..].copy_from_slice(&bits.to_be_bytes());
+        if let Some(len_slot) = self.buffer.get_mut(BLOCK_BYTES - 8..) {
+            copy_bytes(len_slot, &bits.to_be_bytes());
+        }
         compress(&mut self.state, &self.buffer);
         let mut digest = [0u8; DIGEST_BYTES];
         for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {

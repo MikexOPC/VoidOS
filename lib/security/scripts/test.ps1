@@ -1,10 +1,19 @@
 param([string]$Module)
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-$out = Join-Path $project ('kernel/build/security-host-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $out | Out-Null
-Write-Host "[ INFO ] Security host evidence: $out"
-rustc --edition=2024 -D warnings -C opt-level=2 "$project/test/lib/security/runner.rs" -o "$out/runner.exe"
-if ($LASTEXITCODE) { throw 'Security runner build failed' }
-& "$out/runner.exe" $project $out @(@($Module) | Where-Object { $_ })
+$build = Join-Path $project 'kernel/build/meson-host-tests'
+if (!(Test-Path $build)) {
+    meson setup $build (Join-Path $project 'test') --vsenv
+    if ($LASTEXITCODE) { throw 'Meson host test setup failed' }
+}
+$suites = @(
+    'security_bounds_rust', 'security_entropy_rust', 'security_memory_rust',
+    'security_sha256_rust', 'security_hmac_rust', 'security_drbg_rust',
+    'security_crc32_rust', 'security_csprng_rust', 'security_random_host'
+)
+if ($Module) {
+    $suites = $suites | Where-Object { $_ -like "*$Module*" }
+    if (!$suites) { throw "Unknown security test module: $Module" }
+}
+meson test -C $build --print-errorlogs @suites
 if ($LASTEXITCODE) { throw 'Security host suite failed' }

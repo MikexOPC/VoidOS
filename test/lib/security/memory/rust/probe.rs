@@ -1,10 +1,9 @@
 #![no_std]
 
-#[allow(dead_code)]
-#[path = "../../../../../lib/security/memory/rust/wipe.rs"]
-mod wipe;
+extern crate void_security;
 
 use core::hint::black_box;
+use void_security::memory as wipe;
 
 // ====== fill ======
 

@@ -1,5 +1,9 @@
 #![cfg_attr(not(test), no_std)]
 
+extern crate void_security;
+
+use void_security::crc32::Crc32;
+
 // ====== fat16_fat32_filesystem_policy ======
 
 // Microsoft EFI FAT32 File System Specification v1.03 / UEFI Specification §13.3:
@@ -344,11 +348,16 @@ pub unsafe extern "C" fn kfat_parse_gpt_header(
         return KFAT_ERR_CORRUPT;
     }
     let header_size = read_le32(s, 12);
+    let stored_crc = read_le32(s, 16);
+    let reserved = read_le32(s, 20);
+    let my_lba = read_le64(s, 24);
     let entry_lba = read_le64(s, 72);
     let entry_count = read_le32(s, 80);
     let entry_size = read_le32(s, 84);
     if header_size < 92
         || header_size > 512
+        || reserved != 0
+        || my_lba != 1
         || entry_lba < 2
         || entry_lba >= disk_sectors
         || entry_count == 0
@@ -356,6 +365,21 @@ pub unsafe extern "C" fn kfat_parse_gpt_header(
         || entry_size > 512
         || (entry_size & 7) != 0
     {
+        return KFAT_ERR_CORRUPT;
+    }
+    // UEFI Spec 2.10 §5.3.2: HeaderCRC32 over 0..HeaderSize with bytes 16..20 zeroed.
+    let hlen = header_size as usize;
+    let Some(head_before) = s.get(0..16) else {
+        return KFAT_ERR_CORRUPT;
+    };
+    let Some(head_after) = s.get(20..hlen) else {
+        return KFAT_ERR_CORRUPT;
+    };
+    let mut crc = Crc32::new();
+    crc.update(head_before);
+    crc.update(&[0u8; 4]);
+    crc.update(head_after);
+    if crc.finalize() != stored_crc {
         return KFAT_ERR_CORRUPT;
     }
     unsafe {
@@ -1327,5 +1351,35 @@ mod tests {
             let mut alias = [0u8; 11];
             let _ = unsafe { kfat_build_short_alias(sector.as_ptr(), nlen, 1 + (iter % 10), alias.as_mut_ptr()) };
         }
+    }
+
+    #[test]
+    fn gpt_header_crc32_accepts_valid_and_rejects_corrupt() {
+        let mut hdr = [0u8; 512];
+        hdr[0..8].copy_from_slice(&0x5452_4150_2049_4645u64.to_le_bytes());
+        hdr[12..16].copy_from_slice(&92u32.to_le_bytes());
+        hdr[24..32].copy_from_slice(&1u64.to_le_bytes());
+        hdr[72..80].copy_from_slice(&2u64.to_le_bytes());
+        hdr[80..84].copy_from_slice(&128u32.to_le_bytes());
+        hdr[84..88].copy_from_slice(&128u32.to_le_bytes());
+
+        let crc = void_security::crc32::checksum(&hdr[0..92]);
+        hdr[16..20].copy_from_slice(&crc.to_le_bytes());
+
+        let mut elba = 0u64;
+        let mut ecnt = 0u32;
+        let mut esz = 0u32;
+        assert_eq!(
+            unsafe { kfat_parse_gpt_header(hdr.as_ptr(), 131072, &mut elba, &mut ecnt, &mut esz) },
+            KFAT_OK
+        );
+        assert_eq!((elba, ecnt, esz), (2, 128, 128));
+
+        // Flip 1 bit in header -> CRC32 must reject.
+        hdr[40] ^= 0x01;
+        assert_eq!(
+            unsafe { kfat_parse_gpt_header(hdr.as_ptr(), 131072, &mut elba, &mut ecnt, &mut esz) },
+            KFAT_ERR_CORRUPT
+        );
     }
 }

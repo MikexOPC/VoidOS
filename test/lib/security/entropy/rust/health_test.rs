@@ -1,7 +1,6 @@
-#[path = "../../../../../lib/security/entropy/rust/health.rs"]
-mod health;
+extern crate void_security;
 
-use health::*;
+use void_security::entropy::*;
 
 // ====== supporto ======
 

@@ -370,11 +370,54 @@ xhci_host = executable(
 )
 test('xhci_host', xhci_host, env: runtime)
 
+# ====== lib/security (void_security) ======
+
+void_security_rlib = custom_target(
+    'void_security_rlib',
+    input: files(repo / 'lib/security/rust/lib.rs'),
+    output: 'libvoid_security_nostd.rlib',
+    depfile: 'void_security.d',
+    command: [
+        rustc, '--edition=2024', '-D', 'warnings', '--crate-type=rlib',
+        '--crate-name', 'void_security',
+        '-C', 'panic=abort', '-C', 'opt-level=2', '-C', 'overflow-checks=yes',
+        '--emit=link=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+    ],
+)
+
+void_security_test_lib = static_library(
+    'void_security',
+    repo / 'lib/security/rust/lib.rs',
+    rust_abi: 'rust',
+    rust_args: ['--cfg', 'security_test_hooks', '-C', 'opt-level=2', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+
+foreach sec_test : [
+    ['security_bounds_rust',  'lib/security/bounds/rust/bounds_test.rs'],
+    ['security_entropy_rust', 'lib/security/entropy/rust/health_test.rs'],
+    ['security_memory_rust',  'lib/security/memory/rust/memory_test.rs'],
+    ['security_sha256_rust',  'lib/security/hash/sha256/rust/sha256_test.rs'],
+    ['security_hmac_rust',    'lib/security/mac/hmac/rust/hmac_test.rs'],
+    ['security_drbg_rust',    'lib/security/random/drbg/rust/drbg_test.rs'],
+    ['security_crc32_rust',   'lib/security/crc32_test.rs'],
+]
+    sec_exe = executable(
+        sec_test[0],
+        sec_test[1],
+        link_with: void_security_test_lib,
+        rust_args: ['--test', '-C', 'overflow-checks=yes'],
+        override_options: ['b_sanitize=none'],
+    )
+    test(sec_test[0], sec_exe)
+endforeach
+
 # ====== VFS & FAT filesystem ======
 
 vfs_fat_rust = executable(
     'vfs_fat_rust',
     repo / 'kernel/vfs/rust/fat.rs',
+    link_with: void_security_test_lib,
     rust_args: ['--test', '-C', 'overflow-checks=yes'],
     override_options: ['b_sanitize=none'],
 )
@@ -382,14 +425,15 @@ test('vfs_fat_rust', vfs_fat_rust)
 
 vfs_fat_obj = custom_target(
     'vfs_fat_obj',
-    input: files(repo / 'kernel/vfs/rust/fat.rs'),
+    input: [files(repo / 'kernel/vfs/rust/fat.rs'), void_security_rlib],
     output: 'vfs_fat.obj',
     depfile: 'vfs_fat.d',
     command: [
         rustc, '--edition=2024', '-D', 'warnings', '--crate-type=lib',
         '--crate-name', 'vfs_fat',
+        '--extern', 'void_security=@INPUT1@',
         '-C', 'panic=abort', '-C', 'opt-level=2',
-        '--emit=obj=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+        '--emit=obj=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT0@',
     ],
 )
 
@@ -433,6 +477,7 @@ test('libvoid_rust', libvoid_rust)
 security_csprng_rust = executable(
     'security_csprng_rust',
     repo / 'kernel/security/rust/csprng.rs',
+    link_with: void_security_test_lib,
     rust_args: ['--test', '-C', 'overflow-checks=yes'],
     override_options: ['b_sanitize=none'],
 )
@@ -440,15 +485,16 @@ test('security_csprng_rust', security_csprng_rust)
 
 security_csprng_lib = custom_target(
     'security_csprng_lib',
-    input: files(repo / 'kernel/security/rust/csprng.rs'),
+    input: [files(repo / 'kernel/security/rust/csprng.rs'), void_security_rlib],
     output: 'security_csprng.lib',
     depfile: 'security_csprng.d',
     command: [
         rustc, '--edition=2024', '-D', 'warnings', '--crate-type=staticlib',
         '--crate-name', 'security_csprng',
+        '--extern', 'void_security=@INPUT1@',
         '-C', 'panic=abort', '-C', 'opt-level=2',
         '-C', 'lto=fat', '-C', 'codegen-units=1',
-        '--emit=link=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT@',
+        '--emit=link=@OUTPUT@,dep-info=@DEPFILE@', '@INPUT0@',
     ],
 )
 

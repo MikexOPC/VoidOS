@@ -1,16 +1,7 @@
-#[allow(dead_code)]
-#[path = "../../../hash/sha256/rust/engine.rs"]
-pub(crate) mod sha256;
+use crate::memory::{Wiping, equal};
+use crate::sha256::{BLOCK_BYTES, DIGEST_BYTES, Sha256, digest};
 
-#[allow(dead_code)]
-#[path = "../../../memory/rust/compare.rs"]
-mod compare;
-
-use compare::equal;
-use sha256::wipe::Wiping;
-use sha256::{BLOCK_BYTES, DIGEST_BYTES, Sha256};
-
-pub use sha256::Sha256Error;
+pub use crate::sha256::Sha256Error;
 
 // ====== costanti FIPS 198-1 ======
 
@@ -42,10 +33,14 @@ impl HmacSha256 {
     pub fn new(key: &[u8]) -> Result<Self, Sha256Error> {
         let mut key_block = Wiping::new([0u8; BLOCK_BYTES]);
         if key.len() > BLOCK_BYTES {
-            let hashed = Wiping::new(sha256::digest(key)?);
-            key_block[..DIGEST_BYTES].copy_from_slice(&*hashed);
+            let hashed = Wiping::new(digest(key)?);
+            for (dst, src) in key_block.iter_mut().zip(hashed.iter()) {
+                *dst = *src;
+            }
         } else {
-            key_block[..key.len()].copy_from_slice(key);
+            for (dst, src) in key_block.iter_mut().zip(key.iter()) {
+                *dst = *src;
+            }
         }
         Ok(Self {
             inner : keyed_hash(&key_block, INNER_PAD)?,
@@ -64,7 +59,7 @@ impl HmacSha256 {
     pub fn finalize(self) -> [u8; TAG_BYTES] {
         let Self { inner, mut outer } = self;
         let inner_digest = Wiping::new(inner.finalize());
-        outer.update(&*inner_digest).expect("un blocco piu 32 byte");
+        let _ = outer.update(&*inner_digest);
         outer.finalize()
     }
 

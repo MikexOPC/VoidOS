@@ -1,3 +1,4 @@
+use core::hint::black_box;
 use core::ops::{Deref, DerefMut};
 use core::ptr::write_volatile;
 use core::sync::atomic::{Ordering, compiler_fence};
@@ -71,4 +72,17 @@ impl<T: Wipe> Drop for Wiping<T> {
     fn drop(&mut self) {
         wipe(&mut self.0);
     }
+}
+
+// ====== equal ======
+
+pub fn equal(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (first, second) in left.iter().zip(right) {
+        difference = black_box(difference | (first ^ second));
+    }
+    black_box(difference) == 0
 }

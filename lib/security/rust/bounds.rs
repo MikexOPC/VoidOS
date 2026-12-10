@@ -1,12 +1,10 @@
-#![cfg_attr(not(test), no_std)]
-
 // ====== OsBoundsValue ======
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OsBoundsValue {
-    pub value  : u64,
-    pub valid  : u32,
+    pub value : u64,
+    pub valid : u32,
 }
 
 const INVALID: OsBoundsValue = OsBoundsValue { value: 0, valid: 0 };
@@ -117,7 +115,9 @@ pub extern "C" fn os_bounds_array_bytes(count: u64, element_size: u64, container
 
 #[unsafe(no_mangle)]
 pub extern "C" fn os_bounds_element_offset(index: u64, count: u64, element_size: u64) -> OsBoundsValue {
-    if element_size == 0 || index >= count {
+    if element_size == 0
+        || index >= count
+    {
         return INVALID;
     }
     let Some(offset) = index.checked_mul(element_size) else {
@@ -138,7 +138,9 @@ pub extern "C" fn os_bounds_ranges_disjoint(
     let (Some(first_end), Some(second_end)) = (range_end(first_base, first_length), range_end(second_base, second_length)) else {
         return 0;
     };
-    if first_length == 0 || second_length == 0 {
+    if first_length == 0
+        || second_length == 0
+    {
         return 1;
     }
     u32::from(first_end <= second_base || second_end <= first_base)

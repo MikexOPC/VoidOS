@@ -1,8 +1,6 @@
-#[path = "../../../../../lib/security/memory/rust/memory.rs"]
-mod memory;
+extern crate void_security;
 
-use memory::compare::equal;
-use memory::wipe::{Wiping, wipe};
+use void_security::memory::{Wiping, equal, wipe};
 use std::mem::{MaybeUninit, size_of};
 
 // ====== supporto ======

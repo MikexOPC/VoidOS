@@ -1,13 +1,11 @@
-#![cfg_attr(not(test), no_std)]
+// ====== limiti e tipi (NIST SP 800-90B §4.4) ======
 
-// ====== limiti e tipi ======
-
-pub const STARTUP_SAMPLES                  : u32 = 1024;
-pub const BINARY_WINDOW                    : u32 = 1024;
-pub const NON_BINARY_WINDOW                : u32 = 512;
-pub const MINIMUM_FALSE_POSITIVE_EXPONENT  : u32 = 20;
-pub const MAXIMUM_FALSE_POSITIVE_EXPONENT  : u32 = 64;
-pub const MAXIMUM_ENTROPY_MILLIBITS        : u32 = 64_000;
+pub const STARTUP_SAMPLES                 : u32 = 1024;
+pub const BINARY_WINDOW                   : u32 = 1024;
+pub const NON_BINARY_WINDOW               : u32 = 512;
+pub const MINIMUM_FALSE_POSITIVE_EXPONENT : u32 = 20;
+pub const MAXIMUM_FALSE_POSITIVE_EXPONENT : u32 = 64;
+pub const MAXIMUM_ENTROPY_MILLIBITS       : u32 = 64_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HealthConfig {
@@ -28,23 +26,25 @@ pub enum HealthStatus {
 
 #[derive(Clone, Copy, Debug)]
 pub struct HealthMonitor {
-    binary             : bool,
-    repetition_cutoff  : u32,
-    proportion_cutoff  : u32,
-    window             : u32,
-    status             : HealthStatus,
-    started            : u32,
-    repetition_value   : u64,
-    repetition_count   : u32,
-    proportion_value   : u64,
-    proportion_count   : u32,
-    proportion_seen    : u32,
+    binary            : bool,
+    repetition_cutoff : u32,
+    proportion_cutoff : u32,
+    window            : u32,
+    status            : HealthStatus,
+    started           : u32,
+    repetition_value  : u64,
+    repetition_count  : u32,
+    proportion_value  : u64,
+    proportion_count  : u32,
+    proportion_seen   : u32,
 }
 
 // ====== repetition_cutoff ======
 
 pub fn repetition_cutoff(min_entropy_millibits: u32, false_positive_exponent: u32) -> Option<u32> {
-    if min_entropy_millibits == 0 || min_entropy_millibits > MAXIMUM_ENTROPY_MILLIBITS {
+    if min_entropy_millibits == 0
+        || min_entropy_millibits > MAXIMUM_ENTROPY_MILLIBITS
+    {
         return None;
     }
     if !(MINIMUM_FALSE_POSITIVE_EXPONENT..=MAXIMUM_FALSE_POSITIVE_EXPONENT).contains(&false_positive_exponent) {
@@ -64,12 +64,16 @@ pub fn window_for(binary: bool) -> u32 {
 
 impl HealthMonitor {
     pub fn new(config: HealthConfig) -> Option<Self> {
-        if config.binary && config.min_entropy_millibits > 1000 {
+        if config.binary
+            && config.min_entropy_millibits > 1000
+        {
             return None;
         }
         let repetition = repetition_cutoff(config.min_entropy_millibits, config.false_positive_exponent)?;
         let window = window_for(config.binary);
-        if config.proportion_cutoff < 2 || config.proportion_cutoff > window {
+        if config.proportion_cutoff < 2
+            || config.proportion_cutoff > window
+        {
             return None;
         }
         Some(Self {
@@ -93,7 +97,9 @@ impl HealthMonitor {
         if self.failed() {
             return self.status;
         }
-        if self.binary && sample > 1 {
+        if self.binary
+            && sample > 1
+        {
             return self.fail(HealthStatus::InvalidSample);
         }
         if !self.repetition_passes(sample) {
@@ -153,8 +159,10 @@ impl HealthMonitor {
 // ====== repetition count test ======
 
     fn repetition_passes(&mut self, sample: u64) -> bool {
-        if self.repetition_count != 0 && sample == self.repetition_value {
-            self.repetition_count += 1;
+        if self.repetition_count != 0
+            && sample == self.repetition_value
+        {
+            self.repetition_count = self.repetition_count.saturating_add(1);
             return self.repetition_count < self.repetition_cutoff;
         }
         self.repetition_value = sample;
@@ -172,7 +180,7 @@ impl HealthMonitor {
             return true;
         }
         if sample == self.proportion_value {
-            self.proportion_count += 1;
+            self.proportion_count = self.proportion_count.saturating_add(1);
         }
         self.proportion_seen += 1;
         if self.proportion_seen == self.window {
