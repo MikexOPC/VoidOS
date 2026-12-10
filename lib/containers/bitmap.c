@@ -47,16 +47,16 @@ int os_bitmap_next(const OS_BITMAP *bitmap, uint32_t start, uint32_t *index)
 {
     if (!bitmap || !bitmap->Words || !index || start > bitmap->Bits) return -1;
 
-    for (uint32_t current = start; current < bitmap->Bits; current = (current / 64 + 1) * 64) {
-        uint64_t pending = bitmap->Words[current / 64] >> (current % 64);
+    for (uint64_t current = start; current < (uint64_t)bitmap->Bits; current = (current / 64ULL + 1ULL) * 64ULL) {
+        uint64_t pending = bitmap->Words[current / 64ULL] >> (current % 64ULL);
 
         if (!pending) continue;
 
-        while (!(pending & 1)) { pending >>= 1; ++current; }
+        while (!(pending & 1ULL)) { pending >>= 1; ++current; }
 
-        if (current >= bitmap->Bits) return 0;
+        if (current >= (uint64_t)bitmap->Bits) return 0;
 
-        *index = current;
+        *index = (uint32_t)current;
         return 1;
     }
 

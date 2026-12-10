@@ -1,4 +1,5 @@
 #include "lib/memory/address_ranges.h"
+#include "lib/memory/copy.h"
 
 // ====== casi limite degli intervalli e dell'indirizzo massimo ====== //
 
@@ -66,10 +67,57 @@ static int check_small_ranges(void)
     return 0;
 }
 
+static int check_mem_copy_and_zero(void)
+{
+    uint8_t src[23];
+    uint8_t dst[23];
+    unsigned int i;
+
+    for (i = 0; i < sizeof(src); ++i) {
+        src[i] = (uint8_t)(0xA0U + i);
+        dst[i] = 0x55U;
+    }
+
+    os_mem_copy(NULL, src, sizeof(src));
+    os_mem_copy(dst, NULL, sizeof(src));
+    os_mem_copy(dst, src, 0U);
+    os_mem_zero(NULL, sizeof(dst));
+    os_mem_zero(dst, 0U);
+
+    os_mem_copy(dst, src, sizeof(src));
+    for (i = 0; i < sizeof(src); ++i) {
+        if (dst[i] != src[i]) {
+            return 200 + (int)i;
+        }
+    }
+
+    os_mem_zero(dst, sizeof(dst));
+    for (i = 0; i < sizeof(dst); ++i) {
+        if (dst[i] != 0U) {
+            return 300 + (int)i;
+        }
+    }
+    return 0;
+}
+
 // ====== ingresso host senza dipendenza da tipi o servizi UEFI ====== //
 
 __declspec(dllexport) int run_address_ranges_tests(void)
 {
     int result = check_boundaries();
-    return result ? result : check_small_ranges();
+    if (result) {
+        return result;
+    }
+    result = check_small_ranges();
+    if (result) {
+        return result;
+    }
+    return check_mem_copy_and_zero();
 }
+
+#ifndef OS_TEST_DLL
+int main(void)
+{
+    return run_address_ranges_tests();
+}
+#endif

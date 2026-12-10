@@ -27,7 +27,7 @@ static uint64_t waste_private(const OS_RECT *first, const OS_RECT *second)
 
     (void)os_rect_union(first, second, &joined);
     (void)os_rect_intersect(first, second, &common);
-    return os_rect_area(&joined) + os_rect_area(&common) - os_rect_area(first) - os_rect_area(second);
+    return (os_rect_area(&joined) - os_rect_area(first)) - (os_rect_area(second) - os_rect_area(&common));
 }
 
 // ====== merge_private ======

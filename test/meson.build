@@ -644,7 +644,7 @@ nvme_host = executable(
 )
 test('nvme_host', nvme_host, env: runtime)
 
-# ====== SHM SPSC ring ======
+# ====== lib/ shared libraries (containers, geometry, memory, firmware) ======
 
 shm_ring_host = executable(
     'shm_ring_host',
@@ -652,6 +652,48 @@ shm_ring_host = executable(
     include_directories: inc,
 )
 test('shm_ring_host', shm_ring_host, env: runtime)
+
+lib_containers_host = executable(
+    'lib_containers_host',
+    'lib/containers/containers_test.c',
+    repo / 'lib/containers/bitmap.c',
+    repo / 'lib/containers/ring.c',
+    include_directories: inc,
+)
+test('lib_containers_host', lib_containers_host, env: runtime)
+
+lib_geometry_host = executable(
+    'lib_geometry_host',
+    'lib/geometry/geometry_test.c',
+    repo / 'lib/geometry/rect.c',
+    repo / 'lib/geometry/damage.c',
+    include_directories: inc,
+)
+test('lib_geometry_host', lib_geometry_host, env: runtime)
+
+lib_memory_ranges_host = executable(
+    'lib_memory_ranges_host',
+    'lib/memory/address_ranges_test.c',
+    repo / 'lib/memory/address_ranges.c',
+    include_directories: inc,
+)
+test('lib_memory_ranges_host', lib_memory_ranges_host, env: runtime)
+
+lib_memory_capacity_rust = executable(
+    'lib_memory_capacity_rust',
+    'lib/memory/rust/capacity/buffer_capacity_test.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('lib_memory_capacity_rust', lib_memory_capacity_rust)
+
+lib_firmware_rsdp_rust = executable(
+    'lib_firmware_rsdp_rust',
+    'arch/x86/boot/uefi/acpi/rust/rsdp/validation_test.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('lib_firmware_rsdp_rust', lib_firmware_rsdp_rust)
 
 # ====== integrity (boot check + background monitor + Rust security policy) ======
 

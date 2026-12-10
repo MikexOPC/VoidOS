@@ -14,6 +14,9 @@ static inline void os_mem_copy(void *dst, const void *src, size_t bytes)
 {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
+    if (!d || !s || bytes == 0U) {
+        return;
+    }
     while (bytes >= sizeof(uint64_t)) {
         uint64_t word = 0ULL;
         const uint8_t *sp = s;
@@ -48,6 +51,9 @@ static inline void os_mem_copy(void *dst, const void *src, size_t bytes)
 static inline void os_mem_zero(void *dst, size_t bytes)
 {
     uint8_t *d = (uint8_t *)dst;
+    if (!d || bytes == 0U) {
+        return;
+    }
     while (bytes >= sizeof(uint64_t)) {
         d[0] = 0U;
         d[1] = 0U;
