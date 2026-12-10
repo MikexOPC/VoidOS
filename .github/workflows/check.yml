@@ -86,7 +86,19 @@ jobs:
             Add-Content -Path $env:GITHUB_PATH -Value "$env:ProgramFiles\qemu"
             $env:PATH = "$env:ProgramFiles\qemu;$env:PATH"
           }
-          Get-ChildItem "$env:ProgramFiles\qemu\share\edk2-x86_64-code.fd", "$env:ProgramFiles\qemu\share\edk2-i386-vars.fd"
+          $shareDir = "$env:ProgramFiles\qemu\share"
+          $varsFile = "$shareDir\edk2-i386-vars.fd"
+          if (!(Test-Path $varsFile)) {
+            $altVars = Get-ChildItem $shareDir -Filter "edk2-*vars*.fd" | Select-Object -First 1
+            if ($altVars) {
+              Write-Host "Aliasing $($altVars.Name) -> edk2-i386-vars.fd"
+              Copy-Item $altVars.FullName $varsFile
+            } else {
+              Get-ChildItem $shareDir -Filter "edk2*"
+              throw "No edk2 vars firmware found in $shareDir"
+            }
+          }
+          Get-ChildItem "$shareDir\edk2-x86_64-code.fd", $varsFile
           & $qemuExe --version
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Missing DLL diagnostic:"
