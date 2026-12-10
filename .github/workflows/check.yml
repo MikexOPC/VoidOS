@@ -44,26 +44,23 @@ jobs:
           rustup default 1.98.1
           rustc --version
 
+      - name: Install QEMU with OVMF (MSYS2 UCRT64)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-qemu
+
       - name: QEMU with OVMF
         run: |
+          $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
+          $msysBin = Join-Path $msysRoot "ucrt64\bin"
+          $msysShare = Join-Path $msysRoot "ucrt64\share\qemu"
           $qemuExe = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
-          $msysBin = "C:\msys64\ucrt64\bin"
-          $msysShare = "C:\msys64\ucrt64\share\qemu"
-          $installed = $false
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            Write-Host "Installing MSYS2 UCRT64 QEMU (attempt $attempt/3)..."
-            $prevPref = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-qemu
-            $rc = $LASTEXITCODE
-            $ErrorActionPreference = $prevPref
-            if ($rc -eq 0 -and (Test-Path "$msysBin\qemu-system-x86_64.exe")) {
-              $installed = $true
-              break
-            }
-            Start-Sleep -Seconds (5 * $attempt)
+          if (!(Test-Path "$msysBin\qemu-system-x86_64.exe")) {
+            throw "qemu-system-x86_64.exe not found in $msysBin"
           }
-          if (!$installed) { throw "MSYS2 QEMU install failed after 3 attempts" }
           if (!(Test-Path "$msysBin\share")) {
             New-Item -ItemType Junction -Path "$msysBin\share" -Target $msysShare | Out-Null
           }
@@ -76,8 +73,10 @@ jobs:
           if (Test-Path $qemuDir) { Remove-Item -Recurse -Force $qemuDir }
           New-Item -ItemType Junction -Path $qemuDir -Target $msysBin | Out-Null
           Add-Content -Path $env:GITHUB_PATH -Value $msysBin
+          $env:PATH = "$msysBin;$env:PATH"
           Get-ChildItem "$env:ProgramFiles\qemu\share\edk2-x86_64-code.fd", "$env:ProgramFiles\qemu\share\edk2-i386-vars.fd"
           & $qemuExe --version
+          if ($LASTEXITCODE -ne 0) { throw "qemu-system-x86_64 --version failed with exit code $LASTEXITCODE" }
 
       - name: NASM
         run: ./arch/x86/kernel/cpu/percpu/startup/scripts/assembler.ps1 -Download
