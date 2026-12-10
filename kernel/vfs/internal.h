@@ -44,4 +44,50 @@ int vfs_resolve_path_private(
     FAT_NODE_LOC *out_node
 );
 
+void vfs_zero_bytes_private(void *pointer, size_t bytes);
+void vfs_copy_bytes_private(void *target_pointer, const void *source_pointer, size_t bytes);
+uint32_t vfs_string_len_private(const char *text, uint32_t max_len);
+
+void vfs_stamp_fat_entry_private(uint8_t entry[32], int set_create);
+
+int vfs_allocate_cluster_private(
+    const KERNEL_VFS_MOUNT *mount,
+    uint32_t prev_cluster,
+    uint32_t *out_cluster
+);
+
+int vfs_free_cluster_chain_private(
+    const KERNEL_VFS_MOUNT *mount,
+    uint32_t start_cluster
+);
+
+int vfs_split_parent_and_name_private(
+    const char *subpath,
+    char parent_out[KERNEL_VFS_PATH_CAPACITY],
+    char name_out[KERNEL_VFS_NAME_CAPACITY],
+    uint32_t *name_len_out
+);
+
+int vfs_create_dir_entry_private(
+    const KERNEL_VFS_MOUNT *mount,
+    uint32_t dir_cluster,
+    const char *name,
+    uint32_t name_len,
+    uint8_t attr,
+    uint32_t first_cluster,
+    uint32_t file_size,
+    FAT_NODE_LOC *out_node
+);
+
+int vfs_delete_dir_entry_private(
+    const KERNEL_VFS_MOUNT *mount,
+    const FAT_NODE_LOC *node
+);
+
+int vfs_dir_is_empty_private(
+    const KERNEL_VFS_MOUNT *mount,
+    uint32_t dir_cluster,
+    int *empty_out
+);
+
 #endif

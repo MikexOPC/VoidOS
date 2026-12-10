@@ -399,6 +399,8 @@ vfs_fat_host = executable(
     'kernel/mm/physical/synchronization/backend.c',
     repo / 'kernel/vfs/vfs.c',
     repo / 'kernel/vfs/write.c',
+    repo / 'kernel/vfs/dir.c',
+    repo / 'kernel/vfs/fd.c',
     repo / 'kernel/storage/cache.c',
     repo / 'kernel/mm/heap/heap.c',
     repo / 'kernel/mm/heap/core/fill.c',
