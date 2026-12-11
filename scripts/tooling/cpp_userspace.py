@@ -1,0 +1,107 @@
+"""Build a VoidOS Ring 3 C++17 ELF64 PIE binary against userspace/libc."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def find_clang_pair() -> tuple[str, str]:
+    candidates = [
+        Path(r"C:\Program Files\LLVM\bin"),
+        Path(r"C:\msys64\ucrt64\bin"),
+    ]
+    which_clang = shutil.which("clang")
+    if which_clang:
+        candidates.append(Path(which_clang).parent)
+
+    for directory in candidates:
+        cc = directory / "clang.exe"
+        cxx = directory / "clang++.exe"
+        if cc.is_file() and cxx.is_file():
+            return str(cc), str(cxx)
+    raise RuntimeError("clang.exe + clang++.exe not found")
+
+
+def find_rust_lld() -> str:
+    sysroot = subprocess.check_output(
+        ["rustc", "--print", "sysroot"], text=True
+    ).strip()
+    rustlib = Path(sysroot) / "lib" / "rustlib"
+    for candidate in rustlib.rglob("rust-lld.exe"):
+        return str(candidate)
+    raise RuntimeError("rust-lld.exe not found inside rustc sysroot")
+
+
+def run(cmd: list[str]) -> None:
+    res = subprocess.run(cmd)
+    if res.returncode != 0:
+        sys.exit(res.returncode)
+
+
+def main() -> None:
+    if len(sys.argv) != 5:
+        print("usage: cpp_userspace.py <repo> <build_dir> <app_src> <out_elf>", file=sys.stderr)
+        sys.exit(2)
+
+    repo = Path(sys.argv[1])
+    build_dir = Path(sys.argv[2])
+    app_src = Path(sys.argv[3])
+    out_elf = Path(sys.argv[4])
+
+    cc, cxx = find_clang_pair()
+    rlld = find_rust_lld()
+
+    obj_dir = build_dir / "voidc-obj"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+
+    inc = str(repo / "userspace" / "libc" / "include")
+    common = [
+        "--target=x86_64-unknown-none-elf",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fPIC",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        f"-I{inc}",
+    ]
+    cflags = common + ["-std=c11"]
+    cxxflags = common + ["-std=c++17", "-fno-exceptions", "-fno-rtti"]
+
+    libc = repo / "userspace" / "libc"
+    sources: list[tuple[str, list[str], Path, Path]] = [
+        (cc, common, libc / "crt0.S", obj_dir / "crt0.o"),
+        (cc, cflags, libc / "syscall.c", obj_dir / "syscall.o"),
+        (cc, cflags, libc / "string.c", obj_dir / "string.o"),
+        (cc, cflags, libc / "malloc.c", obj_dir / "malloc.o"),
+        (cc, cflags, libc / "stdio.c", obj_dir / "stdio.o"),
+        (cxx, cxxflags, libc / "cxx_runtime.cpp", obj_dir / "cxx_runtime.o"),
+        (cxx, cxxflags, libc / "gui.cpp", obj_dir / "gui.o"),
+        (cxx, cxxflags, app_src, obj_dir / f"{app_src.stem}.o"),
+    ]
+
+    objs: list[str] = []
+    for compiler, flags, src, dst in sources:
+        run([compiler, *flags, "-c", str(src), "-o", str(dst)])
+        objs.append(str(dst))
+
+    linker_script = str(libc / "link-cpp.ld")
+    run([
+        rlld,
+        "-flavor", "gnu",
+        "-pie",
+        "--no-dynamic-linker",
+        "-T", linker_script,
+        "-z", "max-page-size=4096",
+        "--build-id=none",
+        "--no-gc-sections",
+        *objs,
+        "-o", str(out_elf),
+    ])
+
+
+if __name__ == "__main__":
+    main()

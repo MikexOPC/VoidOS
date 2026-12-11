@@ -153,7 +153,7 @@ if get_option('profile') == 'ordinary'
         'user-cpp-probe.elf',
         output: 'user-cpp-probe.elf',
         input: files(
-            repo / 'scripts/build/cpp_userspace.py',
+            repo / 'scripts/tooling/cpp_userspace.py',
             repo / 'userspace/libc/crt0.S',
             repo / 'userspace/libc/syscall.c',
             repo / 'userspace/libc/string.c',
@@ -166,7 +166,7 @@ if get_option('profile') == 'ordinary'
         ),
         command: [
             python,
-            repo / 'scripts/build/cpp_userspace.py',
+            repo / 'scripts/tooling/cpp_userspace.py',
             repo,
             out,
             repo / 'userspace/apps/cpp_probe.cpp',
