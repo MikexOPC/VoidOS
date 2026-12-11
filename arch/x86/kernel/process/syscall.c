@@ -1111,6 +1111,47 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
             cpu->Yielded = 1;
             outcome = 2;
         }
+    } else if (cpu->YieldFrame && cpu->Table && number == SYS_SLEEP_MS) {
+        BOOT_U64 ms = GPR(frame, GPR_RDI);
+        if (ms > 60000ULL) {
+            ms = 60000ULL;
+        }
+        GPR(frame, GPR_RAX) = 0ULL;
+        if (ms == 0ULL) {
+            outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+        } else {
+            BOOT_U64 deadline = x86_gui_uptime_now_ms() + ms;
+            cpu->Waiting = 1;
+            cpu->WaitHandle = WAIT_HANDLE_SLEEP_MASK | (deadline & WAIT_HANDLE_DEADLINE_MASK);
+            for (BOOT_U32 index = 0; index < USER_FRAME_WORDS; ++index) cpu->YieldFrame[index] = frame[index];
+            cpu->Yielded = 1;
+            outcome = 2;
+        }
+    } else if (cpu->YieldFrame && cpu->Table && number == SYS_POLL) {
+        BOOT_U64 fds_ptr = GPR(frame, GPR_RDI);
+        BOOT_U64 nfds = GPR(frame, GPR_RSI);
+        int64_t timeout_ms = (int64_t)GPR(frame, GPR_RDX);
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        uint64_t gen_before = kernel_pipe_generation(pipes);
+        BOOT_U64 res = sys_poll(cpu, fds_ptr, nfds);
+        GPR(frame, GPR_RAX) = res;
+        if (res != 0ULL
+            || timeout_ms == 0LL
+        ) {
+            outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+        } else {
+            BOOT_U64 deadline = WAIT_HANDLE_DEADLINE_MASK;
+            if (timeout_ms > 0LL) {
+                BOOT_U64 cap_ms = (BOOT_U64)timeout_ms > 60000ULL ? 60000ULL : (BOOT_U64)timeout_ms;
+                deadline = x86_gui_uptime_now_ms() + cap_ms;
+            }
+            x86_process_set_poll_gen(cpu->Pid, gen_before);
+            cpu->Waiting = 1;
+            cpu->WaitHandle = WAIT_HANDLE_POLL_MASK | (deadline & WAIT_HANDLE_DEADLINE_MASK);
+            for (BOOT_U32 index = 0; index < USER_FRAME_WORDS; ++index) cpu->YieldFrame[index] = frame[index];
+            cpu->Yielded = 1;
+            outcome = 2;
+        }
     } else if (cpu->YieldFrame && cpu->Table && number == SYS_FUTEX_WAIT) {
         BOOT_U64 uaddr = GPR(frame, GPR_RDI);
         BOOT_U64 expected = GPR(frame, GPR_RSI);
@@ -1301,6 +1342,9 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_POLL) {
         GPR(frame, GPR_RAX) = sys_poll(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_CLOCK_REALTIME) {
+        GPR(frame, GPR_RAX) = x86_gui_realtime_now_ms();
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_THREAD_CREATE) {
         ++cpu->SyscallNoSuspend;

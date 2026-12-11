@@ -37,6 +37,8 @@
 #define SYS_PIPE           52UL
 #define SYS_STAT           53UL
 #define SYS_GETPID         54UL
+#define SYS_SLEEP_MS       55UL
+#define SYS_CLOCK_REALTIME 56UL
 
 #ifdef __cplusplus
 extern "C" {

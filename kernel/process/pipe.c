@@ -364,6 +364,7 @@ int kernel_pipe_write(
     slot->Tail = (slot->Tail + to_write) % KERNEL_PIPE_BUF_SIZE;
     slot->Count += to_write;
     *bytes_written_out = to_write;
+    ks_atomic_store_release(&table->Generation, table->Generation + 1ULL);
 
     pipe_leave_private(&access);
     return KERNEL_PIPE_OK;
@@ -420,6 +421,7 @@ int kernel_pipe_close(
     if (!slot->ReadOpen && !slot->WriteOpen) {
         pipe_release_slot_locked_private(table, slot);
     }
+    ks_atomic_store_release(&table->Generation, table->Generation + 1ULL);
 
     pipe_leave_private(&access);
     return KERNEL_PIPE_OK;
@@ -514,4 +516,15 @@ void kernel_pipe_close_owned(KERNEL_PIPE_TABLE *table, uint64_t owner_pid) {
     }
 
     pipe_leave_private(&access);
+}
+
+// ====== kernel_pipe_generation ======
+
+uint64_t kernel_pipe_generation(const KERNEL_PIPE_TABLE *table) {
+    if (!table
+        || !table->Ready
+    ) {
+        return 0ULL;
+    }
+    return ks_atomic_load_acquire(&table->Generation);
 }

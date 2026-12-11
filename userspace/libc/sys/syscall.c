@@ -275,6 +275,16 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp) {
         errno = EINVAL;
         return -1;
     }
+    if (clk_id == CLOCK_REALTIME) {
+        int64_t rt_ms = void_syscall(SYS_CLOCK_REALTIME, 0UL, 0UL, 0UL);
+        if (rt_ms < 0) {
+            errno = EIO;
+            return -1;
+        }
+        tp->tv_sec = (time_t)((uint64_t)rt_ms / 1000ULL);
+        tp->tv_nsec = (int64_t)(((uint64_t)rt_ms % 1000ULL) * 1000000ULL);
+        return 0;
+    }
     uint64_t sys_info_words[8] = {0};
     int64_t res = void_syscall(SYS_SYS_INFO, (uint64_t)(uintptr_t)sys_info_words, 0UL, 0UL);
     if (res < 0) {
@@ -286,6 +296,44 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp) {
     tp->tv_sec = (time_t)(uptime_ms / 1000ULL);
     tp->tv_nsec = (int64_t)((uptime_ms % 1000ULL) * 1000000ULL);
     return 0;
+}
+
+// ====== nanosleep / usleep / sleep ======
+
+int nanosleep(const struct timespec *req, struct timespec *rem) {
+    if (!req
+        || req->tv_sec < 0
+        || req->tv_nsec < 0
+        || req->tv_nsec >= 1000000000LL
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t total_ms = (uint64_t)req->tv_sec * 1000ULL + (uint64_t)((req->tv_nsec + 999999LL) / 1000000LL);
+    while (total_ms > 0ULL) {
+        uint64_t chunk = total_ms > 60000ULL ? 60000ULL : total_ms;
+        (void)void_syscall(SYS_SLEEP_MS, chunk, 0UL, 0UL);
+        total_ms -= chunk;
+    }
+    if (rem) {
+        rem->tv_sec = 0;
+        rem->tv_nsec = 0;
+    }
+    return 0;
+}
+
+int usleep(useconds_t usec) {
+    struct timespec req = {
+        .tv_sec = (time_t)(usec / 1000000U),
+        .tv_nsec = (int64_t)((usec % 1000000U) * 1000U),
+    };
+    return nanosleep(&req, NULL);
+}
+
+unsigned int sleep(unsigned int seconds) {
+    struct timespec req = { (time_t)seconds, 0 };
+    (void)nanosleep(&req, NULL);
+    return 0U;
 }
 
 // ====== futex_wait ======
@@ -345,32 +393,31 @@ int poll(struct pollfd *fds, nfds_t nfds, int timeout_ms) {
         }
     }
     for (;;) {
-        int64_t ready = void_syscall(SYS_POLL, (uint64_t)(uintptr_t)fds, (uint64_t)nfds, 0UL);
-        if (ready < 0) {
-            errno = EINVAL;
-            return -1;
-        }
-        if (ready > 0
-            || timeout_ms == 0
-        ) {
-            return (int)ready;
-        }
-        uint64_t wait_slice = 10ULL;
-        if (timeout_ms > 0) {
+        int64_t rem_ms = -1;
+        if (timeout_ms == 0) {
+            rem_ms = 0;
+        } else if (timeout_ms > 0) {
             struct timespec now = {0, 0};
             uint64_t now_ms = start_ms;
             if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
                 now_ms = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)(now.tv_nsec / 1000000LL);
             }
             if (now_ms >= start_ms + (uint64_t)timeout_ms) {
-                return 0;
-            }
-            uint64_t rem = (start_ms + (uint64_t)timeout_ms) - now_ms;
-            if (rem < wait_slice) {
-                wait_slice = rem;
+                rem_ms = 0;
+            } else {
+                rem_ms = (int64_t)((start_ms + (uint64_t)timeout_ms) - now_ms);
             }
         }
-        (void)void_syscall(SYS_GUI_WAIT, wait_slice, 0UL, 0UL);
+        int64_t ready = void_syscall(SYS_POLL, (uint64_t)(uintptr_t)fds, (uint64_t)nfds, (uint64_t)rem_ms);
+        if (ready < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (ready > 0
+            || rem_ms == 0
+        ) {
+            return (int)ready;
+        }
     }
 }
 

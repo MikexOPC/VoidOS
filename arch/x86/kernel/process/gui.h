@@ -19,6 +19,7 @@ _Static_assert(sizeof(X86_DISPLAY_ACQUIRE_OUT) == 32U, "X86_DISPLAY_ACQUIRE_OUT 
 int x86_gui_init(void);
 void x86_gui_clock_tick(void);
 uint64_t x86_gui_uptime_now_ms(void);
+uint64_t x86_gui_realtime_now_ms(void);
 int x86_gui_wait_ready(uint64_t pid);
 void x86_gui_cursor_position(int32_t x, int32_t y);
 void x86_gui_bind_display(KERNEL_DISPLAY display);

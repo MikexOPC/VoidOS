@@ -909,6 +909,20 @@ static void init_cmos_rtc_base_private(void)
     x86_gui_rtc_last_sec = x86_gui_rtc_base_uptime_sec;
 }
 
+// ====== x86_gui_realtime_now_ms ======
+
+uint64_t x86_gui_realtime_now_ms(void) {
+    uint64_t up_ms = x86_gui_uptime_now_ms();
+    if (!x86_gui_rtc_base_valid) {
+        return up_ms;
+    }
+    uint64_t up_sec = up_ms / 1000ULL;
+    uint64_t delta_sec = up_sec >= x86_gui_rtc_base_uptime_sec
+        ? (up_sec - x86_gui_rtc_base_uptime_sec)
+        : 0ULL;
+    return (x86_gui_rtc_base_epoch + delta_sec) * 1000ULL + (up_ms % 1000ULL);
+}
+
 // ====== x86_rtc_fat_timestamp ======
 
 // Microsoft FAT32 File System Specification v1.03, Â§6 & MC146818 CMOS RTC (ports 0x70/0x71).

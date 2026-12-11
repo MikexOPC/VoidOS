@@ -14,6 +14,7 @@ typedef struct {
     uint64_t            Pid;
     uint64_t            InitialArg;
     uint64_t            WaitHandle;
+    uint64_t            PollPipeGen;
     uint32_t            Flags;
     uint32_t            Reserved;
 } X86_PROCESS_ARCH;
@@ -383,6 +384,26 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
             }
             arch->Slot.Waiting = 0;
             arch->WaitHandle = 0;
+        } else if ((arch->WaitHandle & WAIT_HANDLE_SLEEP_MASK) != 0ULL) {
+            uint64_t deadline = arch->WaitHandle & WAIT_HANDLE_DEADLINE_MASK;
+            if (x86_gui_uptime_now_ms() < deadline) {
+                if (state_out) *state_out = KERNEL_PROC_BLOCKED;
+                return 1;
+            }
+            arch->Slot.Waiting = 0;
+            arch->WaitHandle = 0;
+        } else if ((arch->WaitHandle & WAIT_HANDLE_POLL_MASK) != 0ULL) {
+            uint64_t deadline = arch->WaitHandle & WAIT_HANDLE_DEADLINE_MASK;
+            uint64_t cur_gen = kernel_pipe_generation(&manager_pipe);
+            if (cur_gen == arch->PollPipeGen
+                && !x86_gui_wait_ready(pid)
+                && x86_gui_uptime_now_ms() < deadline
+            ) {
+                if (state_out) *state_out = KERNEL_PROC_BLOCKED;
+                return 1;
+            }
+            arch->Slot.Waiting = 0;
+            arch->WaitHandle = 0;
         } else {
             BOOT_U64 ready = kernel_ipc_receive_ready(&manager_table, pid, arch->WaitHandle);
             if (ready == KERNEL_IPC_WOULD_BLOCK) {
@@ -536,6 +557,15 @@ X86_PROCESS_SLOT *x86_process_slot_for_pid(uint64_t pid)
 {
     X86_PROCESS_ARCH *arch = arch_lookup_private(pid, NULL);
     return arch ? &arch->Slot : NULL;
+}
+
+// ====== x86_process_set_poll_gen ======
+
+void x86_process_set_poll_gen(uint64_t pid, uint64_t gen) {
+    X86_PROCESS_ARCH *arch = arch_lookup_private(pid, NULL);
+    if (arch) {
+        arch->PollPipeGen = gen;
+    }
 }
 
 // Reusable BSP scratch buffer to avoid heap alloc/free on every GUI step.

@@ -45,6 +45,7 @@ typedef struct {
     uint32_t           ActiveCount;
     uint32_t           Ready;
     uint32_t           Reserved;
+    uint64_t           Generation;
     KERNEL_LOCK        Gate;
 } KERNEL_PIPE_TABLE;
 
@@ -85,5 +86,6 @@ int16_t kernel_pipe_poll(
     int16_t events
 );
 void kernel_pipe_close_owned(KERNEL_PIPE_TABLE *table, uint64_t owner_pid);
+uint64_t kernel_pipe_generation(const KERNEL_PIPE_TABLE *table);
 
 #endif

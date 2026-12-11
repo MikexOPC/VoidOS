@@ -591,11 +591,61 @@ extern "C" int main() {
         return 45;
     }
 
+    // 15. Verify CLOCK_REALTIME (RTC), blocking nanosleep(), and blocking cross-thread poll() on pipe.
+    struct timespec rt = {0, 0};
+    if (clock_gettime(CLOCK_REALTIME, &rt) != 0
+        || rt.tv_sec < 1700000000LL
+    ) {
+        write_str("CPP17_FAIL_REALTIME\n");
+        return 46;
+    }
+    struct timespec t_before = {0, 0};
+    struct timespec t_after = {0, 0};
+    struct timespec sleep_req = {0, 15000000LL};
+    (void)clock_gettime(CLOCK_MONOTONIC, &t_before);
+    if (nanosleep(&sleep_req, nullptr) != 0) {
+        write_str("CPP17_FAIL_NANOSLEEP\n");
+        return 47;
+    }
+    (void)clock_gettime(CLOCK_MONOTONIC, &t_after);
+    int64_t elapsed_ms = (t_after.tv_sec - t_before.tv_sec) * 1000LL
+        + (t_after.tv_nsec - t_before.tv_nsec) / 1000000LL;
+    if (elapsed_ms < 10LL) {
+        write_str("CPP17_FAIL_SLEEP_ELAPSED\n");
+        return 48;
+    }
+    int wpipe[2] = {-1, -1};
+    if (pipe(wpipe) != 0) {
+        write_str("CPP17_FAIL_WPIPE\n");
+        return 49;
+    }
+    std::thread waker([&]() {
+        struct timespec wreq = {0, 15000000LL};
+        (void)nanosleep(&wreq, nullptr);
+        (void)write(wpipe[1], "WAKE", 4U);
+    });
+    struct pollfd wpfd = {wpipe[0], POLLIN, 0};
+    int wready = poll(&wpfd, 1U, 1000);
+    waker.join();
+    char wbuf[8] = {};
+    if (wready != 1
+        || (wpfd.revents & POLLIN) == 0
+        || read(wpipe[0], wbuf, 4U) != 4
+        || memcmp(wbuf, "WAKE", 4U) != 0
+    ) {
+        (void)close(wpipe[0]);
+        (void)close(wpipe[1]);
+        write_str("CPP17_FAIL_BLOCKING_POLL\n");
+        return 50;
+    }
+    (void)close(wpipe[0]);
+    (void)close(wpipe[1]);
+
     char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,
