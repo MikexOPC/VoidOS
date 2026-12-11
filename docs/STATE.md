@@ -32,3 +32,9 @@
 ## Problemi aperti e limiti noti
 - Vedi `docs/debt.md` per l'elenco strutturato di tutto il debito tecnico aperto e le condizioni di rientro.
 - Non ancora provato su hardware fisico reale.
+
+## Roadmap salvata (salti di qualità Kernel / Bootloader / Security)
+1. **Sicurezza:** `D-002` (guard page kstack su `X86_HEAP_STACK_PD`), `D-001` (KPTI trampoline dedicato), `D-005` (pagine store `integrity`/`lifecycle` mappate RO dopo `seal()`), DMA isolation VT-d/IOMMU, entropia `RDRAND`/`RDSEED` verificata.
+2. **Bootloader UEFI:** verifica crittografica hash/firma di `kernel.elf` prima di `ExitBootServices`, `boot.cfg` SAFE/Recovery mode, validazione tabelle ACPI (`DMAR`/`MCFG`/`FADT`).
+3. **Kernel operativo:** `poll()` e wait davvero bloccanti (`sleep_queue` su pipe/socket/timer `nanosleep`/input), ereditarietà FD tra processi (`dup2`/pipe in `spawn`), blitter GOP SSE2+WC (`PAT`), ACPI poweroff/reboot + `kernel_vfs_sync()`, test su PC fisico reale.
+4. **C++/Qt6 (quando si riprende):** `PT_TLS` nel loader ELF + `mlibc` (`sysdeps/voidos/`) + `libc++`/`libunwind` + `PCRE2`/`FreeType`/`HarfBuzz` + plugin QPA software su SHM.
