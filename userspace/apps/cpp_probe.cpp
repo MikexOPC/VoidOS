@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -16,9 +18,11 @@
 #include <sys/futex.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <thread>
 #include <time.h>
 #include <typeinfo>
 #include <unistd.h>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <voidos/gui.hpp>
@@ -460,11 +464,46 @@ extern "C" int main() {
         return 41;
     }
 
+    // 12. Verify std::sort, std::unordered_map, std::thread, and std::condition_variable live in Ring 3.
+    std::vector<int> vals;
+    vals.push_back(30);
+    vals.push_back(10);
+    vals.push_back(20);
+    std::sort(vals.begin(), vals.end());
+    std::unordered_map<std::string, int> kv;
+    kv[std::string("min")] = vals[0];
+    kv[std::string("max")] = vals[2];
+    if (kv[std::string("min")] != 10
+        || kv[std::string("max")] != 30
+    ) {
+        write_str("CPP17_FAIL_STL_MAP\n");
+        return 42;
+    }
+    std::mutex cv_mtx;
+    std::condition_variable cv;
+    bool job_ready = false;
+    int job_result = 0;
+    std::thread worker([&]() {
+        std::unique_lock<std::mutex> lk(cv_mtx);
+        cv.wait(lk, [&]() { return job_ready; });
+        job_result = kv[std::string("min")] + kv[std::string("max")];
+    });
+    {
+        std::lock_guard<std::mutex> lk(cv_mtx);
+        job_ready = true;
+    }
+    cv.notify_one();
+    worker.join();
+    if (job_result != 40) {
+        write_str("CPP17_FAIL_STD_THREAD_CV\n");
+        return 43;
+    }
+
     char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

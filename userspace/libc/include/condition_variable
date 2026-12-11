@@ -1,0 +1,50 @@
+#ifndef VOIDC_CONDITION_VARIABLE
+#define VOIDC_CONDITION_VARIABLE
+
+#include <mutex>
+#include <pthread.h>
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== condition_variable ======
+
+class condition_variable {
+public:
+    constexpr condition_variable() noexcept : native_(PTHREAD_COND_INITIALIZER) {}
+    ~condition_variable() noexcept = default;
+
+    condition_variable(const condition_variable &) = delete;
+    condition_variable &operator=(const condition_variable &) = delete;
+
+    void notify_one() noexcept {
+        (void)pthread_cond_signal(&native_);
+    }
+
+    void notify_all() noexcept {
+        (void)pthread_cond_broadcast(&native_);
+    }
+
+    void wait(unique_lock<mutex> &lock) {
+        if (lock.mutex() != nullptr) {
+            (void)pthread_cond_wait(&native_, lock.mutex()->native_handle());
+        }
+    }
+
+    template <typename Predicate>
+    void wait(unique_lock<mutex> &lock, Predicate pred) {
+        while (!pred()) {
+            wait(lock);
+        }
+    }
+
+private:
+    pthread_cond_t native_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

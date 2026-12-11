@@ -1,0 +1,103 @@
+#ifndef VOIDC_THREAD
+#define VOIDC_THREAD
+
+#include <functional>
+#include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <utility>
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== thread ======
+
+class thread {
+public:
+    using native_handle_type = pthread_t;
+
+    constexpr thread() noexcept : handle_(0ULL), joinable_(false) {}
+
+    template <typename Fn>
+    explicit thread(Fn &&fn) : handle_(0ULL), joinable_(false) {
+        auto *task = new function<void()>(VOIDC_STD_NS::forward<Fn>(fn));
+        if (pthread_create(&handle_, nullptr, &thread::trampoline_, task) != 0) {
+            delete task;
+            abort();
+        }
+        joinable_ = true;
+    }
+
+    thread(thread &&other) noexcept
+        : handle_(other.handle_), joinable_(other.joinable_) {
+        other.handle_ = 0ULL;
+        other.joinable_ = false;
+    }
+
+    thread(const thread &) = delete;
+    thread &operator=(const thread &) = delete;
+
+    ~thread() noexcept {
+        if (joinable_) {
+            abort();
+        }
+    }
+
+    thread &operator=(thread &&other) noexcept {
+        if (this != &other) {
+            if (joinable_) {
+                abort();
+            }
+            handle_ = other.handle_;
+            joinable_ = other.joinable_;
+            other.handle_ = 0ULL;
+            other.joinable_ = false;
+        }
+        return *this;
+    }
+
+    bool joinable() const noexcept {
+        return joinable_;
+    }
+
+    void join() {
+        if (!joinable_) {
+            abort();
+        }
+        (void)pthread_join(handle_, nullptr);
+        handle_ = 0ULL;
+        joinable_ = false;
+    }
+
+    native_handle_type native_handle() const noexcept {
+        return handle_;
+    }
+
+private:
+    static void *trampoline_(void *raw) {
+        auto *task = static_cast<function<void()> *>(raw);
+        (*task)();
+        delete task;
+        return nullptr;
+    }
+
+    pthread_t handle_;
+    bool      joinable_;
+};
+
+// ====== this_thread ======
+
+namespace this_thread {
+
+inline void yield() noexcept {
+    (void)sched_yield();
+}
+
+} // namespace this_thread
+
+} // namespace VOIDC_STD_NS
+
+#endif
