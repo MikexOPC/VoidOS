@@ -181,12 +181,12 @@ fn rejected_segments() {
     interp.kind = 3;
     let mut dynamic = load(RX, PAGE, base, 16, 16);
     dynamic.kind = 2;
-    let mut tls = load(RX, PAGE, base, 16, 16);
-    tls.kind = 7;
+    let mut shlib = load(RX, PAGE, base, 16, 16);
+    shlib.kind = 5;
     for (program, error) in [
         (interp, Error::SegmentType),
         (dynamic, Error::SegmentType),
-        (tls, Error::SegmentType),
+        (shlib, Error::SegmentType),
         (load(7, PAGE, base, 16, 16), Error::WriteExecute),
         (load(1, PAGE, base, 16, 16), Error::Flags),
         (load(RX | 8, PAGE, base, 16, 16), Error::Flags),
