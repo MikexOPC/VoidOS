@@ -234,6 +234,8 @@ pub fn prepare_esp(directory: &Path, image: &Path, paths: &Paths) -> Result<Path
         return Err("ESP image mismatch".to_string());
     }
     fs::write(boot.join("boot-check.txt"), b"OS boot check\r\n").map_err(|error| format!("ESP file: {error}"))?;
+    fs::write(boot.join("kernel.sha256"), format!("{copied}  kernel.elf\r\n")).map_err(|error| format!("ESP sha256: {error}"))?;
+    fs::write(boot.join("boot.cfg"), b"mode=ordinary\r\nmax_weight=4\r\n").map_err(|error| format!("ESP boot.cfg: {error}"))?;
     let vblk = build_vblk_fat32(image.parent())?;
     fs::write(directory.join("vblk.img"), &vblk).map_err(|error| format!("VirtIO disk: {error}"))?;
     Ok(esp)

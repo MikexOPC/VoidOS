@@ -3,7 +3,7 @@
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
 - **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
-- **Contatore revisione di rotta (ogni 5 task):** `1/5` (Chiuso `D-001` KPTI reale con trampoline dedicato e shadow page table su 10/10 boot QEMU SMP).
+- **Contatore revisione di rotta (ogni 5 task):** `2/5` (Chiusa verifica SHA-256 `kernel.elf` e `boot.cfg` SAFE mode nel bootloader UEFI).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -30,10 +30,12 @@
 
 - `bc7a6852` + `85a473a9` — **Chiusura Rete e `bridge/` (`D-004`, `D-006`):** aggiunti SYN cookie crittografici SipHash-2-4 stateless su saturazione backlog (RFC 4987 §3.6), rate-limit Challenge ACK (100/s, RFC 5961 §10) e ICMP Echo Reply (50/s, RFC 4443 §2.4), quota disco per-PID `FS_WRITE` (16 MiB default, `KERNEL_STORAGE_ERR_NOSPC`) in `kernel/vfs/` (`net_host` + `vfs_fat_host` ASan PASS, 0 leak); migrato `bridge/` ai crate Cargo `void_bridge_protocol` (`bridge/api/rust/`) e `user_bridge` (`bridge/service/rust/`), zero `#[path]`, framing v2 da 8 byte (`"VB"` + versione + op/status + `seq` u32 LE), `bridge_protocol_rust` collegato a `test/meson.build` e CI, aggiornati `bridge.c` e `worker.rs`; verificato 3/3 boot QEMU SMP PASS.
 
-- Task `D-001` — **Chiusura KPTI reale (`D-001`):** creata sezione RX dedicata `.kpti` (`transition.asm`, `terminal.asm`, `interrupt.asm`, `image.rs`), switch stack/CR3 sicuro in `x86_process_copy` e `fault_kernel`, shadow page table minime condivise in `arch/x86/kernel/process/kpti.c` (`UserRoot` mappa solo 99/683 pagine di `SLOT_IMAGE` + stack syscall/IST BSP e metadata/syscall/IST AP; esclusi `.text` normale, `.rdata`, LAPIC MMIO, arena, page window, heap, kstack e stack AP principali); verificato `KERNEL_KPTI_FULL_OK` su **10/10 boot QEMU SMP consecutivi PASS**.
+- `5c98e872` — **Chiusura KPTI reale (`D-001`) + CI verde (`#48893687632`, 14/14 step `success`):** creata sezione RX dedicata `.kpti` (`transition.asm`, `terminal.asm`, `interrupt.asm`, `image.rs`), switch stack/CR3 sicuro in `x86_process_copy` e `fault_kernel`, shadow page table minime condivise in `arch/x86/kernel/process/kpti.c` (`UserRoot` mappa solo 99/683 pagine di `SLOT_IMAGE` + stack syscall/IST BSP e metadata/syscall/IST AP); verificato `KERNEL_KPTI_FULL_OK` su **10/10 boot QEMU SMP consecutivi PASS** e CI GitHub Actions verde.
+
+- Task Bootloader UEFI — **Verifica crittografica SHA-256 di `kernel.elf` + `boot.cfg` SAFE mode:** implementato `arch/x86/boot/uefi/storage/rust/boot_verify.rs` (`no_std`, zero `memcpy`, FIPS 180-4 SHA-256 con confronto constant-time + parser `boot.cfg` `ordinary`/`safe`/`max_weight`), collegato a `kernel_file.c`, `entry.c`, `build.ps1`, `test/meson.build` (`uefi_boot_verify_rust`) e `scripts/tooling/qemu-runner/rust/vm/machine.rs` (scrive `EFI/BOOT/kernel.sha256` e `EFI/BOOT/boot.cfg` in ogni ESP); verificata l'intera suite UEFI (`BOOTX64.EFI` 111616 byte) e **3/3 boot QEMU SMP PASS** con `[  OK  ] KERNEL_SHA256_VERIFIED`, `[  OK  ] BOOT_CFG_ORDINARY_MODE`, `[  OK  ] LIFECYCLE_HANDOFF_READY`.
 
 ## Task corrente
-- **Nessuno (3 commit locali `D-004` + `D-006` + `D-001` pronti per push e verifica CI su GitHub).** TUTTI i debiti di sicurezza e architettura di `docs/debt.md` (`D-001`..`D-007`, `D-009`, `D-010`, `D-013`) sono chiusi; restano solo i 3 debiti strutturali/rimandabili (`D-008`, `D-011`, `D-012`).
+- **Nessuno (1 commit locale Bootloader UEFI pronto per push e verifica CI su GitHub).** Prossimo passo: `git push origin main` + verifica CI verde, poi Kernel operativo pre-hardware (blitter GOP SSE2+WC, ACPI poweroff/reboot, `poll()` socket) oppure porting prototipo GUI.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

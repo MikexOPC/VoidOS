@@ -892,3 +892,11 @@ bridge_protocol_rust = executable(
     override_options: ['b_sanitize=none'],
 )
 test('bridge_protocol_rust', bridge_protocol_rust)
+
+uefi_boot_verify_rust = executable(
+    'uefi_boot_verify_rust',
+    repo / 'arch/x86/boot/uefi/storage/rust/boot_verify.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('uefi_boot_verify_rust', uefi_boot_verify_rust)

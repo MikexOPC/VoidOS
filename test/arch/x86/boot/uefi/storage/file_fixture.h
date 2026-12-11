@@ -52,9 +52,14 @@ static EFI_STATUS EFIAPI open_file(EFI_FILE_PREFIX *self, EFI_FILE_PREFIX **resu
     UINTN i;
     if (self != &root || mode != 1 || attributes != 0)
         return EFI_INVALID_PARAMETER;
-    if (path[10] == 'b') {
+    if (path[10] == 'b' && path[14] == '-') {
         *result = &probe;
         return EFI_SUCCESS;
+    }
+    if ((path[10] == 'b' && path[14] == '.')
+        || (path[10] == 'k' && path[17] == 's')
+    ) {
+        return EFI_NOT_FOUND;
     }
     for (i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
         if (path[i] != expected[i])

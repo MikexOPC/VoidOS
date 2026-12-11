@@ -4,10 +4,16 @@
 #include "handoff/segments.h"
 #include "kernel_buffer.h"
 
+extern UINT32 boot_sha256_compute(const UINT8 *data, UINT64 len, UINT8 *out_digest);
+extern UINT32 boot_sha256_verify_manifest(const UINT8 *computed_digest, const UINT8 *manifest, UINT64 manifest_len);
+extern UINT32 boot_cfg_parse(const UINT8 *cfg, UINT64 cfg_len, UINT16 *profile_out, UINT16 *max_weight_out);
+
 static EFI_GUID file_info_guid = {
     0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}
 };
 static CHAR16 kernel_path[] = L"\\EFI\\BOOT\\kernel.elf";
+static CHAR16 manifest_path[] = L"\\EFI\\BOOT\\kernel.sha256";
+static CHAR16 boot_cfg_path[] = L"\\EFI\\BOOT\\boot.cfg";
 
 typedef struct {
     UINT64 Size;
@@ -131,6 +137,10 @@ EFI_STATUS boot_load_kernel(EFI_HANDLE image, EFI_SYSTEM_TABLE *table, KERNEL_FI
     status = read_kernel(file, (UINT8 *)kernel->FileBuffer, size);
     if (status != EFI_SUCCESS)
         goto cleanup;
+    if (!boot_sha256_compute((const UINT8 *)kernel->FileBuffer, (UINT64)size, report->Sha256)) {
+        status = EFI_LOAD_ERROR;
+        goto cleanup;
+    }
     report->Validation = elf_validate((const UINT8 *)kernel->FileBuffer, size, &report->Plan);
     if (report->Validation != ELF_VALID) {
         status = EFI_LOAD_ERROR;
@@ -187,4 +197,131 @@ EFI_STATUS boot_validate_kernel(EFI_HANDLE image, EFI_SYSTEM_TABLE *table, KERNE
         report->Plan.SegmentCount = 0;
     }
     return status;
+}
+
+// ====== read_small_esp_file_private ======
+
+static EFI_STATUS read_small_esp_file_private(
+    EFI_HANDLE image,
+    EFI_SYSTEM_TABLE *table,
+    CHAR16 *path,
+    UINT8 *buffer,
+    UINTN capacity,
+    UINTN *length_out
+)
+{
+    EFI_FILE_PREFIX *root = 0;
+    EFI_FILE_PREFIX *file = 0;
+    EFI_STATUS status, close_status;
+    UINTN used = 0;
+
+    if (!length_out || !buffer || !capacity) {
+        return EFI_INVALID_PARAMETER;
+    }
+    *length_out = 0;
+    status = boot_open_volume(image, table, &root);
+    if (status != EFI_SUCCESS) {
+        return status;
+    }
+    if (!root->Open) {
+        (void)root->Close(root);
+        return EFI_UNSUPPORTED;
+    }
+    status = root->Open(root, &file, path, 1, 0);
+    if (status != EFI_SUCCESS) {
+        (void)root->Close(root);
+        return status;
+    }
+    if (!file || !file->Read || !file->Close) {
+        if (file && file->Close) {
+            (void)file->Close(file);
+        }
+        (void)root->Close(root);
+        return EFI_UNSUPPORTED;
+    }
+    while (used < capacity) {
+        UINTN count = capacity - used;
+        status = file->Read(file, &count, buffer + used);
+        if (status != EFI_SUCCESS) {
+            break;
+        }
+        if (count > capacity - used) {
+            status = EFI_DEVICE_ERROR;
+            break;
+        }
+        if (count == 0) {
+            break;
+        }
+        used += count;
+    }
+    close_status = file->Close(file);
+    if (status == EFI_SUCCESS) {
+        status = close_status;
+    }
+    close_status = root->Close(root);
+    if (status == EFI_SUCCESS) {
+        status = close_status;
+    }
+    if (status == EFI_SUCCESS) {
+        *length_out = used;
+    }
+    return status;
+}
+
+// ====== boot_verify_kernel_manifest ======
+
+EFI_STATUS boot_verify_kernel_manifest(EFI_HANDLE image, EFI_SYSTEM_TABLE *table, const UINT8 computed_sha256[32])
+{
+    UINT8 manifest[256];
+    UINTN len = 0;
+    EFI_STATUS status;
+    if (!image || !table || !computed_sha256) {
+        return EFI_INVALID_PARAMETER;
+    }
+    status = read_small_esp_file_private(image, table, manifest_path, manifest, sizeof(manifest), &len);
+    if (status == EFI_NOT_FOUND) {
+        return boot_log(table->ConOut, BOOT_WARN, L"KERNEL_SHA256_ABSENT");
+    }
+    if (status != EFI_SUCCESS) {
+        (void)boot_log(table->ConOut, BOOT_FAIL, L"KERNEL_SHA256_READ_FAILED");
+        return status;
+    }
+    if (!boot_sha256_verify_manifest(computed_sha256, manifest, (UINT64)len)) {
+        (void)boot_log(table->ConOut, BOOT_FAIL, L"KERNEL_SHA256_MISMATCH");
+        return EFI_LOAD_ERROR;
+    }
+    return boot_log(table->ConOut, BOOT_OK, L"KERNEL_SHA256_VERIFIED");
+}
+
+// ====== boot_read_config ======
+
+EFI_STATUS boot_read_config(EFI_HANDLE image, EFI_SYSTEM_TABLE *table, UINT16 *profile_out, UINT16 *max_weight_out)
+{
+    UINT8 cfg[1024];
+    UINTN len = 0;
+    EFI_STATUS status;
+    if (!image || !table || !profile_out || !max_weight_out) {
+        return EFI_INVALID_PARAMETER;
+    }
+    *profile_out = 1U;
+    *max_weight_out = 4U;
+    status = read_small_esp_file_private(image, table, boot_cfg_path, cfg, sizeof(cfg), &len);
+    if (status == EFI_NOT_FOUND) {
+        return boot_log(table->ConOut, BOOT_INFO, L"BOOT_CFG_DEFAULT_ORDINARY");
+    }
+    if (status != EFI_SUCCESS) {
+        *profile_out = 2U;
+        *max_weight_out = 2U;
+        return boot_log(table->ConOut, BOOT_WARN, L"BOOT_CFG_CORRUPT_SAFE_FALLBACK");
+    }
+    if (!boot_cfg_parse(cfg, (UINT64)len, profile_out, max_weight_out)) {
+        *profile_out = 2U;
+        *max_weight_out = 2U;
+        return boot_log(table->ConOut, BOOT_WARN, L"BOOT_CFG_CORRUPT_SAFE_FALLBACK");
+    }
+    return boot_log(
+        table->ConOut,
+        BOOT_OK,
+        (*profile_out == 2U) ? L"BOOT_CFG_SAFE_MODE" : L"BOOT_CFG_ORDINARY_MODE"
+    );
 }

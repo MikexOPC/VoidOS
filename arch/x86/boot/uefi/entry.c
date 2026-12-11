@@ -113,6 +113,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
             L"preparazione kernel fallita." : L"validazione kernel fallita.");
         goto cleanup_kernel;
     }
+    status = boot_verify_kernel_manifest(image, system_table, kernel.Sha256);
+    if (status != EFI_SUCCESS) {
+        goto cleanup_kernel;
+    }
     status = boot_log(system_table->ConOut, BOOT_OK, L"ELF64 verificato; buffer e file rilasciati.");
     if (status != EFI_SUCCESS)
         goto cleanup_kernel;
@@ -285,7 +289,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
     if (status != EFI_SUCCESS) goto cleanup_kernel;
     {
         BOOT_START_INFO *start_info = (BOOT_START_INFO *)(UINTN)start_page.PhysicalBase;
-        lifecycle_handoff_init(&start_info->Lifecycle, LIFECYCLE_PROFILE_ORDINARY, 4U, 0U);
+        UINT16 lc_profile = LIFECYCLE_PROFILE_ORDINARY;
+        UINT16 lc_max_weight = 4U;
+        status = boot_read_config(image, system_table, &lc_profile, &lc_max_weight);
+        if (status != EFI_SUCCESS) goto cleanup_kernel;
+        lifecycle_handoff_init(&start_info->Lifecycle, lc_profile, lc_max_weight, 0U);
         if (!lifecycle_handoff_is_valid(&start_info->Lifecycle)) {
             status = EFI_INVALID_PARAMETER;
             goto cleanup_kernel;
