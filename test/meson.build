@@ -866,3 +866,12 @@ userspace_libc_stl_host = executable(
     cpp_args: ['/std:c++17'],
 )
 test('userspace_libc_stl_host', userspace_libc_stl_host, env: runtime)
+
+userspace_libc_unwind_host = executable(
+    'userspace_libc_unwind_host',
+    'userspace/libc/unwind_test.cpp',
+    repo / 'userspace/libc/unwind_dwarf.cpp',
+    include_directories: inc,
+    cpp_args: ['/std:c++17', '-DVOIDC_UNWIND_HOST_TEST=1'],
+)
+test('userspace_libc_unwind_host', userspace_libc_unwind_host, env: runtime)
