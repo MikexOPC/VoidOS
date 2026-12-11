@@ -725,6 +725,15 @@ userspace_libc_malloc_host = executable(
 )
 test('userspace_libc_malloc_host', userspace_libc_malloc_host, env: runtime)
 
+userspace_libc_stdio_host = executable(
+    'userspace_libc_stdio_host',
+    'userspace/libc/stdio_test.c',
+    repo / 'userspace/libc/stdio.c',
+    c_args: ['/DVOIDC_HOST_TEST'],
+    include_directories: inc,
+)
+test('userspace_libc_stdio_host', userspace_libc_stdio_host, env: runtime)
+
 # ====== integrity (boot check + background monitor + Rust security policy) ======
 
 integrity_policy_rust = executable(

@@ -3,16 +3,31 @@
 
 #include <stdint.h>
 
-#define SYS_EXIT        0UL
-#define SYS_WRITE       1UL
-#define SYS_YIELD       2UL
-#define SYS_OPEN        6UL
-#define SYS_READ        7UL
-#define SYS_WRITE_FILE  8UL
-#define SYS_CLOSE       9UL
-#define SYS_MMAP        44UL
-#define SYS_MUNMAP      45UL
-#define SYS_MPROTECT    46UL
+#define SYS_EXIT           0UL
+#define SYS_WRITE          1UL
+#define SYS_YIELD          2UL
+#define SYS_OPEN           6UL
+#define SYS_READ           7UL
+#define SYS_WRITE_FILE     8UL
+#define SYS_CLOSE          9UL
+#define SYS_UNLINK         10UL
+#define SYS_LIST_DIR       13UL
+#define SYS_SYNC           14UL
+#define SYS_DISPLAY_INFO   16UL
+#define SYS_INPUT_POLL     19UL
+#define SYS_SHM_CREATE     20UL
+#define SYS_SHM_MAP        21UL
+#define SYS_SHM_UNMAP      22UL
+#define SYS_SHM_PUBLISH    23UL
+#define SYS_SHM_VIEW       24UL
+#define SYS_GUI_WAIT       27UL
+#define SYS_SYS_INFO       28UL
+#define SYS_MKDIR          37UL
+#define SYS_RMDIR          38UL
+#define SYS_RENAME         39UL
+#define SYS_MMAP           44UL
+#define SYS_MUNMAP         45UL
+#define SYS_MPROTECT       46UL
 
 #ifdef __cplusplus
 extern "C" {

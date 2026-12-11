@@ -1,13 +1,19 @@
+#include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <voidos/syscall.h>
 
 #define VOIDC_MAX_ATEXIT 32U
+
+int errno = 0;
 
 static void (*atexit_handlers[VOIDC_MAX_ATEXIT])(void);
 static size_t atexit_count = 0U;
@@ -102,10 +108,111 @@ ssize_t write(int fd, const void *buf, size_t count) {
 
 int close(int fd) {
     if (fd < 0) {
+        errno = EBADF;
         return -1;
     }
     int64_t res = void_syscall(SYS_CLOSE, (uint64_t)(uint32_t)fd, 0UL, 0UL);
-    return (res < 0) ? -1 : 0;
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== unlink ======
+
+int unlink(const char *path) {
+    if (!path) {
+        errno = EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_UNLINK, (uint64_t)(uintptr_t)path, (uint64_t)strlen(path), 0UL);
+    if (res < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== mkdir ======
+
+int mkdir(const char *path, mode_t mode) {
+    (void)mode;
+    if (!path) {
+        errno = EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_MKDIR, (uint64_t)(uintptr_t)path, (uint64_t)strlen(path), 0UL);
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== rmdir ======
+
+int rmdir(const char *path) {
+    if (!path) {
+        errno = EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_RMDIR, (uint64_t)(uintptr_t)path, (uint64_t)strlen(path), 0UL);
+    if (res < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== rename ======
+
+int rename(const char *old_path, const char *new_path) {
+    if (!old_path
+        || !new_path
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct {
+        uint64_t OldPtr;
+        uint64_t OldLen;
+        uint64_t NewPtr;
+        uint64_t NewLen;
+    } args = {
+        .OldPtr = (uint64_t)(uintptr_t)old_path,
+        .OldLen = (uint64_t)strlen(old_path),
+        .NewPtr = (uint64_t)(uintptr_t)new_path,
+        .NewLen = (uint64_t)strlen(new_path),
+    };
+    int64_t res = void_syscall(SYS_RENAME, (uint64_t)(uintptr_t)&args, 0UL, 0UL);
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== clock_gettime ======
+
+int clock_gettime(clockid_t clk_id, struct timespec *tp) {
+    if (!tp
+        || (clk_id != CLOCK_MONOTONIC && clk_id != CLOCK_REALTIME)
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t sys_info_words[8] = {0};
+    int64_t res = void_syscall(SYS_SYS_INFO, (uint64_t)(uintptr_t)sys_info_words, 0UL, 0UL);
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    // X86_SYS_INFO layout: [4] = UptimeMs.
+    uint64_t uptime_ms = sys_info_words[4];
+    tp->tv_sec = (time_t)(uptime_ms / 1000ULL);
+    tp->tv_nsec = (int64_t)((uptime_ms % 1000ULL) * 1000000ULL);
+    return 0;
 }
 
 // ====== sched_yield ======

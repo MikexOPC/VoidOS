@@ -17,6 +17,8 @@ extern "C" {
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
+int unlink(const char *path);
+int rmdir(const char *path);
 void _exit(int status) __attribute__((noreturn));
 int sched_yield(void);
 
