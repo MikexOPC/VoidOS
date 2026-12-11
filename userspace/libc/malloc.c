@@ -9,6 +9,7 @@ extern int voidc_host_munmap(void *addr, size_t length);
 #define VOIDC_REALLOC_FN  voidc_realloc
 #define VOIDC_FREE_FN     voidc_free
 #else
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,6 +19,13 @@ extern int voidc_host_munmap(void *addr, size_t length);
 #define VOIDC_CALLOC_FN   calloc
 #define VOIDC_REALLOC_FN  realloc
 #define VOIDC_FREE_FN     free
+#define VOIDC_HEAP_LOCK()   pthread_mutex_lock(&heap_mutex)
+#define VOIDC_HEAP_UNLOCK() pthread_mutex_unlock(&heap_mutex)
+#endif
+
+#ifdef VOIDC_HOST_TEST
+#define VOIDC_HEAP_LOCK()   ((void)0)
+#define VOIDC_HEAP_UNLOCK() ((void)0)
 #endif
 
 #define VOIDC_ALIGN          16U
@@ -40,6 +48,9 @@ typedef struct VOIDC_BLOCK {
 _Static_assert((sizeof(VOIDC_BLOCK) % VOIDC_ALIGN) == 0U, "VOIDC_BLOCK 16-byte aligned");
 
 static VOIDC_BLOCK *heap_head = NULL;
+#ifndef VOIDC_HOST_TEST
+static pthread_mutex_t heap_mutex = PTHREAD_MUTEX_INITIALIZER;
+#endif
 
 // ====== align_up_private ======
 
@@ -208,6 +219,7 @@ void *VOIDC_MALLOC_FN(size_t size) {
         return (void *)(blk + 1);
     }
 
+    VOIDC_HEAP_LOCK();
     for (VOIDC_BLOCK *cur = heap_head; cur; cur = cur->Next) {
         if (cur->IsFree
             && cur->Magic == VOIDC_MAGIC_FREE
@@ -216,17 +228,20 @@ void *VOIDC_MALLOC_FN(size_t size) {
             split_block_private(cur, aligned);
             cur->IsFree = 0U;
             cur->Magic = VOIDC_MAGIC_LIVE;
+            VOIDC_HEAP_UNLOCK();
             return (void *)(cur + 1);
         }
     }
 
     VOIDC_BLOCK *slab = add_slab_private();
     if (!slab) {
+        VOIDC_HEAP_UNLOCK();
         return NULL;
     }
     split_block_private(slab, aligned);
     slab->IsFree = 0U;
     slab->Magic = VOIDC_MAGIC_LIVE;
+    VOIDC_HEAP_UNLOCK();
     return (void *)(slab + 1);
 }
 
@@ -266,10 +281,12 @@ void VOIDC_FREE_FN(void *ptr) {
         os_unmap_private(blk, total);
         return;
     }
+    VOIDC_HEAP_LOCK();
     blk->IsFree = 1U;
     blk->Magic = VOIDC_MAGIC_FREE;
     blk = coalesce_adjacent_private(blk);
     release_extra_empty_slab_private(blk);
+    VOIDC_HEAP_UNLOCK();
 }
 
 // ====== realloc ======

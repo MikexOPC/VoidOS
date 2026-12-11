@@ -7,6 +7,12 @@
 #include <unistd.h>
 #include <voidos/syscall.h>
 
+#ifndef __ATOMIC_RELAXED
+#define __ATOMIC_RELAXED 0
+#define __ATOMIC_ACQUIRE 2
+#define __ATOMIC_RELEASE 3
+#endif
+
 #define PTHREAD_STACK_BYTES  65536U
 #define PTHREAD_MAX_SLOTS    16U
 
