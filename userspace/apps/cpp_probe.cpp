@@ -641,11 +641,58 @@ extern "C" int main() {
     (void)close(wpipe[0]);
     (void)close(wpipe[1]);
 
-    char msg[96];
+    // 16. Verify lseek (SET/CUR/END), fstat, dup, and fcntl(O_NONBLOCK) on open VFS FD.
+    int sfd = open("/HELLO.TXT", O_RDONLY);
+    if (sfd <= 0) {
+        write_str("CPP17_FAIL_SEEK_OPEN\n");
+        return 51;
+    }
+    struct stat fst = {};
+    if (fstat(sfd, &fst) != 0
+        || !S_ISREG(fst.st_mode)
+        || fst.st_size != 21ULL
+    ) {
+        (void)close(sfd);
+        write_str("CPP17_FAIL_FSTAT\n");
+        return 52;
+    }
+    if (lseek(sfd, 0, SEEK_END) != 21
+        || lseek(sfd, -4, SEEK_CUR) != 17
+        || lseek(sfd, 0, SEEK_SET) != 0
+    ) {
+        (void)close(sfd);
+        write_str("CPP17_FAIL_LSEEK\n");
+        return 53;
+    }
+    if (fcntl(sfd, F_SETFL, O_NONBLOCK) != 0
+        || (fcntl(sfd, F_GETFL) & O_NONBLOCK) == 0
+    ) {
+        (void)close(sfd);
+        write_str("CPP17_FAIL_FCNTL\n");
+        return 54;
+    }
+    int dup_fd = dup(sfd);
+    char dbuf[8] = {};
+    if (dup_fd <= 0
+        || dup_fd == sfd
+        || read(dup_fd, dbuf, 4U) != 4
+        || dbuf[0] != 'V'
+    ) {
+        if (dup_fd > 0) {
+            (void)close(dup_fd);
+        }
+        (void)close(sfd);
+        write_str("CPP17_FAIL_DUP\n");
+        return 55;
+    }
+    (void)close(dup_fd);
+    (void)close(sfd);
+
+    char msg[112];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

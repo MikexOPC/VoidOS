@@ -36,6 +36,17 @@
 #define KERNEL_VFS_O_RDWR          2U
 #define KERNEL_VFS_O_CREAT         (1U << 8)
 #define KERNEL_VFS_O_TRUNC         (1U << 9)
+#define KERNEL_VFS_O_NONBLOCK      (1U << 11)
+
+#define KERNEL_VFS_SEEK_SET        0U
+#define KERNEL_VFS_SEEK_CUR        1U
+#define KERNEL_VFS_SEEK_END        2U
+
+#define KERNEL_VFS_F_DUPFD         0U
+#define KERNEL_VFS_F_GETFD         1U
+#define KERNEL_VFS_F_SETFD         2U
+#define KERNEL_VFS_F_GETFL         3U
+#define KERNEL_VFS_F_SETFL         4U
 
 typedef struct {
     uint64_t  PartitionLba;
@@ -235,6 +246,35 @@ int  kernel_vfs_write(
     uint32_t *bytes_written_out
 );
 int  kernel_vfs_close(KERNEL_VFS *vfs, uint64_t owner_pid, uint32_t fd);
+int  kernel_vfs_lseek(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    int64_t offset,
+    uint32_t whence,
+    uint64_t *pos_out
+);
+int  kernel_vfs_fstat(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    KERNEL_VFS_STAT *out
+);
+int  kernel_vfs_dup(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t old_fd,
+    uint32_t max_open_files,
+    uint32_t *new_fd_out
+);
+int  kernel_vfs_fcntl(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    uint32_t cmd,
+    uint32_t arg,
+    uint32_t *result_out
+);
 void kernel_vfs_close_owned(KERNEL_VFS *vfs, uint64_t owner_pid);
 uint32_t kernel_vfs_count_owned(KERNEL_VFS *vfs, uint64_t owner_pid);
 

@@ -1035,6 +1035,129 @@ static BOOT_U64 sys_stat(
     return 0ULL;
 }
 
+// ====== sys_lseek ======
+
+static BOOT_U64 sys_lseek(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 offset_raw, BOOT_U64 whence) {
+    KERNEL_VFS *vfs = kernel_vfs();
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    if (!vfs
+        || !owner
+    ) {
+        return RESULT_UNKNOWN;
+    }
+    uint64_t pos = 0ULL;
+    if (kernel_vfs_lseek(vfs, owner, (uint32_t)fd, (int64_t)offset_raw, (uint32_t)whence, &pos) != KERNEL_STORAGE_OK) {
+        return RESULT_UNKNOWN;
+    }
+    return (BOOT_U64)pos;
+}
+
+// ====== sys_fstat ======
+
+static BOOT_U64 sys_fstat(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 stat_ptr) {
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    if (!owner
+        || !stat_ptr
+        || x86_process_copy_range(stat_ptr, sizeof(X86_STAT)) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+    X86_STAT out = {0};
+    if (kernel_pipe_is_fd((uint32_t)fd)) {
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        if (kernel_pipe_poll(pipes, owner, (uint32_t)fd, 0) == KERNEL_POLLNVAL) {
+            return RESULT_UNKNOWN;
+        }
+        out.Size = 0ULL;
+        out.Mode = 0010000U | 0600U;
+        out.Nlink = 1U;
+        out.Ino = (BOOT_U64)fd;
+    } else {
+        KERNEL_VFS *vfs = kernel_vfs();
+        KERNEL_VFS_STAT st = {0};
+        if (!vfs
+            || kernel_vfs_fstat(vfs, owner, (uint32_t)fd, &st) != KERNEL_STORAGE_OK
+        ) {
+            return RESULT_UNKNOWN;
+        }
+        out.Size = st.Size;
+        out.Mode = st.IsDirectory ? (0040000U | 0755U) : (0100000U | 0644U);
+        out.Nlink = 1U;
+        out.Ino = st.FirstCluster;
+    }
+    if (x86_process_copy_user(cpu, (void *)(uintptr_t)stat_ptr, &out, stat_ptr, sizeof(out), 1ULL)) {
+        return RESULT_RANGE;
+    }
+    return 0ULL;
+}
+
+// ====== sys_dup ======
+
+static BOOT_U64 sys_dup(X86_PROCESS_CPU *cpu, BOOT_U64 old_fd, BOOT_U64 target_fd) {
+    KERNEL_VFS *vfs = kernel_vfs();
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    if (!vfs
+        || !owner
+    ) {
+        return RESULT_UNKNOWN;
+    }
+    if (target_fd != 0ULL && target_fd == old_fd) {
+        return old_fd;
+    }
+    uint32_t max_open = KERNEL_PROCESS_DEFAULT_OPEN_FILES;
+    if (cpu->Table) {
+        KERNEL_PROCESS_BUDGET budget = {0};
+        if (kernel_process_get_budget(cpu->Table, cpu->Pid, &budget)) {
+            max_open = budget.MaxOpenFiles;
+        }
+    }
+    uint32_t new_fd = 0U;
+    int rc = kernel_vfs_dup(vfs, owner, (uint32_t)old_fd, max_open, &new_fd);
+    if (rc == KERNEL_STORAGE_ERR_NOMEM) {
+        return RESULT_QUOTA;
+    }
+    if (rc != KERNEL_STORAGE_OK) {
+        return RESULT_UNKNOWN;
+    }
+    return (BOOT_U64)new_fd;
+}
+
+// ====== sys_fcntl ======
+
+static BOOT_U64 sys_fcntl(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 cmd, BOOT_U64 arg) {
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    if (!owner) {
+        return RESULT_UNKNOWN;
+    }
+    if (kernel_pipe_is_fd((uint32_t)fd)) {
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        if (kernel_pipe_poll(pipes, owner, (uint32_t)fd, 0) == KERNEL_POLLNVAL) {
+            return RESULT_UNKNOWN;
+        }
+        if (cmd == KERNEL_VFS_F_GETFL) {
+            return (BOOT_U64)KERNEL_VFS_O_NONBLOCK;
+        }
+        if (cmd == KERNEL_VFS_F_SETFL
+            || cmd == KERNEL_VFS_F_GETFD
+            || cmd == KERNEL_VFS_F_SETFD
+        ) {
+            return 0ULL;
+        }
+        return RESULT_UNKNOWN;
+    }
+    if (cmd == KERNEL_VFS_F_DUPFD) {
+        return sys_dup(cpu, fd, 0ULL);
+    }
+    KERNEL_VFS *vfs = kernel_vfs();
+    uint32_t res = 0U;
+    if (!vfs
+        || kernel_vfs_fcntl(vfs, owner, (uint32_t)fd, (uint32_t)cmd, (uint32_t)arg, &res) != KERNEL_STORAGE_OK
+    ) {
+        return RESULT_UNKNOWN;
+    }
+    return (BOOT_U64)res;
+}
+
 // ====== sys_getpid ======
 
 static BOOT_U64 sys_getpid(X86_PROCESS_CPU *cpu) {
@@ -1345,6 +1468,18 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_CLOCK_REALTIME) {
         GPR(frame, GPR_RAX) = x86_gui_realtime_now_ms();
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_LSEEK) {
+        GPR(frame, GPR_RAX) = sys_lseek(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_FSTAT) {
+        GPR(frame, GPR_RAX) = sys_fstat(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_DUP) {
+        GPR(frame, GPR_RAX) = sys_dup(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_FCNTL) {
+        GPR(frame, GPR_RAX) = sys_fcntl(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_THREAD_CREATE) {
         ++cpu->SyscallNoSuspend;

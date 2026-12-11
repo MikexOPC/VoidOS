@@ -311,3 +311,233 @@ uint32_t kernel_vfs_count_owned(KERNEL_VFS *vfs, uint64_t owner_pid) {
     vfs_leave_private(&access);
     return count;
 }
+
+// ====== kernel_vfs_lseek ======
+
+int kernel_vfs_lseek(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    int64_t offset,
+    uint32_t whence,
+    uint64_t *pos_out
+) {
+    if (!vfs
+        || !fd
+        || !pos_out
+    ) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    char path_copy[KERNEL_VFS_PATH_CAPACITY];
+    uint32_t cur_pos = 0U;
+
+    VFS_ACCESS access;
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    uint32_t slot = fd - 1U;
+    if (slot >= vfs->OpenCapacity
+        || !vfs->OpenFiles[slot].InUse
+        || vfs->OpenFiles[slot].OwnerPid != owner_pid
+    ) {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    cur_pos = vfs->OpenFiles[slot].Position;
+    vfs_copy_bytes_private(path_copy, vfs->OpenFiles[slot].Path, KERNEL_VFS_PATH_CAPACITY);
+    vfs_leave_private(&access);
+
+    int64_t base = 0LL;
+    if (whence == KERNEL_VFS_SEEK_SET) {
+        base = 0LL;
+    } else if (whence == KERNEL_VFS_SEEK_CUR) {
+        base = (int64_t)cur_pos;
+    } else if (whence == KERNEL_VFS_SEEK_END) {
+        KERNEL_VFS_STAT st = {0};
+        int sr = kernel_vfs_stat(vfs, path_copy, &st);
+        if (sr != KERNEL_STORAGE_OK) {
+            return sr;
+        }
+        base = (int64_t)st.Size;
+    } else {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    int64_t target = base + offset;
+    if (target < 0LL
+        || target > (int64_t)UINT32_MAX
+    ) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    if (slot >= vfs->OpenCapacity
+        || !vfs->OpenFiles[slot].InUse
+        || vfs->OpenFiles[slot].OwnerPid != owner_pid
+    ) {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    vfs->OpenFiles[slot].Position = (uint32_t)target;
+    *pos_out = (uint64_t)target;
+    vfs_leave_private(&access);
+    return KERNEL_STORAGE_OK;
+}
+
+// ====== kernel_vfs_fstat ======
+
+int kernel_vfs_fstat(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    KERNEL_VFS_STAT *out
+) {
+    if (!vfs
+        || !fd
+        || !out
+    ) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    char path_copy[KERNEL_VFS_PATH_CAPACITY];
+    VFS_ACCESS access;
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    uint32_t slot = fd - 1U;
+    if (slot >= vfs->OpenCapacity
+        || !vfs->OpenFiles[slot].InUse
+        || vfs->OpenFiles[slot].OwnerPid != owner_pid
+    ) {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    vfs_copy_bytes_private(path_copy, vfs->OpenFiles[slot].Path, KERNEL_VFS_PATH_CAPACITY);
+    vfs_leave_private(&access);
+
+    return kernel_vfs_stat(vfs, path_copy, out);
+}
+
+// ====== kernel_vfs_dup ======
+
+int kernel_vfs_dup(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t old_fd,
+    uint32_t max_open_files,
+    uint32_t *new_fd_out
+) {
+    if (!vfs
+        || !old_fd
+        || !new_fd_out
+    ) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    VFS_ACCESS access;
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    uint32_t old_slot = old_fd - 1U;
+    if (old_slot >= vfs->OpenCapacity
+        || !vfs->OpenFiles[old_slot].InUse
+        || vfs->OpenFiles[old_slot].OwnerPid != owner_pid
+    ) {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    if (max_open_files > 0U
+        && owner_pid != 0ULL
+    ) {
+        uint32_t owned = 0U;
+        for (uint32_t i = 0U; i < vfs->OpenCapacity; ++i) {
+            if (vfs->OpenFiles[i].InUse
+                && vfs->OpenFiles[i].OwnerPid == owner_pid
+            ) {
+                ++owned;
+            }
+        }
+        if (owned >= max_open_files) {
+            vfs_leave_private(&access);
+            return KERNEL_STORAGE_ERR_NOMEM;
+        }
+    }
+
+    uint32_t new_slot = UINT32_MAX;
+    for (uint32_t i = 0U; i < vfs->OpenCapacity; ++i) {
+        if (!vfs->OpenFiles[i].InUse) {
+            new_slot = i;
+            break;
+        }
+    }
+    if (new_slot == UINT32_MAX) {
+        uint32_t old_cap = vfs->OpenCapacity;
+        if (!grow_open_files_private(vfs)) {
+            vfs_leave_private(&access);
+            return KERNEL_STORAGE_ERR_NOMEM;
+        }
+        new_slot = old_cap;
+    }
+
+    vfs_copy_bytes_private(&vfs->OpenFiles[new_slot], &vfs->OpenFiles[old_slot], sizeof(KERNEL_VFS_OPEN_FILE));
+    ++vfs->OpenCount;
+    *new_fd_out = new_slot + 1U;
+    vfs_leave_private(&access);
+    return KERNEL_STORAGE_OK;
+}
+
+// ====== kernel_vfs_fcntl ======
+
+int kernel_vfs_fcntl(
+    KERNEL_VFS *vfs,
+    uint64_t owner_pid,
+    uint32_t fd,
+    uint32_t cmd,
+    uint32_t arg,
+    uint32_t *result_out
+) {
+    if (!vfs
+        || !fd
+        || !result_out
+    ) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    VFS_ACCESS access;
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    uint32_t slot = fd - 1U;
+    if (slot >= vfs->OpenCapacity
+        || !vfs->OpenFiles[slot].InUse
+        || vfs->OpenFiles[slot].OwnerPid != owner_pid
+    ) {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    if (cmd == KERNEL_VFS_F_GETFL) {
+        *result_out = vfs->OpenFiles[slot].Flags;
+    } else if (cmd == KERNEL_VFS_F_SETFL) {
+        uint32_t keep = vfs->OpenFiles[slot].Flags & ~KERNEL_VFS_O_NONBLOCK;
+        vfs->OpenFiles[slot].Flags = keep | (arg & KERNEL_VFS_O_NONBLOCK);
+        *result_out = 0U;
+    } else if (cmd == KERNEL_VFS_F_GETFD
+        || cmd == KERNEL_VFS_F_SETFD
+    ) {
+        *result_out = 0U;
+    } else {
+        vfs_leave_private(&access);
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+
+    vfs_leave_private(&access);
+    return KERNEL_STORAGE_OK;
+}

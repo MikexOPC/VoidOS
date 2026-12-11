@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -175,6 +176,93 @@ int stat(const char *path, struct stat *st) {
         return -1;
     }
     return 0;
+}
+
+// ====== fstat ======
+
+int fstat(int fd, struct stat *st) {
+    if (fd < 0
+        || !st
+    ) {
+        errno = (fd < 0) ? EBADF : EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_FSTAT, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)st, 0UL);
+    if (res < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return 0;
+}
+
+// ====== lseek ======
+
+off_t lseek(int fd, off_t offset, int whence) {
+    if (fd < 0) {
+        errno = EBADF;
+        return (off_t)-1;
+    }
+    int64_t res = void_syscall(SYS_LSEEK, (uint64_t)(uint32_t)fd, (uint64_t)offset, (uint64_t)(uint32_t)whence);
+    if (res < 0) {
+        errno = EINVAL;
+        return (off_t)-1;
+    }
+    return (off_t)res;
+}
+
+// ====== dup / dup2 ======
+
+int dup(int oldfd) {
+    if (oldfd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_DUP, (uint64_t)(uint32_t)oldfd, 0UL, 0UL);
+    if (res < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return (int)res;
+}
+
+int dup2(int oldfd, int newfd) {
+    if (oldfd < 0
+        || newfd < 0
+    ) {
+        errno = EBADF;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_DUP, (uint64_t)(uint32_t)oldfd, (uint64_t)(uint32_t)newfd, 0UL);
+    if (res < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return (int)res;
+}
+
+// ====== fcntl ======
+
+int fcntl(int fd, int cmd, ...) {
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    uint64_t arg = 0ULL;
+    if (cmd == F_SETFL
+        || cmd == F_SETFD
+        || cmd == F_DUPFD
+    ) {
+        va_list ap;
+        va_start(ap, cmd);
+        arg = (uint64_t)(uint32_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int64_t res = void_syscall(SYS_FCNTL, (uint64_t)(uint32_t)fd, (uint64_t)(uint32_t)cmd, arg);
+    if (res < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)res;
 }
 
 // ====== close ======

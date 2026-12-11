@@ -39,6 +39,10 @@
 #define SYS_GETPID         54UL
 #define SYS_SLEEP_MS       55UL
 #define SYS_CLOCK_REALTIME 56UL
+#define SYS_LSEEK          57UL
+#define SYS_FSTAT          58UL
+#define SYS_DUP            59UL
+#define SYS_FCNTL          60UL
 
 #ifdef __cplusplus
 extern "C" {
