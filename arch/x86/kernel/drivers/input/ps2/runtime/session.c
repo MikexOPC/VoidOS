@@ -28,6 +28,8 @@
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/kernel/process/gui.h"
+#include "arch/x86/configs/layout.h"
+#include "arch/x86/mm/window/access.h"
 #include "integrity/integrity.h"
 #include "manager/lifecycle/lifecycle.h"
 #include "kernel/vfs/vfs.h"
@@ -198,6 +200,48 @@ static int integrity_recover_bridge_private(void *ctx)
 }
 #endif
 
+// ====== x86_kernel_image_protect_ro_private ======
+
+// Intel SDM Vol. 3A §4.5 (4-level paging): clear PTE.R/W (bit 1) on kernel data pages; CR0.WP=1 enforces RO in Ring 0.
+// Intel SDM Vol. 3A §4.10.4.2: invlpg + paging generation bump via x86_invalidate_page for SMP coherence.
+static int x86_kernel_image_protect_ro_private(const void *base, uint64_t bytes)
+{
+    uint64_t addr = (uint64_t)(uintptr_t)base;
+    if (!addr
+        || (addr & 4095ULL) != 0ULL
+        || !bytes
+        || (bytes & 4095ULL) != 0ULL
+        || !X86_KERNEL_IMAGE_CONTAINS(addr, bytes)
+    ) {
+        return 0;
+    }
+    const uint64_t pte_present = 1ULL;
+    const uint64_t pte_write = 2ULL;
+    const uint64_t pte_user = 4ULL;
+    const uint64_t pte_nx = (1ULL << 63);
+    for (uint64_t off = 0ULL; off < bytes; off += 4096ULL) {
+        uint64_t va = addr + off;
+        uint32_t pml4_i = (uint32_t)((va >> 39) & 511ULL);
+        uint32_t pdpt_i = (uint32_t)((va >> 30) & 511ULL);
+        uint32_t pd_i = (uint32_t)((va >> 21) & 511ULL);
+        uint32_t pt_i = (uint32_t)((va >> 12) & 511ULL);
+        volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
+            X86_LAYOUT_RECURSIVE_SLOT, pml4_i, pdpt_i, pd_i);
+        uint64_t pte = pt[pt_i];
+        if ((pte & (pte_present | pte_write | pte_nx)) != (pte_present | pte_write | pte_nx)
+            || (pte & pte_user) != 0ULL
+        ) {
+            return 0;
+        }
+        pt[pt_i] = pte & ~pte_write;
+        x86_invalidate_page(va);
+        if ((pt[pt_i] & pte_write) != 0ULL) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // ====== integrity_boot_setup_private ======
 
 static int integrity_boot_setup_private(void)
@@ -223,7 +267,10 @@ static int integrity_boot_setup_private(void)
             integrity_check_bridge_private, integrity_recover_bridge_private, NULL, NULL) != INTEGRITY_OK)
         return 0;
 #endif
+    integrity_set_protect_ro(x86_kernel_image_protect_ro_private);
     integrity_seal();
+    if (!integrity_is_ro_protected())
+        return 0;
     if (!integrity_run_boot_checks(x86_gui_uptime_now_ms()))
         return 0;
     return kernel_log(0, "KERNEL_INTEGRITY_BOOT_OK");
@@ -453,8 +500,12 @@ static int lifecycle_boot_run_private(const X86_WATCHDOG_ENV *env,
         if (lifecycle_register(&nodes[i]) != LIFECYCLE_OK)
             return 0;
     }
-    if (lifecycle_seal() != LIFECYCLE_OK)
+    lifecycle_set_protect_ro(x86_kernel_image_protect_ro_private);
+    if (lifecycle_seal() != LIFECYCLE_OK
+        || !lifecycle_is_ro_protected()
+    ) {
         return 0;
+    }
     if (lifecycle_run_startup(lc_clock_ms_private, NULL) != LIFECYCLE_OK)
         return 0;
     return kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK");

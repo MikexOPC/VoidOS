@@ -78,8 +78,12 @@ uint32_t integrity_policy_action_allowed(
     uint64_t last_recover_ms
 );
 
+typedef int (*INTEGRITY_PROTECT_RO_FN)(const void *base, uint64_t bytes);
+
 int  integrity_init(void);
 int  integrity_set_canary(uint64_t canary);
+void integrity_set_protect_ro(INTEGRITY_PROTECT_RO_FN fn);
+int  integrity_is_ro_protected(void);
 int  integrity_register(
     const char *name,
     uint32_t phase_mask,

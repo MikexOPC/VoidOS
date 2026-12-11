@@ -102,8 +102,12 @@ void lifecycle_handoff_init(LIFECYCLE_BOOT_HANDOFF *out,
                             uint32_t loader_boot_ms);
 int lifecycle_handoff_is_valid(const LIFECYCLE_BOOT_HANDOFF *in);
 
+typedef int (*LIFECYCLE_PROTECT_RO_FN)(const void *base, uint64_t bytes);
+
 int lifecycle_init(const LIFECYCLE_BOOT_HANDOFF *handoff);
 int lifecycle_set_canary(uint64_t canary);
+void lifecycle_set_protect_ro(LIFECYCLE_PROTECT_RO_FN fn);
+int lifecycle_is_ro_protected(void);
 int lifecycle_register(const LIFECYCLE_NODE_DESC *desc);
 int lifecycle_seal(void);
 int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
