@@ -147,6 +147,40 @@ if get_option('profile') == 'ordinary'
         ],
         build_by_default: true,
     )
+
+    cpp_probe = custom_target(
+        'user-cpp-probe.elf',
+        output: 'user-cpp-probe.elf',
+        input: files(
+            repo / 'userspace/libc/crt0.S',
+            repo / 'userspace/libc/syscall.c',
+            repo / 'userspace/libc/string.c',
+            repo / 'userspace/libc/malloc.c',
+            repo / 'userspace/libc/cxx_runtime.cpp',
+            repo / 'userspace/libc/link-cpp.ld',
+            repo / 'userspace/apps/cpp_probe.cpp',
+        ),
+        command: [
+            'powershell', '-NoProfile', '-Command',
+            '$cc = (Get-Command clang -ErrorAction SilentlyContinue).Source; '
+            + 'if (!$cc -and (Test-Path "C:\\msys64\\ucrt64\\bin\\clang.exe")) { $cc = "C:\\msys64\\ucrt64\\bin\\clang.exe" }; '
+            + 'if (!$cc -and (Test-Path "C:\\Program Files\\LLVM\\bin\\clang.exe")) { $cc = "C:\\Program Files\\LLVM\\bin\\clang.exe" }; '
+            + 'if (!$cc) { throw "clang not found" }; '
+            + '$cxx = Join-Path (Split-Path $cc) "clang++.exe"; '
+            + '$tmp = Join-Path \'' + out + '\' "voidc-obj"; New-Item -ItemType Directory -Force -Path $tmp | Out-Null; '
+            + '$inc = \'' + (repo / 'userspace/libc/include') + '\'; '
+            + '$cf = @("--target=x86_64-unknown-none-elf","-ffreestanding","-fno-builtin","-fPIC","-O2","-Wall","-Wextra","-Werror","-I$inc"); '
+            + '$xf = $cf + @("-std=c++17","-fno-exceptions","-fno-rtti"); '
+            + '& $cc @cf -c \'' + (repo / 'userspace/libc/crt0.S') + '\' -o "$tmp\\crt0.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/syscall.c') + '\' -o "$tmp\\syscall.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/string.c') + '\' -o "$tmp\\string.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/malloc.c') + '\' -o "$tmp\\malloc.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cxx @xf -c \'' + (repo / 'userspace/libc/cxx_runtime.cpp') + '\' -o "$tmp\\cxx_runtime.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cxx @xf -c \'' + (repo / 'userspace/apps/cpp_probe.cpp') + '\' -o "$tmp\\cpp_probe.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
+            + '& $cxx --target=x86_64-unknown-none-elf -fuse-ld=lld -nostdlib "-Wl,-pie,--no-dynamic-linker,-T,' + (repo / 'userspace/libc/link-cpp.ld') + ',-z,max-page-size=4096,--build-id=none,--no-gc-sections" "$tmp\\crt0.o" "$tmp\\syscall.o" "$tmp\\string.o" "$tmp\\malloc.o" "$tmp\\cxx_runtime.o" "$tmp\\cpp_probe.o" -o \'' + (out / 'user-cpp-probe.elf') + '\'; exit $LASTEXITCODE',
+        ],
+        build_by_default: true,
+    )
 endif
 
 test('plan_parity', find_program(tool), args: ['parity', context], depends: elf, timeout: 60)

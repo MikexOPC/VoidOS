@@ -208,6 +208,7 @@ BOOT_U64 x86_process_sys_mmap(X86_PROCESS_CPU *cpu, BOOT_U64 hint, BOOT_U64 leng
 
     state->Table.Regions[vma_idx].BackingId = backing.Id;
     state->Table.Regions[vma_idx].BackingBase = backing.Base;
+    state->Table.Regions[vma_idx].BackingOwner = backing.Owner;
     mmap_flush_user_tlb_private(cpu);
     return addr;
 
@@ -302,6 +303,7 @@ BOOT_U64 x86_process_sys_munmap(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 le
         .Id    = removed.BackingId,
         .Base  = removed.BackingBase,
         .Pages = removed.Pages,
+        .Owner = removed.BackingOwner,
     };
     BOOT_U64 saved_if = ks_irq_save();
     mmap_unmap_pages_private(state, removed.Start, removed.Pages);
@@ -332,6 +334,7 @@ void x86_process_mmap_release(X86_PROCESS_SLOT *slot) {
                 .Id    = r->BackingId,
                 .Base  = r->BackingBase,
                 .Pages = r->Pages,
+                .Owner = r->BackingOwner,
             };
             (void)x86_page_window_free_lease(process_rt.Window, &backing);
         }

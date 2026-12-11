@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`f506e64b`).
-- **Contatore revisione di rotta (ogni 5 task):** `4/5` (dopo Task 1 `mmap`/`munmap`/`mprotect`).
+- **Branch attivo / Commit di rollback:** `main` (`36ac84b8`).
+- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Fetta 1 C++/`libc`/`mmap` chiusa; prossima revisione di rotta prima della Fetta 2).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -12,8 +12,10 @@
 - `6f0f46c7` + `2f704545` + `3d802bff` — **Blocco C (Pulizia repository e debito strutturale):** rimosse cartelle vuote; creati `docs/STATE.md` e `docs/debt.md`; divisi `kernel/vfs/write.c` e `arch/x86/kernel/process/gui.c` sotto 1000 righe; audit completo `KERNEL_TEST_*` (`D-011`).
 - `02462397` + Task 3 — **Consolidamento completo `lib/` e `lib/security/`:** crate `void_security` unificato `no_std` panic-free in `lib/security/rust/` (zero `#[path]` in `csprng.rs`, `crc32.rs` IEEE 802.3 integrato in `fat.rs` GPT), fix overflow `os_bitmap_next` e `waste_private` + guardie NULL in `copy.h`, **tutte** le suite host di `lib/` (17 suite tra `lib/security/`, `containers`, `geometry`, `memory`, `firmware`, `vfs`, `csprng`) collegate a `test/meson.build` e CI; chiusi `D-007`, `D-009`, `D-010`.
 
+- `36ac84b8` + `800f2d76` + Task 3/4 — **Fetta 1 (Basi C++17 / `libc` / `mmap`):** VMA dinamica per-processo + `SYS_MMAP`/`SYS_MUNMAP`/`SYS_MPROTECT` (W^X rigoroso, flush PCID, zero leak fisici), `userspace/libc/` C11 + `crt0.S` + `malloc` su `mmap` + `cxx_runtime.cpp` (C++17 `.init_array`, `new`/`delete`, `__cxa_atexit`), primo binario C++17 reale (`user-cpp-probe.elf`) compilato con Clang/LLD ed eseguito in Ring 3 su `ordinary` (`CPP17_RING3_OK` + `KERNEL_VFS_EXEC_OK` 3/3 boot SMP).
+
 ## Task corrente
-- **Fetta 1 (Basi C++ / `libc` / Qt):** Task 1 completato (`kernel/process/vma.c` + `arch/x86/kernel/process/mmap.c`, `SYS_MMAP`/`SYS_MUNMAP`/`SYS_MPROTECT` con W^X rigoroso e flush PCID). Prossimo: Task 2 (`userspace/libc/` con Clang/LLVM).
+- **Nessuno (Fetta 1 C++17/`libc`/`mmap` chiusa).** In attesa di push su `origin/main` + CI verde, poi Fetta 2 (thread utente + `futex` + `poll` + espansione `libc`/C++ verso Qt).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

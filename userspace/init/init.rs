@@ -166,6 +166,30 @@ fn run_vfs_supervisor() -> ! {
         libvoid::exit(75);
     }
 
+    // 4b) Spawn /bin/cppprobe.elf (C++17 ELF64 PIE: .init_array, vtable, new/delete on mmap, mprotect W^X).
+    let cpp_args = libvoid::SpawnArgs {
+        initial_arg: 0,
+        flags: 0,
+        use_budget: 1,
+        budget: libvoid::SpawnBudget {
+            max_image_pages: 64,
+            max_open_files: 4,
+            cpu_budget_ms: 1000,
+            flags: 0,
+        },
+    };
+    let cpp_pid = libvoid::spawn(b"/bin/cppprobe.elf", Some(&cpp_args));
+    if cpp_pid <= 0 {
+        libvoid::exit(78);
+    }
+    let mut cpp_status = libvoid::WaitStatus::default();
+    if libvoid::wait_pid(cpp_pid as u64, Some(&mut cpp_status)) != 0
+        || cpp_status.exit_kind != libvoid::EXIT_KIND_NORMAL
+        || cpp_status.exit_code != 0
+    {
+        libvoid::exit(79);
+    }
+
     // 5) Launch /bin/ui.elf once in self-check mode (Slint render + terminal IPC + read-only SHM + clean release).
     let ui_args = libvoid::SpawnArgs {
         initial_arg: 1,

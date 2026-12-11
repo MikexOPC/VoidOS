@@ -26,7 +26,7 @@ const PART_GUID: [u8; 16] = [
     0x80, 0x02, 0x55, 0x53, 0x42, 0x45, 0x53, 0x50,
 ];
 
-const USER_BINARIES: [(&[u8; 11], &str); 8] = [
+const USER_BINARIES: [(&[u8; 11], &str); 9] = [
     (b"INIT    ELF", "user-init.elf"),
     (b"BRIDGE  ELF", "user-bridge.elf"),
     (b"WORKER  ELF", "user-worker.elf"),
@@ -35,6 +35,7 @@ const USER_BINARIES: [(&[u8; 11], &str); 8] = [
     (b"TERMINALELF", "user-terminal.elf"),
     (b"SYSMON  ELF", "user-sysmon.elf"),
     (b"FILES   ELF", "user-files.elf"),
+    (b"CPPPROBEELF", "user-cpp-probe.elf"),
 ];
 
 // ====== crc32_ieee ======

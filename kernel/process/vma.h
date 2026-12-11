@@ -31,6 +31,7 @@ typedef struct {
     uint64_t  Pages;
     uint64_t  BackingId;
     uint64_t  BackingBase;
+    uint64_t  BackingOwner;
     uint32_t  Prot;
     uint32_t  Flags;
 } KERNEL_VMA_REGION;
