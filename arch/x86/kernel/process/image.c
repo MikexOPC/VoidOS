@@ -1,6 +1,293 @@
 #include "internal.h"
 #include "arch/x86/mm/heap/binding.h"
+#include "kernel/mm/physical/holdings.h"
 #include "kernel/security/random.h"
+
+// Intel SDM Vol. 3A §4.5 (4-level paging): dedicated supervisor PML4 slot for per-process guarded kstacks.
+// Stride = 8 pages: page 0 lower guard (P=0), pages 1..4 stack (16 KiB, RW+NX, U/S=0), pages 5..7 upper guard (P=0).
+// 64 slots per PT x 16 PTs = 1024 concurrent guarded process/thread kernel stacks.
+#define KSTACK_STRIDE_PAGES  8U
+#define KSTACK_SLOTS_PER_PT  64U
+#define KSTACK_MAX_PTS       16U
+#define KSTACK_MAX_SLOTS     (KSTACK_MAX_PTS * KSTACK_SLOTS_PER_PT)
+
+typedef struct {
+    volatile long           Lock;
+    BOOT_U32                Ready;
+    KERNEL_HOLDING          Holding;
+    BOOT_U64                HeldPages;
+    KERNEL_PHYSICAL_LEASE   RootTables;
+    KERNEL_PHYSICAL_LEASE   PtLeases[KSTACK_MAX_PTS];
+    BOOT_U32                PtPresent[KSTACK_MAX_PTS];
+    BOOT_U64                UsedBitmap[KSTACK_MAX_PTS];
+} X86_KSTACK_POOL;
+
+static X86_KSTACK_POOL kstack_pool;
+
+// ====== kstack_pool_lock_private ======
+
+static BOOT_U64 kstack_pool_lock_private(void)
+{
+    BOOT_U64 saved_if = ks_irq_save();
+    while (_InterlockedCompareExchange(&kstack_pool.Lock, 1L, 0L) != 0L) {
+        _mm_pause();
+    }
+    return saved_if;
+}
+
+// ====== kstack_pool_unlock_private ======
+
+static void kstack_pool_unlock_private(BOOT_U64 saved_if)
+{
+    _InterlockedExchange(&kstack_pool.Lock, 0L);
+    ks_irq_restore(saved_if);
+}
+
+// ====== kstack_holdings_add_private ======
+
+static int kstack_holdings_add_private(int64_t delta_pages)
+{
+    if (delta_pages < 0
+        && (BOOT_U64)(-delta_pages) > kstack_pool.HeldPages
+    ) {
+        return 0;
+    }
+    BOOT_U64 next = delta_pages >= 0
+        ? (kstack_pool.HeldPages + (BOOT_U64)delta_pages)
+        : (kstack_pool.HeldPages - (BOOT_U64)(-delta_pages));
+    if (!kernel_holdings_update(&kstack_pool.Holding, next)) {
+        return 0;
+    }
+    kstack_pool.HeldPages = next;
+    return 1;
+}
+
+// ====== kstack_ensure_pt_private ======
+
+// Intel SDM Vol. 3A §4.5: allocate PDPT+PD once and PT[pt_idx] on demand under kstack_pool.Lock (IF=0).
+static int kstack_ensure_pt_private(BOOT_U32 pt_idx)
+{
+    if (pt_idx >= KSTACK_MAX_PTS
+        || !process_rt.Window
+    ) {
+        return 0;
+    }
+    if (!kstack_pool.Ready) {
+        volatile BOOT_U64 *root = x86_window_entries(0);
+        if (!root
+            || root[X86_LAYOUT_KSTACK_SLOT] != 0ULL
+        ) {
+            return 0;
+        }
+        if (!kernel_holdings_register(&kstack_pool.Holding, 0ULL)) {
+            return 0;
+        }
+        KERNEL_PHYSICAL_LEASE root_tables = {0};
+        if (!x86_page_window_allocate_lease(process_rt.Window, 2U, &root_tables)) {
+            (void)kernel_holdings_unregister(&kstack_pool.Holding);
+            return 0;
+        }
+        if (!kstack_holdings_add_private(2)) {
+            (void)x86_page_window_free_lease(process_rt.Window, &root_tables);
+            (void)kernel_holdings_unregister(&kstack_pool.Holding);
+            return 0;
+        }
+        BOOT_U64 zero_page[512];
+        for (BOOT_U32 i = 0U; i < 512U; ++i) {
+            zero_page[i] = 0ULL;
+        }
+        if (!x86_page_window_write_lease(process_rt.Window, &root_tables, PAGE_BYTES, zero_page, sizeof(zero_page))) {
+            (void)kstack_holdings_add_private(-2);
+            (void)x86_page_window_free_lease(process_rt.Window, &root_tables);
+            (void)kernel_holdings_unregister(&kstack_pool.Holding);
+            return 0;
+        }
+        zero_page[0] = (root_tables.Base + PAGE_BYTES) | PTE_PRESENT | PTE_WRITE;
+        if (!x86_page_window_write_lease(process_rt.Window, &root_tables, 0ULL, zero_page, sizeof(zero_page))) {
+            (void)kstack_holdings_add_private(-2);
+            (void)x86_page_window_free_lease(process_rt.Window, &root_tables);
+            (void)kernel_holdings_unregister(&kstack_pool.Holding);
+            return 0;
+        }
+        root[X86_LAYOUT_KSTACK_SLOT] = root_tables.Base | PTE_PRESENT | PTE_WRITE;
+        kstack_pool.RootTables = root_tables;
+        kstack_pool.Ready = 1U;
+    }
+    if (kstack_pool.PtPresent[pt_idx]) {
+        return 1;
+    }
+    KERNEL_PHYSICAL_LEASE pt_lease = {0};
+    if (!x86_page_window_allocate_lease(process_rt.Window, 1U, &pt_lease)) {
+        return 0;
+    }
+    if (!kstack_holdings_add_private(1)) {
+        (void)x86_page_window_free_lease(process_rt.Window, &pt_lease);
+        return 0;
+    }
+    BOOT_U64 zero_page[512];
+    for (BOOT_U32 i = 0U; i < 512U; ++i) {
+        zero_page[i] = 0ULL;
+    }
+    if (!x86_page_window_write_lease(process_rt.Window, &pt_lease, 0ULL, zero_page, sizeof(zero_page))) {
+        (void)kstack_holdings_add_private(-1);
+        (void)x86_page_window_free_lease(process_rt.Window, &pt_lease);
+        return 0;
+    }
+    volatile BOOT_U64 *pd = (volatile BOOT_U64 *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
+        X86_BOOT_RECURSIVE_SLOT, X86_BOOT_RECURSIVE_SLOT, X86_LAYOUT_KSTACK_SLOT, 0U);
+    pd[pt_idx] = pt_lease.Base | PTE_PRESENT | PTE_WRITE;
+    // Intel SDM Vol. 3A §4.10.4.1: reload CR3 once when linking a brand-new PT so recursive views see it.
+    __writecr3(__readcr3());
+    kstack_pool.PtLeases[pt_idx] = pt_lease;
+    kstack_pool.PtPresent[pt_idx] = 1U;
+    return 1;
+}
+
+// ====== kstack_alloc_private ======
+
+static int kstack_alloc_private(KERNEL_PHYSICAL_LEASE *lease_out, BOOT_U32 *slot_out, BOOT_U64 *base_out)
+{
+    if (!lease_out
+        || !slot_out
+        || !base_out
+        || !process_rt.Window
+    ) {
+        return 0;
+    }
+    BOOT_U64 saved_if = kstack_pool_lock_private();
+    BOOT_U32 chosen_pt = KSTACK_MAX_PTS;
+    BOOT_U32 chosen_bit = KSTACK_SLOTS_PER_PT;
+    for (BOOT_U32 pt = 0U; pt < KSTACK_MAX_PTS; ++pt) {
+        if (~kstack_pool.UsedBitmap[pt] != 0ULL) {
+            for (BOOT_U32 bit = 0U; bit < KSTACK_SLOTS_PER_PT; ++bit) {
+                if ((kstack_pool.UsedBitmap[pt] & (1ULL << bit)) == 0ULL) {
+                    chosen_pt = pt;
+                    chosen_bit = bit;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    if (chosen_pt >= KSTACK_MAX_PTS
+        || !kstack_ensure_pt_private(chosen_pt)
+    ) {
+        kstack_pool_unlock_private(saved_if);
+        return 0;
+    }
+    KERNEL_PHYSICAL_LEASE stack_lease = {0};
+    if (!x86_page_window_allocate_lease(process_rt.Window, X86_PROCESS_KSTACK_PAGES, &stack_lease)) {
+        kstack_pool_unlock_private(saved_if);
+        return 0;
+    }
+    if (!kstack_holdings_add_private((int64_t)X86_PROCESS_KSTACK_PAGES)) {
+        (void)x86_page_window_free_lease(process_rt.Window, &stack_lease);
+        kstack_pool_unlock_private(saved_if);
+        return 0;
+    }
+    BOOT_U32 slot_idx = chosen_pt * KSTACK_SLOTS_PER_PT + chosen_bit;
+    BOOT_U32 first = chosen_bit * KSTACK_STRIDE_PAGES;
+    volatile BOOT_U64 *pt = (volatile BOOT_U64 *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
+        X86_BOOT_RECURSIVE_SLOT, X86_LAYOUT_KSTACK_SLOT, 0U, chosen_pt);
+    // Page 0: lower guard (P=0). Pages 1..4: 16 KiB supervisor RW+NX. Pages 5..7: upper guards (P=0).
+    pt[first] = 0ULL;
+    for (BOOT_U32 p = 0U; p < X86_PROCESS_KSTACK_PAGES; ++p) {
+        pt[first + 1U + p] = (stack_lease.Base + (BOOT_U64)p * PAGE_BYTES) | PTE_PRESENT | PTE_WRITE | PTE_NX;
+    }
+    for (BOOT_U32 p = 1U + X86_PROCESS_KSTACK_PAGES; p < KSTACK_STRIDE_PAGES; ++p) {
+        pt[first + p] = 0ULL;
+    }
+    BOOT_U64 guard_va = X86_LAYOUT_KSTACK_VIRTUAL + (BOOT_U64)slot_idx * KSTACK_STRIDE_PAGES * PAGE_BYTES;
+    BOOT_U64 base_va = guard_va + PAGE_BYTES;
+    // Intel SDM Vol. 3A §4.10.4.2: invalidate local TLB and bump paging generation for SMP coherence.
+    x86_invalidate_page(guard_va);
+    for (BOOT_U32 p = 0U; p < X86_PROCESS_KSTACK_PAGES; ++p) {
+        x86_invalidate_page(base_va + (BOOT_U64)p * PAGE_BYTES);
+    }
+    kstack_pool.UsedBitmap[chosen_pt] |= (1ULL << chosen_bit);
+    kstack_pool_unlock_private(saved_if);
+
+    *(volatile BOOT_U64 *)(uintptr_t)base_va = STACK_CANARY;
+    *lease_out = stack_lease;
+    *slot_out = slot_idx;
+    *base_out = base_va;
+    return 1;
+}
+
+// ====== kstack_free_private ======
+
+static void kstack_free_private(KERNEL_PHYSICAL_LEASE *lease, BOOT_U32 slot_idx)
+{
+    if (!lease
+        || !lease->Id
+        || slot_idx >= KSTACK_MAX_SLOTS
+        || !process_rt.Window
+    ) {
+        return;
+    }
+    BOOT_U32 pt_idx = slot_idx / KSTACK_SLOTS_PER_PT;
+    BOOT_U32 bit = slot_idx % KSTACK_SLOTS_PER_PT;
+    BOOT_U32 first = bit * KSTACK_STRIDE_PAGES;
+    BOOT_U64 guard_va = X86_LAYOUT_KSTACK_VIRTUAL + (BOOT_U64)slot_idx * KSTACK_STRIDE_PAGES * PAGE_BYTES;
+    BOOT_U64 base_va = guard_va + PAGE_BYTES;
+    BOOT_U64 saved_if = kstack_pool_lock_private();
+    if (kstack_pool.Ready
+        && kstack_pool.PtPresent[pt_idx]
+    ) {
+        volatile BOOT_U64 *pt = (volatile BOOT_U64 *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
+            X86_BOOT_RECURSIVE_SLOT, X86_LAYOUT_KSTACK_SLOT, 0U, pt_idx);
+        for (BOOT_U32 p = 0U; p < X86_PROCESS_KSTACK_PAGES; ++p) {
+            pt[first + 1U + p] = 0ULL;
+        }
+        for (BOOT_U32 p = 0U; p < X86_PROCESS_KSTACK_PAGES; ++p) {
+            x86_invalidate_page(base_va + (BOOT_U64)p * PAGE_BYTES);
+        }
+    }
+    if (!x86_page_window_free_lease(process_rt.Window, lease)) {
+        kstack_pool_unlock_private(saved_if);
+        process_die("PROCESS_KSTACK_FREE_FAILED");
+    }
+    if (!kstack_holdings_add_private(-(int64_t)X86_PROCESS_KSTACK_PAGES)) {
+        kstack_pool_unlock_private(saved_if);
+        process_die("PROCESS_KSTACK_HOLDING_UNDERFLOW");
+    }
+    kstack_pool.UsedBitmap[pt_idx] &= ~(1ULL << bit);
+    kstack_pool_unlock_private(saved_if);
+    *lease = (KERNEL_PHYSICAL_LEASE){0};
+}
+
+// ====== x86_process_kstack_pool_shutdown ======
+
+void x86_process_kstack_pool_shutdown(void)
+{
+    if (!kstack_pool.Ready) {
+        return;
+    }
+    BOOT_U64 saved_if = kstack_pool_lock_private();
+    volatile BOOT_U64 *root = x86_window_entries(0);
+    if (root) {
+        root[X86_LAYOUT_KSTACK_SLOT] = 0ULL;
+    }
+    __writecr3(__readcr3());
+    for (BOOT_U32 pt = 0U; pt < KSTACK_MAX_PTS; ++pt) {
+        if (kstack_pool.PtPresent[pt]) {
+            if (!x86_page_window_free_lease(process_rt.Window, &kstack_pool.PtLeases[pt])) {
+                kstack_pool_unlock_private(saved_if);
+                process_die("PROCESS_KSTACK_PT_FREE_FAILED");
+            }
+            kstack_pool.PtPresent[pt] = 0U;
+            kstack_pool.UsedBitmap[pt] = 0ULL;
+        }
+    }
+    if (!x86_page_window_free_lease(process_rt.Window, &kstack_pool.RootTables)) {
+        kstack_pool_unlock_private(saved_if);
+        process_die("PROCESS_KSTACK_ROOT_FREE_FAILED");
+    }
+    kstack_pool.HeldPages = 0ULL;
+    (void)kernel_holdings_unregister(&kstack_pool.Holding);
+    kstack_pool.Ready = 0U;
+    kstack_pool_unlock_private(saved_if);
+}
 
 // ====== advance ======
 
@@ -294,12 +581,9 @@ int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_
     int mapped = (ticks != UINT32_MAX) && map_image(image, plan, &slot->Lease, &stack_top);
     (void)kernel_heap_free(heap, plan);
     if (!mapped) return 0;
-    void *kstack = kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16);
-    if (kstack) {
-        *(volatile BOOT_U64 *)kstack = STACK_CANARY;
-        slot->KernelStackBase = (BOOT_U64)(uintptr_t)kstack;
-    } else {
-        slot->KernelStackBase = 0;
+    if (!kstack_alloc_private(&slot->KernelStackLease, &slot->KernelStackSlot, &slot->KernelStackBase)) {
+        (void)reap(cpu, &slot->Lease);
+        return 0;
     }
     slot->SyscallResumeRsp = 0;
     slot->SyscallSuspended = 0;
@@ -351,14 +635,17 @@ int x86_process_slot_prepare_thread(X86_PROCESS_SLOT *slot, const X86_PROCESS_SL
     if (ticks == UINT32_MAX) {
         return 0;
     }
-    void *kstack = kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16);
-    if (!kstack) {
+    KERNEL_PHYSICAL_LEASE kstack_lease = {0};
+    BOOT_U32 kstack_slot = 0U;
+    BOOT_U64 kstack_base = 0ULL;
+    if (!kstack_alloc_private(&kstack_lease, &kstack_slot, &kstack_base)) {
         return 0;
     }
-    *(volatile BOOT_U64 *)kstack = STACK_CANARY;
     *slot = (X86_PROCESS_SLOT){0};
     slot->Lease = parent->Lease;
-    slot->KernelStackBase = (BOOT_U64)(uintptr_t)kstack;
+    slot->KernelStackLease = kstack_lease;
+    slot->KernelStackSlot = kstack_slot;
+    slot->KernelStackBase = kstack_base;
     slot->KernelRoot = parent->KernelRoot;
     slot->ImageEntry = parent->ImageEntry;
     slot->WindowEntry = parent->WindowEntry;
@@ -555,10 +842,8 @@ int x86_process_slot_reap(X86_PROCESS_SLOT *slot)
         x86_process_mmap_release(slot);
         if (!reap(cpu, &slot->Lease)) return 0;
     }
-    if (slot->KernelStackBase) {
-        KERNEL_HEAP *heap = kernel_heap();
-        if (heap)
-            (void)kernel_heap_free(heap, (void *)(uintptr_t)slot->KernelStackBase);
+    if (slot->KernelStackLease.Id) {
+        kstack_free_private(&slot->KernelStackLease, slot->KernelStackSlot);
     }
     *slot = (X86_PROCESS_SLOT){0};
     return 1;

@@ -3,7 +3,8 @@
 #include "process.h"
 
 #define X86_PROCESS_FRAME_WORDS 84U
-#define X86_PROCESS_KSTACK_BYTES 16384U
+#define X86_PROCESS_KSTACK_PAGES 4U
+#define X86_PROCESS_KSTACK_BYTES (X86_PROCESS_KSTACK_PAGES * 4096U)
 #define IPC_MESSAGE_BYTES 128U
 #define IPC_WOULD_BLOCK (~5ULL)
 
@@ -11,6 +12,7 @@ typedef struct { BOOT_U64 Storage[142]; } IPC_CHANNEL;
 typedef struct {
     _Alignas(16) BOOT_U64 Frame[X86_PROCESS_FRAME_WORDS];
     KERNEL_PHYSICAL_LEASE Lease;
+    KERNEL_PHYSICAL_LEASE KernelStackLease;
     BOOT_U64 KernelRoot, ImageEntry, WindowEntry;
     BOOT_U64 Entry, StackTop, RemainingIrqs, Written;
     BOOT_U64 KernelStackBase, SyscallResumeRsp;
@@ -19,7 +21,7 @@ typedef struct {
     BOOT_U64 FsBase;
     BOOT_U64 OwnerPid;
     BOOT_U32 SharedAddressSpace;
-    BOOT_U32 ReservedSlot;
+    BOOT_U32 KernelStackSlot;
     void *MmapState;
 } X86_PROCESS_SLOT;
 

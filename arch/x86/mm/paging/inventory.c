@@ -105,6 +105,17 @@ static int scan(const KERNEL_BOOT_CONTEXT *context, const KERNEL_PHYSICAL_ALLOCA
                 if ((entry & ~0x60ULL) != (draft->Root | 3 | PAGING_NX)) return 0;
                 continue;
             }
+            if (!record->Level
+                && slot == X86_LAYOUT_KSTACK_SLOT
+            ) {
+                if (entry
+                    && ((entry & 5ULL) != 1ULL
+                    || !x86_paging_entry_valid(entry, 0U, pool->PhysicalBits))
+                ) {
+                    return 0;
+                }
+                continue;
+            }
             if (record->Level == 3) {
                 BOOT_U32 kind;
                 if (!entry) continue;

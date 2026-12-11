@@ -143,6 +143,45 @@ static int audit_stack_guards(int check_syscall_stack)
             }
         }
     }
+
+    // Per-process guarded kstack pool (X86_LAYOUT_KSTACK_SLOT): if initialized, verify every mapped slot.
+    if ((pml4[X86_LAYOUT_KSTACK_SLOT] & AUDIT_PTE_PRESENT) != 0ULL) {
+        if ((pml4[X86_LAYOUT_KSTACK_SLOT] & AUDIT_PTE_USER) != 0ULL) {
+            return 0;
+        }
+        const volatile uint64_t *kpd =
+            (const volatile uint64_t *)X86_LAYOUT_RECURSIVE_VIEW(510U, 510U, X86_LAYOUT_KSTACK_SLOT, 0U);
+        for (uint32_t pt_idx = 0U; pt_idx < 16U; ++pt_idx) {
+            if ((kpd[pt_idx] & AUDIT_PTE_PRESENT) == 0ULL) {
+                continue;
+            }
+            if ((kpd[pt_idx] & AUDIT_PTE_USER) != 0ULL) {
+                return 0;
+            }
+            const volatile uint64_t *kpt =
+                (const volatile uint64_t *)X86_LAYOUT_RECURSIVE_VIEW(510U, X86_LAYOUT_KSTACK_SLOT, 0U, pt_idx);
+            for (uint32_t s = 0U; s < 64U; ++s) {
+                uint32_t base = s * 8U;
+                if ((kpt[base] & AUDIT_PTE_PRESENT) != 0ULL
+                    || (kpt[base + 5U] & AUDIT_PTE_PRESENT) != 0ULL
+                ) {
+                    return 0;
+                }
+                if ((kpt[base + 1U] & AUDIT_PTE_PRESENT) == 0ULL) {
+                    continue;
+                }
+                for (uint32_t p = 1U; p <= 4U; ++p) {
+                    uint64_t pte = kpt[base + p];
+                    if ((pte & (AUDIT_PTE_PRESENT | AUDIT_PTE_WRITE | AUDIT_PTE_NX)) !=
+                            (AUDIT_PTE_PRESENT | AUDIT_PTE_WRITE | AUDIT_PTE_NX)
+                        || (pte & AUDIT_PTE_USER) != 0ULL
+                    ) {
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
     return 1;
 }
 
