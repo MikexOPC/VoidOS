@@ -148,39 +148,29 @@ if get_option('profile') == 'ordinary'
         build_by_default: true,
     )
 
+    python = find_program('python3', 'python')
     cpp_probe = custom_target(
         'user-cpp-probe.elf',
         output: 'user-cpp-probe.elf',
         input: files(
+            repo / 'scripts/build/cpp_userspace.py',
             repo / 'userspace/libc/crt0.S',
             repo / 'userspace/libc/syscall.c',
             repo / 'userspace/libc/string.c',
             repo / 'userspace/libc/malloc.c',
+            repo / 'userspace/libc/stdio.c',
             repo / 'userspace/libc/cxx_runtime.cpp',
+            repo / 'userspace/libc/gui.cpp',
             repo / 'userspace/libc/link-cpp.ld',
             repo / 'userspace/apps/cpp_probe.cpp',
         ),
         command: [
-            'powershell', '-NoProfile', '-Command',
-            '$dirs = @("C:\\Program Files\\LLVM\\bin", "C:\\msys64\\ucrt64\\bin"); '
-            + '$cmd = Get-Command clang -ErrorAction SilentlyContinue; if ($cmd) { $dirs += (Split-Path $cmd.Source) }; '
-            + '$llvm = $null; foreach ($d in $dirs) { if ((Test-Path (Join-Path $d "clang.exe")) -and (Test-Path (Join-Path $d "clang++.exe"))) { $llvm = $d; break } }; '
-            + 'if (!$llvm) { throw "clang.exe + clang++.exe not found" }; '
-            + '$sysroot = (& rustc --print sysroot).Trim(); '
-            + '$rlld = Get-ChildItem (Join-Path $sysroot "lib\\rustlib") -Recurse -Filter "rust-lld.exe" | Select-Object -First 1 -ExpandProperty FullName; '
-            + 'if (!$rlld) { throw "rust-lld.exe not found in rustc sysroot" }; '
-            + '$cc = Join-Path $llvm "clang.exe"; $cxx = Join-Path $llvm "clang++.exe"; '
-            + '$tmp = Join-Path \'' + out + '\' "voidc-obj"; New-Item -ItemType Directory -Force -Path $tmp | Out-Null; '
-            + '$inc = \'' + (repo / 'userspace/libc/include') + '\'; '
-            + '$cf = @("--target=x86_64-unknown-none-elf","-ffreestanding","-fno-builtin","-fPIC","-O2","-Wall","-Wextra","-Werror","-I$inc"); '
-            + '$xf = $cf + @("-std=c++17","-fno-exceptions","-fno-rtti"); '
-            + '& $cc @cf -c \'' + (repo / 'userspace/libc/crt0.S') + '\' -o "$tmp\\crt0.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/syscall.c') + '\' -o "$tmp\\syscall.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/string.c') + '\' -o "$tmp\\string.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/malloc.c') + '\' -o "$tmp\\malloc.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cxx @xf -c \'' + (repo / 'userspace/libc/cxx_runtime.cpp') + '\' -o "$tmp\\cxx_runtime.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cxx @xf -c \'' + (repo / 'userspace/apps/cpp_probe.cpp') + '\' -o "$tmp\\cpp_probe.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $rlld -flavor gnu -pie --no-dynamic-linker -T \'' + (repo / 'userspace/libc/link-cpp.ld') + '\' -z max-page-size=4096 --build-id=none --no-gc-sections "$tmp\\crt0.o" "$tmp\\syscall.o" "$tmp\\string.o" "$tmp\\malloc.o" "$tmp\\cxx_runtime.o" "$tmp\\cpp_probe.o" -o \'' + (out / 'user-cpp-probe.elf') + '\'; exit $LASTEXITCODE',
+            python,
+            repo / 'scripts/build/cpp_userspace.py',
+            repo,
+            out,
+            repo / 'userspace/apps/cpp_probe.cpp',
+            out / 'user-cpp-probe.elf',
         ],
         build_by_default: true,
     )

@@ -1,9 +1,13 @@
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
+#include <voidos/gui.hpp>
 
 namespace {
 
@@ -29,9 +33,9 @@ public:
     virtual uint64_t area() const = 0;
 };
 
-class Rect final : public Shape {
+class RectShape final : public Shape {
 public:
-    Rect(uint64_t w, uint64_t h) : width_(w), height_(h) {}
+    RectShape(uint64_t w, uint64_t h) : width_(w), height_(h) {}
 
     uint64_t area() const override {
         return width_ * height_;
@@ -60,7 +64,7 @@ extern "C" int main() {
     }
 
     // 2. Verify operator new/delete and virtual dispatch (PIE vtable relocations).
-    Shape *box = new Rect(16U, 24U);
+    Shape *box = new RectShape(16U, 24U);
     uint64_t area = box->area();
     delete box;
     if (area != 384U) {
@@ -115,6 +119,62 @@ extern "C" int main() {
         return 9;
     }
 
-    write_str("CPP17_RING3_OK\n");
+    // 5. Verify POSIX stdio (snprintf), clock_gettime, and VFS read (/HELLO.TXT).
+    struct timespec ts = {0, 0};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0
+        || ts.tv_nsec < 0
+        || ts.tv_nsec >= 1000000000LL
+    ) {
+        write_str("CPP17_FAIL_CLOCK\n");
+        return 10;
+    }
+    int fd = open("/HELLO.TXT", O_RDONLY);
+    if (fd <= 0) {
+        write_str("CPP17_FAIL_OPEN\n");
+        return 11;
+    }
+    char fbuf[32];
+    memset(fbuf, 0, sizeof(fbuf));
+    ssize_t nread = read(fd, fbuf, 21U);
+    (void)close(fd);
+    if (nread != 21
+        || fbuf[0] != 'V'
+    ) {
+        write_str("CPP17_FAIL_READ\n");
+        return 12;
+    }
+
+    // 6. Verify C++17 GUI SDK (DisplayInfo + RAII Surface SHM + clipped Canvas + alpha blend).
+    voidos::DisplayInfo dinfo = {};
+    if (!voidos::query_display(dinfo)
+        || dinfo.Width == 0U
+        || dinfo.Height == 0U
+    ) {
+        write_str("CPP17_FAIL_DISPLAY\n");
+        return 13;
+    }
+    {
+        voidos::Surface surf;
+        if (!surf.create(64U, 64U)
+            || !surf.valid()
+        ) {
+            write_str("CPP17_FAIL_SURFACE\n");
+            return 14;
+        }
+        voidos::Canvas canvas(surf);
+        canvas.clear(voidos::Color::rgba(0x10, 0x20, 0x30));
+        canvas.fill_rounded_rect({4, 4, 56, 56}, 8, voidos::Color::rgba(0x40, 0x80, 0xC0));
+        canvas.fill_rect({-20, -20, 40, 40}, voidos::Color::rgba(0xFF, 0x00, 0x00, 128));
+        canvas.stroke_rect({0, 0, 64, 64}, 2, voidos::Color::rgba(0xFF, 0xFF, 0xFF));
+        if (surf.pixels()[0] != 0xFFFFFFFFU) {
+            write_str("CPP17_FAIL_CANVAS\n");
+            return 15;
+        }
+        // ~Surface() unmaps SHM automatically here.
+    }
+
+    char msg[64];
+    (void)snprintf(msg, sizeof(msg), "CPP17_RING3_OK (%ux%u)\n", dinfo.Width, dinfo.Height);
+    write_str(msg);
     return 0;
 }

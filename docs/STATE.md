@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`36ac84b8`).
-- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Fetta 1 C++/`libc`/`mmap` chiusa; prossima revisione di rotta prima della Fetta 2).
+- **Branch attivo / Commit di rollback:** `main` (`5188c1ca`).
+- **Contatore revisione di rotta (ogni 5 task):** `3/5` (dopo Blocco B+C `userspace/libc` POSIX + SDK C++17 GUI).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -14,8 +14,10 @@
 
 - `36ac84b8` + `800f2d76` + Task 3/4 — **Fetta 1 (Basi C++17 / `libc` / `mmap`):** VMA dinamica per-processo + `SYS_MMAP`/`SYS_MUNMAP`/`SYS_MPROTECT` (W^X rigoroso, flush PCID, zero leak fisici), `userspace/libc/` C11 + `crt0.S` + `malloc` su `mmap` + `cxx_runtime.cpp` (C++17 `.init_array`, `new`/`delete`, `__cxa_atexit`), primo binario C++17 reale (`user-cpp-probe.elf`) compilato con Clang/LLD ed eseguito in Ring 3 su `ordinary` (`CPP17_RING3_OK` + `KERNEL_VFS_EXEC_OK` 3/3 boot SMP).
 
+- `b8bab79d` + `884b55d8` + Task 3 — **Blocco B+C (`userspace/libc` POSIX + mini-SDK C++17 GUI):** aggiunti `errno.h`, `time.h` (`clock_gettime`), `stdio.h` (`vsnprintf`/`snprintf`/`printf`/`puts`), `sys/stat.h` (`mkdir`/`rmdir`/`unlink`/`rename`) + test host ASan `userspace_libc_stdio_host`; aggiunto `voidos/gui.hpp` + `gui.cpp` (`Surface` RAII SHM, `Canvas` con clipping/alpha/rounded rect, `DisplayInfo`, `InputEvent`); pulito il build C++ con `scripts/build/cpp_userspace.py`; verificato tutto end-to-end in Ring 3 (`USER: CPP17_RING3_OK (1280x720)` + `KERNEL_VFS_EXEC_OK` 3/3 boot SMP).
+
 ## Task corrente
-- **Nessuno (Fetta 1 C++17/`libc`/`mmap` chiusa).** In attesa di push su `origin/main` + CI verde, poi Fetta 2 (thread utente + `futex` + `poll` + espansione `libc`/C++ verso Qt).
+- **Nessuno (Blocco B+C chiuso).** In attesa di push su `origin/main` + CI verde, poi Fetta 2 (thread utente + `futex` + `poll`) o valutazione del prototipo GUI dell'utente.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.
