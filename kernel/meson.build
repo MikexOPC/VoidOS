@@ -164,9 +164,11 @@ if get_option('profile') == 'ordinary'
             'powershell', '-NoProfile', '-Command',
             '$dirs = @("C:\\Program Files\\LLVM\\bin", "C:\\msys64\\ucrt64\\bin"); '
             + '$cmd = Get-Command clang -ErrorAction SilentlyContinue; if ($cmd) { $dirs += (Split-Path $cmd.Source) }; '
-            + '$llvm = $null; foreach ($d in $dirs) { if ((Test-Path (Join-Path $d "clang.exe")) -and (Test-Path (Join-Path $d "ld.lld.exe"))) { $llvm = $d; break } }; '
-            + 'if (!$llvm) { throw "clang.exe + ld.lld.exe pair not found" }; '
-            + '$env:PATH = "$llvm;$env:PATH"; '
+            + '$llvm = $null; foreach ($d in $dirs) { if ((Test-Path (Join-Path $d "clang.exe")) -and (Test-Path (Join-Path $d "clang++.exe"))) { $llvm = $d; break } }; '
+            + 'if (!$llvm) { throw "clang.exe + clang++.exe not found" }; '
+            + '$sysroot = (& rustc --print sysroot).Trim(); '
+            + '$rlld = Get-ChildItem (Join-Path $sysroot "lib\\rustlib") -Recurse -Filter "rust-lld.exe" | Select-Object -First 1 -ExpandProperty FullName; '
+            + 'if (!$rlld) { throw "rust-lld.exe not found in rustc sysroot" }; '
             + '$cc = Join-Path $llvm "clang.exe"; $cxx = Join-Path $llvm "clang++.exe"; '
             + '$tmp = Join-Path \'' + out + '\' "voidc-obj"; New-Item -ItemType Directory -Force -Path $tmp | Out-Null; '
             + '$inc = \'' + (repo / 'userspace/libc/include') + '\'; '
@@ -178,7 +180,7 @@ if get_option('profile') == 'ordinary'
             + '& $cc @cf -std=c11 -c \'' + (repo / 'userspace/libc/malloc.c') + '\' -o "$tmp\\malloc.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
             + '& $cxx @xf -c \'' + (repo / 'userspace/libc/cxx_runtime.cpp') + '\' -o "$tmp\\cxx_runtime.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
             + '& $cxx @xf -c \'' + (repo / 'userspace/apps/cpp_probe.cpp') + '\' -o "$tmp\\cpp_probe.o"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; '
-            + '& $cxx --target=x86_64-unknown-none-elf -fuse-ld=lld -nostdlib "-Wl,-pie,--no-dynamic-linker,-T,' + (repo / 'userspace/libc/link-cpp.ld') + ',-z,max-page-size=4096,--build-id=none,--no-gc-sections" "$tmp\\crt0.o" "$tmp\\syscall.o" "$tmp\\string.o" "$tmp\\malloc.o" "$tmp\\cxx_runtime.o" "$tmp\\cpp_probe.o" -o \'' + (out / 'user-cpp-probe.elf') + '\'; exit $LASTEXITCODE',
+            + '& $rlld -flavor gnu -pie --no-dynamic-linker -T \'' + (repo / 'userspace/libc/link-cpp.ld') + '\' -z max-page-size=4096 --build-id=none --no-gc-sections "$tmp\\crt0.o" "$tmp\\syscall.o" "$tmp\\string.o" "$tmp\\malloc.o" "$tmp\\cxx_runtime.o" "$tmp\\cpp_probe.o" -o \'' + (out / 'user-cpp-probe.elf') + '\'; exit $LASTEXITCODE',
         ],
         build_by_default: true,
     )
