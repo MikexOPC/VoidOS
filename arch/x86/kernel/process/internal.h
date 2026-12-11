@@ -109,6 +109,9 @@
 #define SYS_POLL 49ULL
 #define SYS_THREAD_CREATE 50ULL
 #define SYS_SET_FS_BASE 51ULL
+#define SYS_PIPE 52ULL
+#define SYS_STAT 53ULL
+#define SYS_GETPID 54ULL
 #define WAIT_HANDLE_GUI_MASK (1ULL << 63)
 #define WAIT_HANDLE_FUTEX_MASK (1ULL << 62)
 
@@ -176,6 +179,15 @@ typedef struct {
 } X86_THREAD_CREATE_ARGS;
 
 _Static_assert(sizeof(X86_THREAD_CREATE_ARGS) == 32U, "X86_THREAD_CREATE_ARGS ABI size");
+
+typedef struct {
+    BOOT_U64  Size;
+    BOOT_U32  Mode;
+    BOOT_U32  Nlink;
+    BOOT_U64  Ino;
+} X86_STAT;
+
+_Static_assert(sizeof(X86_STAT) == 24U, "X86_STAT ABI size");
 
 _Static_assert(sizeof(X86_SPAWN_ARGS) == 32U, "X86_SPAWN_ARGS ABI size");
 _Static_assert(sizeof(X86_WAIT_STATUS) == 24U, "X86_WAIT_STATUS ABI size");

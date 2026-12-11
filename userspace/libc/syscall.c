@@ -102,7 +102,7 @@ ssize_t read(int fd, void *buf, size_t count) {
     }
     int64_t res = void_syscall(SYS_READ, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
     if (res < 0) {
-        errno = EIO;
+        errno = (res == -6) ? EAGAIN : EIO;
         return -1;
     }
     return (ssize_t)res;
@@ -126,10 +126,57 @@ ssize_t write(int fd, const void *buf, size_t count) {
         res = void_syscall(SYS_WRITE_FILE, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
     }
     if (res < 0) {
-        errno = EIO;
+        errno = (res == -6) ? EAGAIN : EIO;
         return -1;
     }
     return (ssize_t)res;
+}
+
+// ====== pipe ======
+
+int pipe(int fds[2]) {
+    if (!fds) {
+        errno = EINVAL;
+        return -1;
+    }
+    int32_t raw[2] = { -1, -1 };
+    int64_t res = void_syscall(SYS_PIPE, (uint64_t)(uintptr_t)raw, 0UL, 0UL);
+    if (res < 0) {
+        errno = EMFILE;
+        return -1;
+    }
+    fds[0] = (int)raw[0];
+    fds[1] = (int)raw[1];
+    return 0;
+}
+
+// ====== getpid ======
+
+pid_t getpid(void) {
+    int64_t res = void_syscall(SYS_GETPID, 0UL, 0UL, 0UL);
+    if (res < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (pid_t)res;
+}
+
+// ====== stat ======
+
+int stat(const char *path, struct stat *st) {
+    if (!path
+        || !st
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t len = strlen(path);
+    int64_t res = void_syscall(SYS_STAT, (uint64_t)(uintptr_t)path, (uint64_t)len, (uint64_t)(uintptr_t)st);
+    if (res < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    return 0;
 }
 
 // ====== close ======

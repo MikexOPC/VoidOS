@@ -20,6 +20,7 @@ typedef struct {
 
 static KERNEL_PROCESS_TABLE manager_table;
 static KERNEL_FUTEX_TABLE manager_futex;
+static KERNEL_PIPE_TABLE manager_pipe;
 static KERNEL_HOLDING manager_holding;
 static uint64_t manager_held_pages;
 static volatile long manager_holdings_lock;
@@ -64,6 +65,11 @@ int x86_process_manager_init(void)
         (void)kernel_process_table_destroy(&manager_table);
         return 0;
     }
+    if (!kernel_pipe_init(&manager_pipe, heap)) {
+        kernel_futex_destroy(&manager_futex);
+        (void)kernel_process_table_destroy(&manager_table);
+        return 0;
+    }
     manager_held_pages = 0;
     if (!kernel_holdings_register(&manager_holding, 0)) {
         (void)kernel_process_table_destroy(&manager_table);
@@ -96,6 +102,12 @@ KERNEL_PROCESS_TABLE *x86_process_manager_table(void)
 KERNEL_FUTEX_TABLE *x86_process_manager_futex(void)
 {
     return manager_ready ? &manager_futex : NULL;
+}
+
+// ====== x86_process_manager_pipe ======
+
+KERNEL_PIPE_TABLE *x86_process_manager_pipe(void) {
+    return manager_ready ? &manager_pipe : NULL;
 }
 
 // ====== spawn_private ======
@@ -388,6 +400,7 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
         kernel_futex_cancel_pid(&manager_futex, pid);
         if (!arch->Slot.SharedAddressSpace) {
             x86_gui_release_owned(pid, &arch->Slot);
+            kernel_pipe_close_owned(&manager_pipe, pid);
             if (kernel_vfs())
                 kernel_vfs_close_owned(kernel_vfs(), pid);
             kernel_net_close_owned(pid);
@@ -419,6 +432,7 @@ int x86_process_kill(uint64_t pid)
     kernel_futex_cancel_pid(&manager_futex, pid);
     if (!arch || !arch->Slot.SharedAddressSpace) {
         x86_gui_release_owned(pid, arch ? &arch->Slot : NULL);
+        kernel_pipe_close_owned(&manager_pipe, pid);
         if (kernel_vfs())
             kernel_vfs_close_owned(kernel_vfs(), pid);
         kernel_net_close_owned(pid);
@@ -471,6 +485,7 @@ int x86_process_reap(uint64_t pid, KERNEL_PROCESS_INFO *info_out)
         return 0;
     if (!arch->Slot.SharedAddressSpace) {
         x86_gui_release_owned(pid, &arch->Slot);
+        kernel_pipe_close_owned(&manager_pipe, pid);
         if (kernel_vfs())
             kernel_vfs_close_owned(kernel_vfs(), pid);
         kernel_net_close_owned(pid);

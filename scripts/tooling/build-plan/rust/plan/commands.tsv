@@ -381,6 +381,7 @@ user	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	k6_process	--emit=ob
 user	c	kernel/process/table.c	process-table.obj
 user	c	kernel/process/vma.c	process-vma.obj
 user	c	kernel/process/futex.c	process-futex.obj
+user	c	kernel/process/pipe.c	process-pipe.obj
 user	c	kernel/gui/gui.c	kernel-gui.obj
 user	c	arch/x86/kernel/process/runtime.c	k6-process.obj
 user	c	arch/x86/kernel/process/image.c	k6-image.obj

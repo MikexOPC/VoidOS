@@ -34,6 +34,9 @@
 #define SYS_POLL           49UL
 #define SYS_THREAD_CREATE  50UL
 #define SYS_SET_FS_BASE    51UL
+#define SYS_PIPE           52UL
+#define SYS_STAT           53UL
+#define SYS_GETPID         54UL
 
 #ifdef __cplusplus
 extern "C" {

@@ -160,6 +160,7 @@ if get_option('profile') == 'ordinary'
             repo / 'userspace/libc/malloc.c',
             repo / 'userspace/libc/stdio.c',
             repo / 'userspace/libc/pthread.c',
+            repo / 'userspace/libc/dirent.c',
             repo / 'userspace/libc/cxx_runtime.cpp',
             repo / 'userspace/libc/gui.cpp',
             repo / 'userspace/libc/link-cpp.ld',

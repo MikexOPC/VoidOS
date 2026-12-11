@@ -212,6 +212,24 @@ static BOOT_U64 copy_user_path_private(
     return 0;
 }
 
+// ====== syscall_owner_pid_private ======
+
+static uint64_t syscall_owner_pid_private(X86_PROCESS_CPU *cpu) {
+    if (!cpu
+        || !cpu->Pid
+    ) {
+        return 0ULL;
+    }
+    X86_PROCESS_SLOT *slot = x86_process_slot_for_pid(cpu->Pid);
+    if (slot
+        && slot->SharedAddressSpace
+        && slot->OwnerPid
+    ) {
+        return slot->OwnerPid;
+    }
+    return cpu->Pid;
+}
+
 // ====== syscall_has_cap_private ======
 
 static int syscall_has_cap_private(X86_PROCESS_CPU *cpu, uint32_t flag)
@@ -255,8 +273,7 @@ static BOOT_U64 sys_open(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path_
 
 static BOOT_U64 sys_read(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BOOT_U64 length)
 {
-    KERNEL_VFS *vfs = kernel_vfs();
-    if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!cpu || !cpu->Pid) return RESULT_UNKNOWN;
     if (!length) return 0;
     BOOT_U64 want = length > SYS_IO_CHUNK ? SYS_IO_CHUNK : length;
     BOOT_U32 range = copy_range_chunked_private(buf_ptr, want, SYS_IO_CHUNK);
@@ -264,8 +281,20 @@ static BOOT_U64 sys_read(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BO
     if (range != 1) return RESULT_RANGE;
     unsigned char data[SYS_IO_CHUNK];
     uint32_t bytes_read = 0;
-    if (kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)want, &bytes_read) != KERNEL_STORAGE_OK)
-        return RESULT_UNKNOWN;
+    if (kernel_pipe_is_fd((uint32_t)fd)) {
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        uint64_t owner = syscall_owner_pid_private(cpu);
+        int rc = kernel_pipe_read(pipes, owner, (uint32_t)fd, data, (uint32_t)want, &bytes_read);
+        if (rc == KERNEL_PIPE_ERR_AGAIN)
+            return KERNEL_IPC_WOULD_BLOCK;
+        if (rc != KERNEL_PIPE_OK)
+            return RESULT_UNKNOWN;
+    } else {
+        KERNEL_VFS *vfs = kernel_vfs();
+        if (!vfs) return RESULT_UNKNOWN;
+        if (kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)want, &bytes_read) != KERNEL_STORAGE_OK)
+            return RESULT_UNKNOWN;
+    }
     if (bytes_read && copy_checked(cpu, (void *)buf_ptr, data, buf_ptr, bytes_read, 1))
         return RESULT_RANGE;
     return (BOOT_U64)bytes_read;
@@ -275,9 +304,7 @@ static BOOT_U64 sys_read(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BO
 
 static BOOT_U64 sys_write_file(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BOOT_U64 length)
 {
-    KERNEL_VFS *vfs = kernel_vfs();
-    if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
-    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
+    if (!cpu || !cpu->Pid) return RESULT_UNKNOWN;
     if (!length) return 0;
     BOOT_U64 chunk = length > SYS_IO_CHUNK ? SYS_IO_CHUNK : length;
     BOOT_U32 range = copy_range_chunked_private(buf_ptr, chunk, SYS_IO_CHUNK);
@@ -287,6 +314,19 @@ static BOOT_U64 sys_write_file(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_p
     if (copy_checked(cpu, data, (const void *)buf_ptr, buf_ptr, chunk, 0))
         return RESULT_RANGE;
     uint32_t written = 0;
+    if (kernel_pipe_is_fd((uint32_t)fd)) {
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        uint64_t owner = syscall_owner_pid_private(cpu);
+        int rc = kernel_pipe_write(pipes, owner, (uint32_t)fd, data, (uint32_t)chunk, &written);
+        if (rc == KERNEL_PIPE_ERR_AGAIN)
+            return KERNEL_IPC_WOULD_BLOCK;
+        if (rc != KERNEL_PIPE_OK)
+            return RESULT_UNKNOWN;
+        return (BOOT_U64)written;
+    }
+    KERNEL_VFS *vfs = kernel_vfs();
+    if (!vfs) return RESULT_UNKNOWN;
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
     if (kernel_vfs_write(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)chunk, &written) != KERNEL_STORAGE_OK)
         return RESULT_UNKNOWN;
     return (BOOT_U64)written;
@@ -296,8 +336,14 @@ static BOOT_U64 sys_write_file(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_p
 
 static BOOT_U64 sys_close(X86_PROCESS_CPU *cpu, BOOT_U64 fd)
 {
+    if (!cpu || !cpu->Pid) return RESULT_UNKNOWN;
+    if (kernel_pipe_is_fd((uint32_t)fd)) {
+        KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+        uint64_t owner = syscall_owner_pid_private(cpu);
+        return kernel_pipe_close(pipes, owner, (uint32_t)fd) == KERNEL_PIPE_OK ? 0ULL : RESULT_UNKNOWN;
+    }
     KERNEL_VFS *vfs = kernel_vfs();
-    if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
+    if (!vfs) return RESULT_UNKNOWN;
     return kernel_vfs_close(vfs, cpu->Pid, (uint32_t)fd) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
@@ -853,6 +899,12 @@ static BOOT_U64 sys_poll(X86_PROCESS_CPU *cpu, BOOT_U64 fds_ptr, BOOT_U64 nfds) 
             if ((ev & 0x0004) != 0) {
                 revents |= 0x0004;
             }
+        } else if (fd >= (int32_t)KERNEL_PIPE_FD_BASE
+            && kernel_pipe_is_fd((uint32_t)fd)
+        ) {
+            KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+            uint64_t owner = syscall_owner_pid_private(cpu);
+            revents = kernel_pipe_poll(pipes, owner, (uint32_t)fd, ev);
         } else if (fd > 2) {
             if ((ev & 0x0001) != 0) {
                 revents |= 0x0001;
@@ -911,6 +963,83 @@ static BOOT_U64 sys_set_fs_base(X86_PROCESS_CPU *cpu, BOOT_U64 fs_base) {
     slot->FsBase = fs_base;
     __writemsr(MSR_FS_BASE, fs_base);
     return 0ULL;
+}
+
+// ====== sys_pipe ======
+
+static BOOT_U64 sys_pipe(X86_PROCESS_CPU *cpu, BOOT_U64 fds_ptr) {
+    if (!cpu
+        || !cpu->Pid
+        || !fds_ptr
+        || x86_process_copy_range(fds_ptr, sizeof(int32_t) * 2U) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+    KERNEL_PIPE_TABLE *pipes = x86_process_manager_pipe();
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    uint32_t rfd = 0U;
+    uint32_t wfd = 0U;
+    int rc = kernel_pipe_create(pipes, owner, &rfd, &wfd);
+    if (rc == KERNEL_PIPE_ERR_NOMEM) {
+        return RESULT_QUOTA;
+    }
+    if (rc != KERNEL_PIPE_OK) {
+        return RESULT_UNKNOWN;
+    }
+    int32_t pair[2] = { (int32_t)rfd, (int32_t)wfd };
+    if (x86_process_copy_user(cpu, (void *)(uintptr_t)fds_ptr, pair, fds_ptr, sizeof(pair), 1ULL)) {
+        (void)kernel_pipe_close(pipes, owner, rfd);
+        (void)kernel_pipe_close(pipes, owner, wfd);
+        return RESULT_RANGE;
+    }
+    return 0ULL;
+}
+
+// ====== sys_stat ======
+
+static BOOT_U64 sys_stat(
+    X86_PROCESS_CPU *cpu,
+    BOOT_U64 path_ptr,
+    BOOT_U64 path_len,
+    BOOT_U64 stat_ptr
+) {
+    KERNEL_VFS *vfs = kernel_vfs();
+    if (!vfs
+        || !cpu
+        || !cpu->Pid
+    ) {
+        return RESULT_UNKNOWN;
+    }
+    if (!stat_ptr
+        || x86_process_copy_range(stat_ptr, sizeof(X86_STAT)) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+    char path[KERNEL_VFS_PATH_CAPACITY] = {0};
+    BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
+    if (err) {
+        return err;
+    }
+    KERNEL_VFS_STAT st = {0};
+    if (kernel_vfs_stat(vfs, path, &st) != KERNEL_STORAGE_OK) {
+        return RESULT_UNKNOWN;
+    }
+    X86_STAT out = {0};
+    out.Size = st.Size;
+    out.Mode = st.IsDirectory ? (0040000U | 0755U) : (0100000U | 0644U);
+    out.Nlink = 1U;
+    out.Ino = st.FirstCluster;
+    if (x86_process_copy_user(cpu, (void *)(uintptr_t)stat_ptr, &out, stat_ptr, sizeof(out), 1ULL)) {
+        return RESULT_RANGE;
+    }
+    return 0ULL;
+}
+
+// ====== sys_getpid ======
+
+static BOOT_U64 sys_getpid(X86_PROCESS_CPU *cpu) {
+    uint64_t owner = syscall_owner_pid_private(cpu);
+    return owner ? (BOOT_U64)owner : RESULT_UNKNOWN;
 }
 
 // ====== x86_process_syscall_dispatch ======
@@ -1180,6 +1309,15 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_SET_FS_BASE) {
         GPR(frame, GPR_RAX) = sys_set_fs_base(cpu, GPR(frame, GPR_RDI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_PIPE) {
+        GPR(frame, GPR_RAX) = sys_pipe(cpu, GPR(frame, GPR_RDI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_STAT) {
+        GPR(frame, GPR_RAX) = sys_stat(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_GETPID) {
+        GPR(frame, GPR_RAX) = sys_getpid(cpu);
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;

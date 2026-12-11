@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <sys/futex.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <voidos/gui.hpp>
@@ -267,8 +269,93 @@ extern "C" int main() {
         return 23;
     }
 
-    char msg[64];
-    (void)snprintf(msg, sizeof(msg), "CPP17_RING3_OK (%ux%u, mt=%u)\n", dinfo.Width, dinfo.Height, shared_counter);
+    // 9. Verify getpid(), stat(), opendir/readdir/closedir, and pipe() + poll(POLLIN/POLLHUP).
+    pid_t my_pid = getpid();
+    if (my_pid <= 0) {
+        write_str("CPP17_FAIL_GETPID\n");
+        return 24;
+    }
+    struct stat st = {};
+    if (stat("/HELLO.TXT", &st) != 0
+        || !S_ISREG(st.st_mode)
+        || st.st_size != 21ULL
+    ) {
+        write_str("CPP17_FAIL_STAT\n");
+        return 25;
+    }
+    DIR *dir = opendir("/");
+    if (!dir) {
+        write_str("CPP17_FAIL_OPENDIR\n");
+        return 26;
+    }
+    bool found_hello = false;
+    while (struct dirent *ent = readdir(dir)) {
+        if (strcmp(ent->d_name, "HELLO.TXT") == 0
+            && ent->d_type == DT_REG
+        ) {
+            found_hello = true;
+            break;
+        }
+    }
+    (void)closedir(dir);
+    if (!found_hello) {
+        write_str("CPP17_FAIL_READDIR\n");
+        return 27;
+    }
+    int pfds[2] = {-1, -1};
+    if (pipe(pfds) != 0) {
+        write_str("CPP17_FAIL_PIPE\n");
+        return 28;
+    }
+    struct pollfd pipe_pfd = {pfds[0], POLLIN, 0};
+    if (poll(&pipe_pfd, 1U, 0) != 0) {
+        write_str("CPP17_FAIL_PIPE_EMPTY\n");
+        return 29;
+    }
+    if (write(pfds[1], "PING", 4U) != 4) {
+        write_str("CPP17_FAIL_PIPE_WRITE\n");
+        return 30;
+    }
+    if (poll(&pipe_pfd, 1U, 0) != 1
+        || (pipe_pfd.revents & POLLIN) == 0
+    ) {
+        write_str("CPP17_FAIL_PIPE_POLLIN\n");
+        return 31;
+    }
+    char pbuf[8] = {};
+    if (read(pfds[0], pbuf, 4U) != 4
+        || memcmp(pbuf, "PING", 4U) != 0
+    ) {
+        write_str("CPP17_FAIL_PIPE_READ\n");
+        return 32;
+    }
+    if (close(pfds[1]) != 0) {
+        write_str("CPP17_FAIL_PIPE_CLOSE_W\n");
+        return 33;
+    }
+    if (poll(&pipe_pfd, 1U, 0) != 1
+        || (pipe_pfd.revents & POLLHUP) == 0
+    ) {
+        write_str("CPP17_FAIL_PIPE_POLLHUP\n");
+        return 34;
+    }
+    if (read(pfds[0], pbuf, 4U) != 0
+        || close(pfds[0]) != 0
+    ) {
+        write_str("CPP17_FAIL_PIPE_EOF\n");
+        return 35;
+    }
+
+    char msg[80];
+    (void)snprintf(
+        msg,
+        sizeof(msg),
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld)\n",
+        dinfo.Width,
+        dinfo.Height,
+        shared_counter,
+        static_cast<long long>(my_pid)
+    );
     write_str(msg);
     return 0;
 }

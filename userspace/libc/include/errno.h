@@ -11,6 +11,8 @@
 #define EFAULT    14
 #define EEXIST    17
 #define EINVAL    22
+#define EMFILE    24
+#define EPIPE     32
 #define ERANGE    34
 #define ENOSYS    38
 #define ETIMEDOUT 110

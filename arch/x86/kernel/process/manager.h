@@ -4,12 +4,14 @@
 #include "process.h"
 #include "slot.h"
 #include "kernel/process/futex.h"
+#include "kernel/process/pipe.h"
 #include "kernel/process/table.h"
 
 int x86_process_manager_init(void);
 int x86_process_manager_ready(void);
 KERNEL_PROCESS_TABLE *x86_process_manager_table(void);
 KERNEL_FUTEX_TABLE *x86_process_manager_futex(void);
+KERNEL_PIPE_TABLE *x86_process_manager_pipe(void);
 
 int x86_process_spawn(const X86_PROCESS_IMAGE *image, uint32_t flags, uint64_t *pid_out);
 int x86_process_spawn_with_budget(const X86_PROCESS_IMAGE *image, uint64_t parent_pid,
