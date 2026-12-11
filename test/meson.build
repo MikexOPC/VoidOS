@@ -884,3 +884,11 @@ userspace_libc_math_host = executable(
     c_args: ['-DVOIDC_MATH_HOST_TEST=1'],
 )
 test('userspace_libc_math_host', userspace_libc_math_host, env: runtime)
+
+bridge_protocol_rust = executable(
+    'bridge_protocol_rust',
+    repo / 'bridge/api/rust/src/lib.rs',
+    rust_args: ['--test', '-C', 'overflow-checks=yes'],
+    override_options: ['b_sanitize=none'],
+)
+test('bridge_protocol_rust', bridge_protocol_rust)

@@ -17,6 +17,7 @@ static uint64_t bridge_pid;
 static uint64_t bridge_kernel_handle;
 static int bridge_failed;
 static int bridge_pending, bridge_ready;
+static uint32_t bridge_seq;
 
 static uint32_t gui_phase;
 static uint64_t gui_pid;
@@ -89,8 +90,18 @@ static KERNEL_PROCESS_BUDGET bridge_sandbox_budget_private(void)
 
 static void bridge_dispatch_private(void)
 {
-    const unsigned char request[2] = {1, 1};
-    unsigned char response[2] = {0};
+    uint32_t seq = ++bridge_seq;
+    if (!seq) {
+        seq = ++bridge_seq;
+    }
+    const unsigned char request[8] = {
+        0x56, 0x42, 2, 1,
+        (unsigned char)(seq & 0xFFU),
+        (unsigned char)((seq >> 8) & 0xFFU),
+        (unsigned char)((seq >> 16) & 0xFFU),
+        (unsigned char)((seq >> 24) & 0xFFU),
+    };
+    unsigned char response[8] = {0};
     KERNEL_PROCESS_TABLE *table = x86_process_manager_table();
     uint32_t wake_task = KERNEL_TASK_NONE;
     uint32_t state = 0;
@@ -98,7 +109,7 @@ static void bridge_dispatch_private(void)
         bridge_ready = 0;
         return;
     }
-    int passed = kernel_ipc_send(table, KERNEL_PID_KERNEL, bridge_kernel_handle, request, 2, &wake_task) == 2;
+    int passed = kernel_ipc_send(table, KERNEL_PID_KERNEL, bridge_kernel_handle, request, 8, &wake_task) == 8;
     int renew = 1;
     if (passed) {
         uint32_t steps = 0U;
@@ -109,10 +120,17 @@ static void bridge_dispatch_private(void)
         } while (passed && state == KERNEL_PROC_RUNNABLE && steps < 16U);
     }
     passed = passed && state == KERNEL_PROC_BLOCKED &&
-        kernel_ipc_peek(table, KERNEL_PID_KERNEL, bridge_kernel_handle, response, 2) == 2 &&
+        kernel_ipc_peek(table, KERNEL_PID_KERNEL, bridge_kernel_handle, response, 8) == 8 &&
         !kernel_ipc_consume(table, KERNEL_PID_KERNEL, bridge_kernel_handle) &&
-        kernel_ipc_receive_ready(table, KERNEL_PID_KERNEL, bridge_kernel_handle) == KERNEL_IPC_WOULD_BLOCK &&
-        response[0] == 1 && response[1] == 0;
+        kernel_ipc_receive_ready(table, KERNEL_PID_KERNEL, bridge_kernel_handle) == KERNEL_IPC_WOULD_BLOCK;
+    if (passed) {
+        uint32_t resp_seq = (uint32_t)response[4]
+            | ((uint32_t)response[5] << 8)
+            | ((uint32_t)response[6] << 16)
+            | ((uint32_t)response[7] << 24);
+        passed = (response[0] == 0x56 && response[1] == 0x42 &&
+            response[2] == 2 && response[3] == 0 && resp_seq == seq);
+    }
     if (!passed) {
         (void)kernel_ipc_close_handle(table, KERNEL_PID_KERNEL, bridge_kernel_handle, &wake_task);
         bridge_kernel_handle = 0;

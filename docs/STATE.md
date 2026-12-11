@@ -3,7 +3,7 @@
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
 - **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
-- **Contatore revisione di rotta (ogni 5 task):** `3/5` (Chiuso blocco Sicurezza Kernel 1: `D-002`, `D-005`, `D-003`).
+- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: chiusi `D-002`, `D-005`, `D-003`, `D-004` e `D-006`).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -26,10 +26,12 @@
 
 - `4c04ede9` + `aca07867` — **Chiusura lacune POSIX (`socket`, `signal`, `locale`, `dlfcn`):** aggiunti `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<netdb.h>`, `userspace/libc/sys/net.c` (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getaddrinfo`/`inet_pton`/`inet_ntop` sopra `SYS_NET_*`), `<signal.h>`, `<locale.h>`, `<dlfcn.h>` statico (`userspace/libc/sys/posix_ext.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=3)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
-- `e649ec1a` + `1a9658b0` + Task 3 — **Chiusura Sicurezza Kernel 1 (`D-002`, `D-005`, `D-003`):** pool kstack syscall per-processo dedicato su `X86_LAYOUT_KSTACK_SLOT` (490) con guard page inferiore/superiore `P=0` (stride 8 pagine, fino a 1024 kstack, `KERNEL_HOLDING`, audit in `audit.c`, riconosciuto in `inventory.c`); policy/canary/puntatori di `integrity/` e `manager/lifecycle/` isolati su pagine 4 KiB dedicate e mappati Read-Only (`PTE.R/W=0`, `CR0.WP=1`) al `seal()` (`integrity_host` + `lifecycle_host` ASan PASS); capability dedicata `KERNEL_BUDGET_FLAG_SYSINFO` (64) fail-closed su `sys_sys_info`/`sys_net_info`/`x86_gui_sys_gpu_info` (`process_table_host` ASan PASS, negato a processi sandboxati come `files.elf`); verificato tutto sull'immagine di produzione con **10/10 boot QEMU SMP consecutivi PASS** e `layout-check.ps1` PASS (1077 file).
+- `e649ec1a` + `1a9658b0` + `316583f5` + `4e647fd5` — **Chiusura Sicurezza Kernel 1 (`D-002`, `D-005`, `D-003`) + CI verde (`#48885780446`, 14/14 step `success`):** pool kstack syscall per-processo dedicato su `X86_LAYOUT_KSTACK_SLOT` (490) con guard page inferiore/superiore `P=0` (stride 8 pagine, fino a 1024 kstack, `KERNEL_HOLDING`, audit in `audit.c`, riconosciuto in `inventory.c`); policy/canary/puntatori di `integrity/` e `manager/lifecycle/` isolati su pagine 4 KiB dedicate e mappati Read-Only (`PTE.R/W=0`, `CR0.WP=1`) al `seal()` (`integrity_host` + `lifecycle_host` ASan PASS); capability dedicata `KERNEL_BUDGET_FLAG_SYSINFO` (64) fail-closed su `sys_sys_info`/`sys_net_info`/`x86_gui_sys_gpu_info` (`process_table_host` ASan PASS); verificato 10/10 boot QEMU SMP e CI GitHub Actions verde.
+
+- `bc7a6852` + Task 2 — **Chiusura Rete e `bridge/` (`D-004`, `D-006`):** aggiunti SYN cookie crittografici SipHash-2-4 stateless su saturazione backlog (RFC 4987 §3.6), rate-limit Challenge ACK (100/s, RFC 5961 §10) e ICMP Echo Reply (50/s, RFC 4443 §2.4), quota disco per-PID `FS_WRITE` (16 MiB default, `KERNEL_STORAGE_ERR_NOSPC`) in `kernel/vfs/` (`net_host` + `vfs_fat_host` ASan PASS, 0 leak); migrato `bridge/` ai crate Cargo `void_bridge_protocol` (`bridge/api/rust/`) e `user_bridge` (`bridge/service/rust/`), zero `#[path]`, framing v2 da 8 byte (`"VB"` + versione + op/status + `seq` u32 LE), `bridge_protocol_rust` collegato a `test/meson.build` e CI, aggiornati `bridge.c` e `worker.rs`; verificato 3/3 boot QEMU SMP PASS.
 
 ## Task corrente
-- **Nessuno (18 commit locali pronti per push e verifica CI su GitHub; blocco Sicurezza Kernel 1 `D-002`/`D-005`/`D-003` chiuso).** Prossimo passo: `git push origin main` + verifica CI verde, poi decidere se chiudere `D-001` (KPTI reale) o `D-004`/`D-006` (rete + `bridge/`).
+- **Nessuno (2 commit locali `D-004` + `D-006` pronti per push e verifica CI su GitHub).** Restano solo 4 debiti aperti in `docs/debt.md`: `D-001` (KPTI reale), `D-008` (file > 1000 righe), `D-011` (`KERNEL_TEST_*` legacy), `D-012` (`DW_CFA_expression`).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

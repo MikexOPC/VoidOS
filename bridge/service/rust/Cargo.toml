@@ -1,0 +1,11 @@
+[package]
+name = "user_bridge"
+version = "0.2.0"
+edition = "2024"
+
+[[bin]]
+name = "user_bridge"
+path = "src/main.rs"
+
+[dependencies]
+void_bridge_protocol = { path = "../../api/rust" }

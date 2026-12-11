@@ -4,11 +4,6 @@
 use core::arch::global_asm;
 use core::panic::PanicInfo;
 
-#[path = "../../../api/rust/status/protocol.rs"]
-mod bridge_protocol;
-#[path = "dispatch.rs"]
-mod bridge_service;
-
 global_asm!(
     ".section .text._start",
     ".global _start",
@@ -29,12 +24,16 @@ extern "C" fn bridge_main(handle: u64) -> ! {
             _ => libvoid::exit(1),
         }
         let length = libvoid::ipc_recv(handle, &mut request);
-        let Ok(length) = usize::try_from(length) else { libvoid::exit(2); };
-        let Some(frame) = request.get(..length) else { libvoid::exit(2); };
+        let Ok(length) = usize::try_from(length) else {
+            libvoid::exit(2);
+        };
+        let Some(frame) = request.get(..length) else {
+            libvoid::exit(2);
+        };
         #[cfg(bridge_test_fault)]
         // Intel SDM vol. 2B, UD2 (0F 0B): raise #UD from the test service at CPL3.
         unsafe { core::arch::asm!("ud2", options(nostack)); }
-        let response = bridge_service::reply(frame).encode();
+        let response = void_bridge_protocol::dispatch(frame);
         if libvoid::ipc_send(handle, &response) != response.len() as i64 {
             libvoid::exit(3);
         }

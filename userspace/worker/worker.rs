@@ -23,18 +23,26 @@ extern "C" fn worker_main(handle: u64) -> ! {
         // Intel SDM Vol. 2B, UD2 (0F 0B): intentional #UD at CPL3 to prove fault isolation.
         unsafe { asm!("ud2", options(nostack)); }
     }
-    let request: [u8; 2] = [1, 1];
+    let request: [u8; 8] = [0x56, 0x42, 2, 1, 7, 0, 0, 0];
     let mut response: [u8; 16] = [0; 16];
-    if libvoid::ipc_send(handle, &request) != 2 {
+    if libvoid::ipc_send(handle, &request) != 8 {
         libvoid::exit(10);
     }
     if libvoid::ipc_wait_readable(handle) != 0 {
         libvoid::exit(11);
     }
-    if libvoid::ipc_recv(handle, &mut response) != 2 {
+    if libvoid::ipc_recv(handle, &mut response) != 8 {
         libvoid::exit(12);
     }
-    if response[0] != 1 || response[1] != 0 {
+    if response[0] != 0x56
+        || response[1] != 0x42
+        || response[2] != 2
+        || response[3] != 0
+        || response[4] != 7
+        || response[5] != 0
+        || response[6] != 0
+        || response[7] != 0
+    {
         libvoid::exit(13);
     }
     let fd = libvoid::open(b"/HELLO.TXT", libvoid::O_RDONLY);
