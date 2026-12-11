@@ -250,3 +250,36 @@ extern "C" void *__dynamic_cast(
     }
     return const_cast<void *>(found);
 }
+
+// ====== void_rtti_upcast ======
+
+extern "C" void *void_rtti_upcast(
+    const void *obj,
+    const std::type_info *thrown_type,
+    const std::type_info *catch_type
+) {
+    if (obj == nullptr
+        || thrown_type == nullptr
+        || catch_type == nullptr
+    ) {
+        return nullptr;
+    }
+    if (*thrown_type == *catch_type) {
+        return const_cast<void *>(obj);
+    }
+    // Check if thrown_type and catch_type are class types (via dynamic_cast on type_info itself).
+    const auto *src_cls = dynamic_cast<const __cxxabiv1::__class_type_info *>(thrown_type);
+    const auto *dst_cls = dynamic_cast<const __cxxabiv1::__class_type_info *>(catch_type);
+    if (src_cls == nullptr
+        || dst_cls == nullptr
+    ) {
+        return nullptr;
+    }
+    const void *found = nullptr;
+    bool ambiguous = false;
+    (void)src_cls->__search_public_base(obj, dst_cls, &found, &ambiguous);
+    if (ambiguous) {
+        return nullptr;
+    }
+    return const_cast<void *>(found);
+}

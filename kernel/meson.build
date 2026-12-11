@@ -155,6 +155,7 @@ if get_option('profile') == 'ordinary'
         input: files(
             repo / 'scripts/tooling/cpp_userspace.py',
             repo / 'userspace/libc/crt0.S',
+            repo / 'userspace/libc/unwind_asm.S',
             repo / 'userspace/libc/syscall.c',
             repo / 'userspace/libc/string.c',
             repo / 'userspace/libc/malloc.c',
@@ -163,6 +164,8 @@ if get_option('profile') == 'ordinary'
             repo / 'userspace/libc/dirent.c',
             repo / 'userspace/libc/cxx_runtime.cpp',
             repo / 'userspace/libc/cxx_rtti.cpp',
+            repo / 'userspace/libc/unwind_dwarf.cpp',
+            repo / 'userspace/libc/cxx_eh.cpp',
             repo / 'userspace/libc/gui.cpp',
             repo / 'userspace/libc/link-cpp.ld',
             repo / 'userspace/apps/cpp_probe.cpp',

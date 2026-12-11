@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <dirent.h>
 #include <errno.h>
+#include <exception>
 #include <fcntl.h>
 #include <functional>
 #include <memory>
@@ -100,6 +101,48 @@ private:
     uint64_t height_;
     const char *name_;
 };
+
+// ====== exception handling test helpers ======
+
+class VoidError final : public std::exception {
+public:
+    explicit VoidError(const char *msg) noexcept : msg_(msg) {}
+
+    const char *what() const noexcept override {
+        return msg_;
+    }
+
+private:
+    const char *msg_;
+};
+
+struct RaiiUnwindGuard {
+    int *DestroyedCount;
+
+    explicit RaiiUnwindGuard(int *counter) noexcept : DestroyedCount(counter) {}
+
+    ~RaiiUnwindGuard() noexcept {
+        ++(*DestroyedCount);
+    }
+};
+
+__attribute__((noinline)) void eh_leaf() {
+    throw VoidError("void_eh_ok");
+}
+
+__attribute__((noinline)) void eh_middle(int *destroyed) {
+    RaiiUnwindGuard guard(destroyed);
+    eh_leaf();
+}
+
+__attribute__((noinline)) void eh_rethrow_layer(int *destroyed) {
+    RaiiUnwindGuard guard(destroyed);
+    try {
+        eh_middle(destroyed);
+    } catch (...) {
+        throw;
+    }
+}
 
 // ====== write_str ======
 
@@ -499,11 +542,28 @@ extern "C" int main() {
         return 43;
     }
 
+    // 13. Verify real C++17 exceptions: multi-frame DWARF unwind, RAII destructors, catch(...)+rethrow, polymorphic catch.
+    int eh_destroyed = 0;
+    bool eh_caught = false;
+    try {
+        eh_rethrow_layer(&eh_destroyed);
+    } catch (const std::exception &e) {
+        if (strcmp(e.what(), "void_eh_ok") == 0) {
+            eh_caught = true;
+        }
+    }
+    if (!eh_caught
+        || eh_destroyed != 2
+    ) {
+        write_str("CPP17_FAIL_EXCEPTIONS\n");
+        return 44;
+    }
+
     char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

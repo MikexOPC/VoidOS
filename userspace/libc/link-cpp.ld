@@ -25,6 +25,7 @@ SECTIONS
         KEEP(*(.eh_frame))
         PROVIDE_HIDDEN(__eh_frame_end = .);
     } :rodata
+    .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) } :rodata
     . = ALIGN(4096);
     .data : ALIGN(4096) {
         *(.got .got.* .got.plt)

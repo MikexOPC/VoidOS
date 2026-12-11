@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`c8afa8a6`).
-- **Contatore revisione di rotta (ogni 5 task):** `4/5` (Fetta 3 completa: POSIX `pipe`/`stat`/`getpid`/`dirent.h` + RTTI `-frtti` + mini-STL C++17 freestanding).
+- **Branch attivo / Commit di rollback:** `main` (`8097478f`).
+- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: completate tutte e 4 le task C++17 STL completa + eccezioni DWARF).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -20,8 +20,10 @@
 
 - `f4f0fa60` + `c8afa8a6` + `b6b0acf0` + Task 3.2 — **Fetta 3 (POSIX `pipe`/`stat`/`getpid`/`dirent.h` + C++17 RTTI reale `-frtti` + mini-STL C++17 freestanding):** aggiunti `kernel/process/pipe.{h,c}`, `SYS_PIPE=52`, `SYS_STAT=53`, `SYS_GETPID=54`, `dirent.h`/`dirent.c`, `process_pipe_host` (ASan); implementato Itanium C++ ABI §2.9 RTTI (`typeinfo`, `cxx_rtti.cpp`), `__cxa_guard` thread-safe, `.eh_frame` in `link-cpp.ld`; aggiunti header STL C++17 freestanding (`<utility>`, `<new>`, `<memory>`, `<vector>`, `<string>`, `<functional>`, `<atomic>`, `<mutex>`) + `userspace_libc_stl_host` (ASan); verificato tutto in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
+- `bb7e6659` + `7daf9347` + `d6ea6259` + Task 4 — **Chiusura C++17 completo (STL + Eccezioni DWARF `-fexceptions`):** aggiunti `<algorithm>` (heapsort $O(1)$ stack, `lower_bound`, `clamp`, `remove_if`), `<unordered_map>` (FNV-1a 64-bit, open addressing dinamico + tombstone), `<thread>` e `<condition_variable>` su `pthread`, unwinder DWARF `.eh_frame` x86-64 (`unwind_asm.S`, `unwind_dwarf.{h,cpp}`, `userspace_libc_unwind_host` ASan con test positivi e negativi su input malformati), ABI eccezioni Itanium (`<exception>`, `cxx_eh.cpp`, `__cxa_throw`/`begin_catch`/`end_catch`/`rethrow`, `__gxx_personality_v0` con LSDA `.gcc_except_table` e upcast polimorfico via `void_rtti_upcast`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+
 ## Task corrente
-- **Fetta 3 chiusa in locale (2 commit pronti per push).** Prossimi fronti possibili: adattare il prototipo GUI C++17 dell'utente sopra VoidOS (`voidos/gui.hpp` + mini-STL + `pthread` + `pipe`/`poll`), oppure eccezioni C++ DWARF (`libunwind`/`libc++abi`).
+- **Nessuno (base C++17 completa chiusa in locale: 6 commit pronti per push e verifica CI su GitHub).** Prossimo passo: push + CI verde, poi revisione di rotta (5/5) e adattamento del prototipo GUI dell'utente.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

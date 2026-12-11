@@ -1,0 +1,22 @@
+#ifndef VOIDC_EXCEPTION
+#define VOIDC_EXCEPTION
+
+namespace std {
+
+// ====== exception ======
+
+class exception {
+public:
+    exception() noexcept = default;
+    exception(const exception &) noexcept = default;
+    exception &operator=(const exception &) noexcept = default;
+    virtual ~exception() noexcept;
+
+    virtual const char *what() const noexcept;
+};
+
+[[noreturn]] void terminate() noexcept;
+
+} // namespace std
+
+#endif
