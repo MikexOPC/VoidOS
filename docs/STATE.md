@@ -23,7 +23,7 @@
 - `bb7e6659` + `7daf9347` + `d6ea6259` + `9c32adaf` + fix TLS/ABI — **Chiusura C++17 completo (STL + Eccezioni DWARF `-fexceptions` + TLS/ABI hardening):** aggiunti `<algorithm>`, `<unordered_map>`, `<thread>`, `<condition_variable>`, unwinder DWARF `.eh_frame` x86-64 (`userspace_libc_unwind_host` ASan), ABI eccezioni Itanium (`<exception>`, `cxx_eh.cpp`); spostati `errno` ed `EhStack` in TLS per-thread (anche sul main thread via `__voidc_tls_init_main`), resa dinamica la tabella `thread_slots` in `pthread.c`, preservato `errno` in `pthread_mutex_lock`/`pthread_cond_wait` e fissato l'allineamento stack System V AMD64 §3.2.2 con `__voidc_thread_entry` in `crt0.S`; verificato tutto live in Ring 3 su 3/3 boot QEMU SMP con 40 eccezioni concorrenti + 80 distruttori RAII (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
 ## Task corrente
-- **Nessuno (base C++17 completa chiusa in locale: 6 commit pronti per push e verifica CI su GitHub).** Prossimo passo: push + CI verde, poi revisione di rotta (5/5) e adattamento del prototipo GUI dell'utente.
+- **Nessuno (8 commit locali pronti per push e verifica CI su GitHub: mini-STL C++17, eccezioni DWARF multi-thread, TLS `errno`/`EhStack`, riordino `userspace/libc/` in `sys/`, `core/`, `cxx/`, `gui/`).** Prossimo passo: push + CI verde, poi chiusura `D-002` (guard page kstack su `X86_HEAP_STACK_PD`) o adattamento del prototipo GUI dell'utente.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

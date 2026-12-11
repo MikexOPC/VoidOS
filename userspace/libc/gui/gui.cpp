@@ -1,5 +1,5 @@
-#include "include/voidos/gui.hpp"
-#include "include/voidos/syscall.h"
+#include "../include/voidos/gui.hpp"
+#include "../include/voidos/syscall.h"
 
 namespace voidos {
 

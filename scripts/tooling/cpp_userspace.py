@@ -74,19 +74,19 @@ def main() -> None:
 
     libc = repo / "userspace" / "libc"
     sources: list[tuple[str, list[str], Path, Path]] = [
-        (cc, common, libc / "crt0.S", obj_dir / "crt0.o"),
-        (cc, common, libc / "unwind_asm.S", obj_dir / "unwind_asm.o"),
-        (cc, cflags, libc / "syscall.c", obj_dir / "syscall.o"),
-        (cc, cflags, libc / "string.c", obj_dir / "string.o"),
-        (cc, cflags, libc / "malloc.c", obj_dir / "malloc.o"),
-        (cc, cflags, libc / "stdio.c", obj_dir / "stdio.o"),
-        (cc, cflags, libc / "pthread.c", obj_dir / "pthread.o"),
-        (cc, cflags, libc / "dirent.c", obj_dir / "dirent.o"),
-        (cxx, cxxflags_rt, libc / "cxx_runtime.cpp", obj_dir / "cxx_runtime.o"),
-        (cxx, cxxflags_rt, libc / "cxx_rtti.cpp", obj_dir / "cxx_rtti.o"),
-        (cxx, cxxflags_rt, libc / "unwind_dwarf.cpp", obj_dir / "unwind_dwarf.o"),
-        (cxx, cxxflags_rt, libc / "cxx_eh.cpp", obj_dir / "cxx_eh.o"),
-        (cxx, cxxflags_app, libc / "gui.cpp", obj_dir / "gui.o"),
+        (cc, common, libc / "sys" / "crt0.S", obj_dir / "crt0.o"),
+        (cc, common, libc / "cxx" / "unwind_asm.S", obj_dir / "unwind_asm.o"),
+        (cc, cflags, libc / "sys" / "syscall.c", obj_dir / "syscall.o"),
+        (cc, cflags, libc / "core" / "string.c", obj_dir / "string.o"),
+        (cc, cflags, libc / "core" / "malloc.c", obj_dir / "malloc.o"),
+        (cc, cflags, libc / "core" / "stdio.c", obj_dir / "stdio.o"),
+        (cc, cflags, libc / "sys" / "pthread.c", obj_dir / "pthread.o"),
+        (cc, cflags, libc / "sys" / "dirent.c", obj_dir / "dirent.o"),
+        (cxx, cxxflags_rt, libc / "cxx" / "cxx_runtime.cpp", obj_dir / "cxx_runtime.o"),
+        (cxx, cxxflags_rt, libc / "cxx" / "cxx_rtti.cpp", obj_dir / "cxx_rtti.o"),
+        (cxx, cxxflags_rt, libc / "cxx" / "unwind_dwarf.cpp", obj_dir / "unwind_dwarf.o"),
+        (cxx, cxxflags_rt, libc / "cxx" / "cxx_eh.cpp", obj_dir / "cxx_eh.o"),
+        (cxx, cxxflags_app, libc / "gui" / "gui.cpp", obj_dir / "gui.o"),
         (cxx, cxxflags_app, app_src, obj_dir / f"{app_src.stem}.o"),
     ]
 
@@ -95,7 +95,7 @@ def main() -> None:
         run([compiler, *flags, "-c", str(src), "-o", str(dst)])
         objs.append(str(dst))
 
-    linker_script = str(libc / "link-cpp.ld")
+    linker_script = str(libc / "sys" / "link-cpp.ld")
     run([
         rlld,
         "-flavor", "gnu",

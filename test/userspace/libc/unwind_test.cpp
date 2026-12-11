@@ -4,7 +4,7 @@
 #include <cstring>
 
 #define VOIDC_UNWIND_HOST_TEST 1
-#include "userspace/libc/unwind_dwarf.h"
+#include "userspace/libc/cxx/unwind_dwarf.h"
 
 namespace {
 

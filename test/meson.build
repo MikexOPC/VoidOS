@@ -761,7 +761,7 @@ test('lib_firmware_rsdp_rust', lib_firmware_rsdp_rust)
 userspace_libc_malloc_host = executable(
     'userspace_libc_malloc_host',
     'userspace/libc/malloc_test.c',
-    repo / 'userspace/libc/malloc.c',
+    repo / 'userspace/libc/core/malloc.c',
     c_args: ['/DVOIDC_HOST_TEST'],
     include_directories: inc,
 )
@@ -770,7 +770,7 @@ test('userspace_libc_malloc_host', userspace_libc_malloc_host, env: runtime)
 userspace_libc_stdio_host = executable(
     'userspace_libc_stdio_host',
     'userspace/libc/stdio_test.c',
-    repo / 'userspace/libc/stdio.c',
+    repo / 'userspace/libc/core/stdio.c',
     c_args: ['/DVOIDC_HOST_TEST'],
     include_directories: inc,
 )
@@ -779,7 +779,7 @@ test('userspace_libc_stdio_host', userspace_libc_stdio_host, env: runtime)
 userspace_libc_string_host = executable(
     'userspace_libc_string_host',
     'userspace/libc/string_test.c',
-    repo / 'userspace/libc/string.c',
+    repo / 'userspace/libc/core/string.c',
     c_args: ['/DVOIDC_HOST_TEST'],
     include_directories: inc,
 )
@@ -788,7 +788,7 @@ test('userspace_libc_string_host', userspace_libc_string_host, env: runtime)
 userspace_libc_gui_host = executable(
     'userspace_libc_gui_host',
     'userspace/libc/gui_test.cpp',
-    repo / 'userspace/libc/gui.cpp',
+    repo / 'userspace/libc/gui/gui.cpp',
     include_directories: inc,
 )
 test('userspace_libc_gui_host', userspace_libc_gui_host, env: runtime)
@@ -870,7 +870,7 @@ test('userspace_libc_stl_host', userspace_libc_stl_host, env: runtime)
 userspace_libc_unwind_host = executable(
     'userspace_libc_unwind_host',
     'userspace/libc/unwind_test.cpp',
-    repo / 'userspace/libc/unwind_dwarf.cpp',
+    repo / 'userspace/libc/cxx/unwind_dwarf.cpp',
     include_directories: inc,
     cpp_args: ['/std:c++17', '-DVOIDC_UNWIND_HOST_TEST=1'],
 )
