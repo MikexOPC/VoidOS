@@ -939,6 +939,42 @@ int main(void)
     // Table may have grown from 64 to 128 entries; object count must return to baseline.
     CHECK(after_quota.Objects == before_quota.Objects);
 
+    // 16. D-004: Cryptographic SYN cookies under backlog saturation + Challenge ACK / ICMP rate-limits.
+    int hl2 = kernel_net_tcp_listen(400ULL, 8081U);
+    CHECK(hl2 >= 1);
+    for (uint16_t i = 0U; i < 8U; ++i) {
+        push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), (uint16_t)(41000U + i), 8081U,
+            80000U + (uint32_t)i * 100U, 0U, KNET_TCP_SYN, NULL, 0U);
+    }
+    kernel_net_poll();
+    // 9th SYN overflows the 8-slot backlog -> stateless cryptographic SYN cookie SYN|ACK.
+    uint32_t synacks_before = srv_synack_seen;
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 41999U, 8081U, 99000U, 0U, KNET_TCP_SYN, NULL, 0U);
+    kernel_net_poll();
+    CHECK(srv_synack_seen == synacks_before + 1U);
+    uint32_t cookie_isn = srv_synack_seq;
+    // Forged ACK with wrong cookie must NOT establish a connection.
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 41999U, 8081U, 99001U, (cookie_isn ^ 1U) + 1U, KNET_TCP_ACK, NULL, 0U);
+    kernel_net_poll();
+    CHECK(kernel_net_tcp_accept(400ULL, hl2, 1U, NULL, NULL) == KERNEL_NET_ERR_TIMEOUT);
+    // Genuine ACK with valid cookie establishes and is accepted immediately.
+    push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 41999U, 8081U, 99001U, cookie_isn + 1U, KNET_TCP_ACK, NULL, 0U);
+    kernel_net_poll();
+    uint32_t c_ip = 0U;
+    uint16_t c_port = 0U;
+    int hc2 = kernel_net_tcp_accept(400ULL, hl2, 10U, &c_ip, &c_port);
+    CHECK(hc2 >= 1 && c_ip == cli_ip && c_port == 41999U);
+
+    // Challenge ACK rate-limit (RFC 5961 §10): capped at 100 per window.
+    uint32_t cacks_before = srv_pure_ack_seen;
+    for (uint32_t r = 0U; r < 120U; ++r) {
+        push_tcp_frame(GW_MAC, cli_ip, IP4(10, 0, 2, 15), 41999U, 8081U, 99002U + (r & 7U), cookie_isn + 1U, KNET_TCP_RST, NULL, 0U);
+        kernel_net_poll();
+    }
+    CHECK((srv_pure_ack_seen - cacks_before) <= 100U);
+    CHECK(kernel_net_tcp_close(400ULL, hc2) == KERNEL_NET_OK);
+    CHECK(kernel_net_tcp_close(400ULL, hl2) == KERNEL_NET_OK);
+
     printf("PASS net_host\n");
     return 0;
 }

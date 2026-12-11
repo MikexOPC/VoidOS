@@ -145,6 +145,36 @@ uint64_t knet_random_u64_internal(void)
     return z ^ (z >> 31);
 }
 
+// ====== knet_rate_allow_internal ======
+
+// RFC 5961 §10 / RFC 4443 §2.4: fixed-window per-second rate limiter.
+int knet_rate_allow_internal(uint32_t *window_ticks, uint32_t *count, uint32_t limit)
+{
+    if (!window_ticks
+        || !count
+        || !limit
+    ) {
+        return 0;
+    }
+    if (knet_state.HasClock) {
+        uint32_t now = 0U;
+        uint32_t period = knet_ticks_for_ms_internal(1000U);
+        if (kernel_clock_now(&knet_state.Clock, &now)) {
+            if (*count == 0U
+                || (period > 0U && kernel_clock_elapsed(&knet_state.Clock, *window_ticks) >= period)
+            ) {
+                *window_ticks = now;
+                *count = 0U;
+            }
+        }
+    }
+    if (*count >= limit) {
+        return 0;
+    }
+    ++(*count);
+    return 1;
+}
+
 // ====== mac_is_unicast_private ======
 
 static int mac_is_unicast_private(const uint8_t mac[6])
@@ -419,13 +449,15 @@ static void handle_frame_private(const uint8_t *frame, uint32_t len)
         if (!knet_icmp_parse(l4, l4_len, &icmp))
             return;
         if (icmp.IcmpType == KNET_ICMP_ECHO_REQUEST && knet_state.Configured && ip.DstIp == knet_state.Ip) {
-            uint8_t reply[1480];
-            uint32_t rlen = knet_icmp_build_echo(
-                reply, sizeof(reply), KNET_ICMP_ECHO_REPLY,
-                icmp.Id, icmp.Seq, l4 + 8U, icmp.PayloadLen
-            );
-            if (rlen)
-                (void)knet_send_ipv4_mac_internal(eth.Src, knet_state.Ip, ip.SrcIp, KNET_IP_PROTO_ICMP, reply, rlen);
+            if (knet_rate_allow_internal(&knet_state.IcmpReplyTicks, &knet_state.IcmpReplyCount, KNET_ICMP_REPLY_LIMIT)) {
+                uint8_t reply[1480];
+                uint32_t rlen = knet_icmp_build_echo(
+                    reply, sizeof(reply), KNET_ICMP_ECHO_REPLY,
+                    icmp.Id, icmp.Seq, l4 + 8U, icmp.PayloadLen
+                );
+                if (rlen)
+                    (void)knet_send_ipv4_mac_internal(eth.Src, knet_state.Ip, ip.SrcIp, KNET_IP_PROTO_ICMP, reply, rlen);
+            }
         } else if (icmp.IcmpType == KNET_ICMP_ECHO_REPLY) {
             for (uint32_t i = 0; i < KNET_MAX_WAITERS; ++i) {
                 KNET_PING_WAITER *w = &knet_state.PingWaiters[i];
@@ -680,6 +712,11 @@ int kernel_net_start(KERNEL_HEAP *heap, KERNEL_NET_DEVICE *dev, const KERNEL_CLO
             kernel_text("\n") && kernel_log(0, "KERNEL_NET_DHCP_OK"));
     } else {
         (void)kernel_log(2, "KERNEL_NET_DHCP_TIMEOUT");
+    }
+    knet_state.SynCookieSecret[0] = knet_random_u64_internal();
+    knet_state.SynCookieSecret[1] = knet_random_u64_internal();
+    if (knet_state.HasClock) {
+        (void)kernel_clock_now(&knet_state.Clock, &knet_state.SynCookieEpochTicks);
     }
     knet_state.Ready = 1U;
     return 1;

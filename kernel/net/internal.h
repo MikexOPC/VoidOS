@@ -24,6 +24,10 @@
 #define KNET_TCP_LISTEN_BACKLOG 8U   // Max pending unaccepted children per LISTEN socket.
 #define KNET_TCP_TIME_WAIT_MS   2000U // Bounded 2*MSL TIME_WAIT duration in milliseconds.
 #define KNET_TCP_TIME_WAIT_POLLS 64U // Fallback reap threshold when no clock is attached.
+// RFC 5961 §10 / RFC 4443 §2.4: per-second rate-limits for Challenge ACK and ICMP Echo replies.
+#define KNET_CHALLENGE_ACK_LIMIT 100U
+#define KNET_ICMP_REPLY_LIMIT    50U
+#define KNET_SYN_COOKIE_EPOCH_MS 64000U
 #define KNET_UDP_WAIT_CAP   1500U
 #define KNET_MAX_WAITERS    4U     // Concurrent ICMP/UDP/ARP waiter slots (lock released during WaitEvent).
 
@@ -120,6 +124,13 @@ typedef struct {
     KNET_PING_WAITER    PingWaiters[KNET_MAX_WAITERS];
     KNET_UDP_WAITER     UdpWaiters[KNET_MAX_WAITERS];
     uint64_t            RngFallback;
+    uint64_t            SynCookieSecret[2];
+    uint32_t            SynCookieEpoch;
+    uint32_t            SynCookieEpochTicks;
+    uint32_t            ChallengeAckTicks;
+    uint32_t            ChallengeAckCount;
+    uint32_t            IcmpReplyTicks;
+    uint32_t            IcmpReplyCount;
     KNET_TCP_CONN      *Tcp;
     uint32_t            TcpCap;
 } KERNEL_NET_STATE;
@@ -133,6 +144,7 @@ int      knet_yield_wait_internal(void);
 uint32_t knet_ticks_for_ms_internal(uint32_t ms);
 int      knet_wait_expired_internal(uint32_t start_ticks, uint32_t limit_ticks, uint32_t spin, uint32_t fallback_spins);
 uint64_t knet_random_u64_internal(void);
+int      knet_rate_allow_internal(uint32_t *window_ticks, uint32_t *count, uint32_t limit);
 int      knet_send_ipv4_mac_internal(
     const uint8_t dst_mac[6],
     uint32_t src_ip,

@@ -72,6 +72,108 @@ static void tcp_free_slot_buffers_private(KNET_TCP_CONN *c)
     c->FinPending = 0U;
 }
 
+// ====== tcp_rotl64_private ======
+
+static uint64_t tcp_rotl64_private(uint64_t x, uint32_t b)
+{
+    return (x << b) | (x >> (64U - b));
+}
+
+// ====== tcp_siphash24_private ======
+
+// Aumasson & Bernstein (2012) SipHash-2-4 over three 64-bit input words for RFC 4987 SYN cookies.
+static uint64_t tcp_siphash24_private(uint64_t k0, uint64_t k1, uint64_t m0, uint64_t m1, uint64_t m2)
+{
+    uint64_t v0 = k0 ^ 0x736f6d6570736575ULL;
+    uint64_t v1 = k1 ^ 0x646f72616e646f6dULL;
+    uint64_t v2 = k0 ^ 0x6c7967656e657261ULL;
+    uint64_t v3 = k1 ^ 0x7465646279746573ULL;
+    uint64_t msg[3] = { m0, m1, m2 };
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        v3 ^= msg[i];
+        for (uint32_t r = 0U; r < 2U; ++r) {
+            v0 += v1; v1 = tcp_rotl64_private(v1, 13U); v1 ^= v0; v0 = tcp_rotl64_private(v0, 32U);
+            v2 += v3; v3 = tcp_rotl64_private(v3, 16U); v3 ^= v2;
+            v0 += v3; v3 = tcp_rotl64_private(v3, 21U); v3 ^= v0;
+            v2 += v1; v1 = tcp_rotl64_private(v1, 17U); v1 ^= v2; v2 = tcp_rotl64_private(v2, 32U);
+        }
+        v0 ^= msg[i];
+    }
+    v2 ^= 0xffULL;
+    for (uint32_t r = 0U; r < 4U; ++r) {
+        v0 += v1; v1 = tcp_rotl64_private(v1, 13U); v1 ^= v0; v0 = tcp_rotl64_private(v0, 32U);
+        v2 += v3; v3 = tcp_rotl64_private(v3, 16U); v3 ^= v2;
+        v0 += v3; v3 = tcp_rotl64_private(v3, 21U); v3 ^= v0;
+        v2 += v1; v1 = tcp_rotl64_private(v1, 17U); v1 ^= v2; v2 = tcp_rotl64_private(v2, 32U);
+    }
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+// ====== tcp_syn_cookie_epoch_private ======
+
+static uint32_t tcp_syn_cookie_epoch_private(void)
+{
+    if (knet_state.HasClock) {
+        uint32_t period = knet_ticks_for_ms_internal(KNET_SYN_COOKIE_EPOCH_MS);
+        uint32_t now = 0U;
+        if (period > 0U
+            && kernel_clock_now(&knet_state.Clock, &now)
+            && kernel_clock_elapsed(&knet_state.Clock, knet_state.SynCookieEpochTicks) >= period
+        ) {
+            knet_state.SynCookieEpoch = (knet_state.SynCookieEpoch + 1U) & 31U;
+            knet_state.SynCookieEpochTicks = now;
+        }
+    }
+    return knet_state.SynCookieEpoch & 31U;
+}
+
+// ====== tcp_syn_cookie_compute_private ======
+
+// RFC 4987 §3.6: 5-bit 64s epoch (bits 31:27), 3-bit MSS index (bits 26:24), 24-bit SipHash-2-4 tag (bits 23:0).
+static uint32_t tcp_syn_cookie_compute_private(
+    uint32_t src_ip,
+    uint32_t dst_ip,
+    uint16_t src_port,
+    uint16_t dst_port,
+    uint32_t client_isn,
+    uint32_t epoch
+)
+{
+    if (knet_state.SynCookieSecret[0] == 0ULL
+        && knet_state.SynCookieSecret[1] == 0ULL
+    ) {
+        knet_state.SynCookieSecret[0] = knet_random_u64_internal();
+        knet_state.SynCookieSecret[1] = knet_random_u64_internal();
+    }
+    uint64_t m0 = ((uint64_t)src_ip << 32) | (uint64_t)dst_ip;
+    uint64_t m1 = ((uint64_t)src_port << 48) | ((uint64_t)dst_port << 32) | (uint64_t)client_isn;
+    uint64_t m2 = (uint64_t)(epoch & 31U);
+    uint64_t tag = tcp_siphash24_private(
+        knet_state.SynCookieSecret[0], knet_state.SynCookieSecret[1], m0, m1, m2);
+    uint32_t cookie = ((epoch & 31U) << 27) | (7U << 24) | ((uint32_t)tag & 0x00FFFFFFU);
+    return cookie ? cookie : 1U;
+}
+
+// ====== tcp_syn_cookie_verify_private ======
+
+static int tcp_syn_cookie_verify_private(
+    uint32_t src_ip,
+    uint32_t dst_ip,
+    uint16_t src_port,
+    uint16_t dst_port,
+    uint32_t client_isn,
+    uint32_t cookie
+)
+{
+    uint32_t now_epoch = tcp_syn_cookie_epoch_private();
+    uint32_t prev_epoch = (now_epoch + 31U) & 31U;
+    uint32_t c_now = tcp_syn_cookie_compute_private(src_ip, dst_ip, src_port, dst_port, client_isn, now_epoch);
+    uint32_t c_prev = tcp_syn_cookie_compute_private(src_ip, dst_ip, src_port, dst_port, client_isn, prev_epoch);
+    uint32_t diff_now = cookie ^ c_now;
+    uint32_t diff_prev = cookie ^ c_prev;
+    return (diff_now == 0U || diff_prev == 0U) ? 1 : 0;
+}
+
 // ====== knet_tcp_reap_time_wait_internal ======
 
 // RFC 9293 §3.10.7.4: expire TIME_WAIT slots after bounded 2*MSL window.
@@ -426,9 +528,12 @@ void knet_tcp_handle_segment_internal(
             } else if (tcp.Seq == c->RcvNxt) {
                 c->State = KNET_TCP_PEER_CLOSED;
             } else {
-                // RFC 5961 §3.2: in-window non-exact RST triggers a Challenge ACK; out-of-window RST is dropped.
+                // RFC 5961 §3.2 / §10: in-window non-exact RST triggers a rate-limited Challenge ACK.
                 uint32_t rcv_wnd = KNET_TCP_RX_CAP - c->RxCount;
-                if (rcv_wnd > 0U && (uint32_t)(tcp.Seq - c->RcvNxt) < rcv_wnd) {
+                if (rcv_wnd > 0U
+                    && (uint32_t)(tcp.Seq - c->RcvNxt) < rcv_wnd
+                    && knet_rate_allow_internal(&knet_state.ChallengeAckTicks, &knet_state.ChallengeAckCount, KNET_CHALLENGE_ACK_LIMIT)
+                ) {
                     (void)knet_send_tcp_segment_internal(
                         c->RemoteMac, knet_state.Ip, c->RemoteIp,
                         c->LocalPort, c->RemotePort, c->SndNxt, c->RcvNxt,
@@ -544,9 +649,17 @@ void knet_tcp_handle_segment_internal(
         return;
     }
 
-    // RFC 9293 §3.10.7.2: passive open on matching LISTEN socket.
-    if ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK | KNET_TCP_RST)) != KNET_TCP_SYN || !src_mac)
+    // RFC 9293 §3.10.7.2 & RFC 4987 §3.6: passive open or stateless SYN-cookie ACK on LISTEN socket.
+    if (!src_mac) {
         return;
+    }
+    int is_syn = ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK | KNET_TCP_RST)) == KNET_TCP_SYN);
+    int is_ack = ((tcp.Flags & (KNET_TCP_SYN | KNET_TCP_ACK | KNET_TCP_RST)) == KNET_TCP_ACK);
+    if (!is_syn
+        && !is_ack
+    ) {
+        return;
+    }
     int listen_idx = -1;
     for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
         KNET_TCP_CONN *l = &knet_state.Tcp[i];
@@ -562,6 +675,50 @@ void knet_tcp_handle_segment_internal(
     uint32_t listen_slot = (uint32_t)listen_idx;
     uint32_t listen_gen = knet_state.Tcp[listen_slot].Gen;
     uint64_t owner_pid = knet_state.Tcp[listen_slot].OwnerPid;
+
+    if (is_ack) {
+        if (!tcp_syn_cookie_verify_private(
+                ip->SrcIp, knet_state.Ip, tcp.SrcPort, tcp.DstPort, tcp.Seq - 1U, tcp.Ack - 1U)
+        ) {
+            return;
+        }
+        int child_idx = tcp_alloc_slot_locked_private();
+        if (child_idx < 0) {
+            return;
+        }
+        uint8_t *rx_buf = (uint8_t *)kernel_heap_alloc(knet_state.Heap, KNET_TCP_RX_CAP, 16U);
+        if (!rx_buf) {
+            return;
+        }
+        uint32_t gen = ++knet_state.NextTcpGen;
+        if (!gen) {
+            gen = ++knet_state.NextTcpGen;
+        }
+        KNET_TCP_CONN *ch = &knet_state.Tcp[child_idx];
+        for (uint32_t i = 0; i < sizeof(*ch); ++i) {
+            ((uint8_t *)ch)[i] = 0U;
+        }
+        ch->OwnerPid = owner_pid;
+        ch->Gen = gen;
+        ch->State = KNET_TCP_ESTABLISHED;
+        ch->RemoteIp = ip->SrcIp;
+        for (uint32_t i = 0; i < 6U; ++i) {
+            ch->RemoteMac[i] = src_mac[i];
+        }
+        ch->LocalPort = tcp.DstPort;
+        ch->RemotePort = tcp.SrcPort;
+        ch->PeerWindow = tcp.Window ? tcp.Window : KNET_TCP_MSS;
+        ch->SndUna = tcp.Ack;
+        ch->SndNxt = tcp.Ack;
+        ch->RcvNxt = tcp.Seq;
+        ch->RxBuf = rx_buf;
+        ch->RtoMs = KNET_TCP_RTO_INIT_MS;
+        ch->PendingAccept = 1U;
+        ch->ListenSlot = listen_slot;
+        ch->ListenGen = listen_gen;
+        return;
+    }
+
     uint32_t pending = 0U;
     for (uint32_t i = 0; i < knet_state.TcpCap; ++i) {
         KNET_TCP_CONN *ch = &knet_state.Tcp[i];
@@ -570,12 +727,29 @@ void knet_tcp_handle_segment_internal(
             ++pending;
         }
     }
-    if (pending >= KNET_TCP_LISTEN_BACKLOG)
+    if (pending >= KNET_TCP_LISTEN_BACKLOG) {
+        // Backlog full (SYN flood): reply with stateless cryptographic SYN cookie (zero slot/heap allocation).
+        uint32_t cookie = tcp_syn_cookie_compute_private(
+            ip->SrcIp, knet_state.Ip, tcp.SrcPort, tcp.DstPort, tcp.Seq, tcp_syn_cookie_epoch_private());
+        (void)knet_send_tcp_segment_internal(
+            src_mac, knet_state.Ip, ip->SrcIp,
+            tcp.DstPort, tcp.SrcPort, cookie, tcp.Seq + 1U,
+            KNET_TCP_SYN | KNET_TCP_ACK, (uint16_t)KNET_TCP_RX_CAP, NULL, 0U
+        );
         return;
+    }
 
     int child_idx = tcp_alloc_slot_locked_private();
-    if (child_idx < 0)
+    if (child_idx < 0) {
+        uint32_t cookie = tcp_syn_cookie_compute_private(
+            ip->SrcIp, knet_state.Ip, tcp.SrcPort, tcp.DstPort, tcp.Seq, tcp_syn_cookie_epoch_private());
+        (void)knet_send_tcp_segment_internal(
+            src_mac, knet_state.Ip, ip->SrcIp,
+            tcp.DstPort, tcp.SrcPort, cookie, tcp.Seq + 1U,
+            KNET_TCP_SYN | KNET_TCP_ACK, (uint16_t)KNET_TCP_RX_CAP, NULL, 0U
+        );
         return;
+    }
 
     uint32_t gen = ++knet_state.NextTcpGen;
     if (!gen)

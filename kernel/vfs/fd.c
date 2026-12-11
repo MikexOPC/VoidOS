@@ -187,6 +187,89 @@ int kernel_vfs_read(
     return status;
 }
 
+// ====== vfs_quota_check_locked_private ======
+
+static int vfs_quota_check_locked_private(const KERNEL_VFS *vfs, uint64_t owner_pid, uint32_t length)
+{
+    if (!owner_pid
+        || !vfs->WriteQuotaBytes
+        || !length
+    ) {
+        return 1;
+    }
+    uint64_t used = 0ULL;
+    for (uint32_t i = 0U; i < vfs->PidQuotaCount; ++i) {
+        if (vfs->PidQuotas[i].OwnerPid == owner_pid) {
+            used = vfs->PidQuotas[i].BytesWritten;
+            break;
+        }
+    }
+    if ((uint64_t)length > vfs->WriteQuotaBytes
+        || used > vfs->WriteQuotaBytes - (uint64_t)length
+    ) {
+        return 0;
+    }
+    return 1;
+}
+
+// ====== vfs_quota_charge_locked_private ======
+
+static void vfs_quota_charge_locked_private(KERNEL_VFS *vfs, uint64_t owner_pid, uint32_t written)
+{
+    if (!owner_pid
+        || !written
+    ) {
+        return;
+    }
+    for (uint32_t i = 0U; i < vfs->PidQuotaCount; ++i) {
+        if (vfs->PidQuotas[i].OwnerPid == owner_pid) {
+            vfs->PidQuotas[i].BytesWritten += (uint64_t)written;
+            return;
+        }
+    }
+    if (vfs->PidQuotaCount >= vfs->PidQuotaCapacity) {
+        uint32_t next_cap = vfs->PidQuotaCapacity ? (vfs->PidQuotaCapacity * 2U) : 16U;
+        if (!vfs->Heap
+            || next_cap > 4096U
+        ) {
+            return;
+        }
+        KERNEL_VFS_PID_QUOTA *next = (KERNEL_VFS_PID_QUOTA *)kernel_heap_alloc(
+            vfs->Heap, (uint64_t)next_cap * sizeof(KERNEL_VFS_PID_QUOTA), 16U);
+        if (!next) {
+            return;
+        }
+        vfs_zero_bytes_private(next, (uint64_t)next_cap * sizeof(KERNEL_VFS_PID_QUOTA));
+        for (uint32_t i = 0U; i < vfs->PidQuotaCount; ++i) {
+            next[i] = vfs->PidQuotas[i];
+        }
+        if (vfs->PidQuotas) {
+            (void)kernel_heap_free(vfs->Heap, vfs->PidQuotas);
+        }
+        vfs->PidQuotas = next;
+        vfs->PidQuotaCapacity = next_cap;
+    }
+    vfs->PidQuotas[vfs->PidQuotaCount].OwnerPid = owner_pid;
+    vfs->PidQuotas[vfs->PidQuotaCount].BytesWritten = (uint64_t)written;
+    ++vfs->PidQuotaCount;
+}
+
+// ====== kernel_vfs_set_write_quota ======
+
+int kernel_vfs_set_write_quota(KERNEL_VFS *vfs, uint64_t max_bytes_per_pid)
+{
+    if (!vfs) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    VFS_ACCESS access;
+    if (!vfs_enter_private(vfs, &access)) {
+        return KERNEL_STORAGE_ERR_ARG;
+    }
+    vfs->WriteQuotaBytes = max_bytes_per_pid;
+    vfs_leave_private(&access);
+    return KERNEL_STORAGE_OK;
+}
+
 // ====== kernel_vfs_write ======
 
 int kernel_vfs_write(
@@ -220,6 +303,11 @@ int kernel_vfs_write(
         vfs_leave_private(&access);
         return KERNEL_STORAGE_ERR_ARG;
     }
+    if (!vfs_quota_check_locked_private(vfs, owner_pid, length)) {
+        vfs_leave_private(&access);
+        *bytes_written_out = 0U;
+        return KERNEL_STORAGE_ERR_NOSPC;
+    }
     pos = vfs->OpenFiles[slot].Position;
     vfs_copy_bytes_private(path_copy, vfs->OpenFiles[slot].Path, KERNEL_VFS_PATH_CAPACITY);
     vfs_leave_private(&access);
@@ -232,8 +320,10 @@ int kernel_vfs_write(
             if (slot < vfs->OpenCapacity &&
                 vfs->OpenFiles[slot].InUse &&
                 vfs->OpenFiles[slot].OwnerPid == owner_pid
-            )
+            ) {
                 vfs->OpenFiles[slot].Position = pos + *bytes_written_out;
+            }
+            vfs_quota_charge_locked_private(vfs, owner_pid, *bytes_written_out);
             vfs_leave_private(&access);
         }
     }
@@ -283,6 +373,13 @@ void kernel_vfs_close_owned(KERNEL_VFS *vfs, uint64_t owner_pid) {
         ) {
             vfs_zero_bytes_private(&vfs->OpenFiles[i], sizeof(vfs->OpenFiles[i]));
             --vfs->OpenCount;
+        }
+    }
+    for (uint32_t i = 0U; i < vfs->PidQuotaCount; ++i) {
+        if (vfs->PidQuotas[i].OwnerPid == owner_pid) {
+            vfs->PidQuotas[i] = vfs->PidQuotas[vfs->PidQuotaCount - 1U];
+            --vfs->PidQuotaCount;
+            break;
         }
     }
     vfs_leave_private(&access);

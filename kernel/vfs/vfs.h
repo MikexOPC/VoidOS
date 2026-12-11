@@ -108,6 +108,13 @@ typedef struct {
     char      Path[KERNEL_VFS_PATH_CAPACITY];
 } KERNEL_VFS_OPEN_FILE;
 
+#define KERNEL_VFS_WRITE_QUOTA_DEFAULT (16ULL * 1024ULL * 1024ULL)
+
+typedef struct {
+    uint64_t  OwnerPid;
+    uint64_t  BytesWritten;
+} KERNEL_VFS_PID_QUOTA;
+
 typedef struct {
     uintptr_t              Self;
     KERNEL_HEAP           *Heap;
@@ -117,6 +124,10 @@ typedef struct {
     KERNEL_VFS_OPEN_FILE  *OpenFiles;
     uint32_t               OpenCapacity;
     uint32_t               OpenCount;
+    KERNEL_VFS_PID_QUOTA  *PidQuotas;
+    uint32_t               PidQuotaCapacity;
+    uint32_t               PidQuotaCount;
+    uint64_t               WriteQuotaBytes;
     uint32_t               IoBusy;
     uint32_t               Reserved;
     KERNEL_LOCK            Lock;
@@ -245,6 +256,7 @@ int  kernel_vfs_write(
     uint32_t length,
     uint32_t *bytes_written_out
 );
+int  kernel_vfs_set_write_quota(KERNEL_VFS *vfs, uint64_t max_bytes_per_pid);
 int  kernel_vfs_close(KERNEL_VFS *vfs, uint64_t owner_pid, uint32_t fd);
 int  kernel_vfs_lseek(
     KERNEL_VFS *vfs,

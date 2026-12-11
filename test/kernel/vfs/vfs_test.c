@@ -442,6 +442,20 @@ int main(void)
         CHECK(kernel_vfs_rename(&vfs, "/NON_ESISTE", "/ALTRO") == KERNEL_STORAGE_ERR_NOT_FOUND);
         CHECK(kernel_vfs_rename(&vfs, "/SRC/Destinazione", "/SRC") == KERNEL_STORAGE_ERR_ARG);
 
+        // D-004: Per-PID FS_WRITE disk quota enforcement and cleanup on close_owned.
+        CHECK(kernel_vfs_set_write_quota(&vfs, 16ULL) == KERNEL_STORAGE_OK);
+        uint32_t qfd1 = 0U, qfd2 = 0U, qwritten = 0U;
+        CHECK(kernel_vfs_open(&vfs, 77ULL, "/QUOTA1.TXT", KERNEL_VFS_O_RDWR | KERNEL_VFS_O_CREAT | KERNEL_VFS_O_TRUNC, &qfd1) == KERNEL_STORAGE_OK);
+        CHECK(kernel_vfs_write(&vfs, 77ULL, qfd1, "0123456789", 10U, &qwritten) == KERNEL_STORAGE_OK && qwritten == 10U);
+        CHECK(kernel_vfs_write(&vfs, 77ULL, qfd1, "abcdefghij", 10U, &qwritten) == KERNEL_STORAGE_ERR_NOSPC && qwritten == 0U);
+        CHECK(kernel_vfs_open(&vfs, 78ULL, "/QUOTA2.TXT", KERNEL_VFS_O_RDWR | KERNEL_VFS_O_CREAT | KERNEL_VFS_O_TRUNC, &qfd2) == KERNEL_STORAGE_OK);
+        CHECK(kernel_vfs_write(&vfs, 78ULL, qfd2, "0123456789", 10U, &qwritten) == KERNEL_STORAGE_OK && qwritten == 10U);
+        kernel_vfs_close_owned(&vfs, 77ULL);
+        kernel_vfs_close_owned(&vfs, 78ULL);
+        CHECK(kernel_vfs_unlink(&vfs, "/QUOTA1.TXT") == KERNEL_STORAGE_OK);
+        CHECK(kernel_vfs_unlink(&vfs, "/QUOTA2.TXT") == KERNEL_STORAGE_OK);
+        CHECK(kernel_vfs_set_write_quota(&vfs, KERNEL_VFS_WRITE_QUOTA_DEFAULT) == KERNEL_STORAGE_OK);
+
         // Cleanup
         CHECK(kernel_vfs_unlink(&vfs, "/SRC/Destinazione/Spostato Finale.txt") == KERNEL_STORAGE_OK);
         CHECK(kernel_vfs_rmdir(&vfs, "/SRC/Destinazione") == KERNEL_STORAGE_OK);

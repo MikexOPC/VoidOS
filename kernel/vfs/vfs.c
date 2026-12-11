@@ -123,6 +123,7 @@ int kernel_vfs_init(KERNEL_VFS *vfs, KERNEL_HEAP *heap)
     vfs->Heap = heap;
     vfs->OpenFiles = files;
     vfs->OpenCapacity = KERNEL_VFS_INIT_OPEN_FILES;
+    vfs->WriteQuotaBytes = KERNEL_VFS_WRITE_QUOTA_DEFAULT;
     vfs->Ready = 1U;
     vfs->Self = (uintptr_t)vfs;
     return KERNEL_STORAGE_OK;
@@ -136,7 +137,10 @@ void kernel_vfs_destroy(KERNEL_VFS *vfs)
         return;
     KERNEL_HEAP *heap = vfs->Heap;
     KERNEL_VFS_OPEN_FILE *files = vfs->OpenFiles;
+    KERNEL_VFS_PID_QUOTA *quotas = vfs->PidQuotas;
     zero_bytes(vfs, sizeof(*vfs));
+    if (heap && quotas)
+        (void)kernel_heap_free(heap, quotas);
     if (heap && files)
         (void)kernel_heap_free(heap, files);
 }
