@@ -19,6 +19,12 @@ SECTIONS
     .dynstr : { *(.dynstr) } :rodata
     .hash : { *(.hash) } :rodata
     .gnu.hash : { *(.gnu.hash) } :rodata
+    .eh_frame_hdr : { *(.eh_frame_hdr) } :rodata
+    .eh_frame : {
+        PROVIDE_HIDDEN(__eh_frame_start = .);
+        KEEP(*(.eh_frame))
+        PROVIDE_HIDDEN(__eh_frame_end = .);
+    } :rodata
     . = ALIGN(4096);
     .data : ALIGN(4096) {
         *(.got .got.* .got.plt)
@@ -31,5 +37,5 @@ SECTIONS
     } :data
     .dynamic : { *(.dynamic) } :data :dynamic
     .bss : { *(.bss .bss.*) } :data
-    /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) *(.interp) }
+    /DISCARD/ : { *(.comment) *(.note*) *(.interp) }
 }

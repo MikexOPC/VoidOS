@@ -1,0 +1,47 @@
+#ifndef VOIDC_TYPEINFO
+#define VOIDC_TYPEINFO
+
+#include <stddef.h>
+#include <string.h>
+
+namespace std {
+
+// Itanium C++ ABI §2.9.4: std::type_info layout with __type_name pointer.
+class type_info {
+public:
+    virtual ~type_info();
+
+    const char *name() const noexcept {
+        return __type_name;
+    }
+
+    bool before(const type_info &rhs) const noexcept {
+        if (__type_name == rhs.__type_name) {
+            return false;
+        }
+        return strcmp(__type_name, rhs.__type_name) < 0;
+    }
+
+    bool operator==(const type_info &rhs) const noexcept {
+        if (__type_name == rhs.__type_name) {
+            return true;
+        }
+        return strcmp(__type_name, rhs.__type_name) == 0;
+    }
+
+    bool operator!=(const type_info &rhs) const noexcept {
+        return !(*this == rhs);
+    }
+
+    type_info(const type_info &) = delete;
+    type_info &operator=(const type_info &) = delete;
+
+protected:
+    explicit type_info(const char *name_str) noexcept : __type_name(name_str) {}
+
+    const char *__type_name;
+};
+
+} // namespace std
+
+#endif

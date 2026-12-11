@@ -69,7 +69,7 @@ def main() -> None:
         f"-I{inc}",
     ]
     cflags = common + ["-std=c11"]
-    cxxflags = common + ["-std=c++17", "-fno-exceptions", "-fno-rtti"]
+    cxxflags = common + ["-std=c++17", "-fno-exceptions"]
 
     libc = repo / "userspace" / "libc"
     sources: list[tuple[str, list[str], Path, Path]] = [
@@ -81,6 +81,7 @@ def main() -> None:
         (cc, cflags, libc / "pthread.c", obj_dir / "pthread.o"),
         (cc, cflags, libc / "dirent.c", obj_dir / "dirent.o"),
         (cxx, cxxflags, libc / "cxx_runtime.cpp", obj_dir / "cxx_runtime.o"),
+        (cxx, cxxflags, libc / "cxx_rtti.cpp", obj_dir / "cxx_rtti.o"),
         (cxx, cxxflags, libc / "gui.cpp", obj_dir / "gui.o"),
         (cxx, cxxflags, app_src, obj_dir / f"{app_src.stem}.o"),
     ]

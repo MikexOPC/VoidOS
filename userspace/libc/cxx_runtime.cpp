@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 // Itanium C++ ABI §3.3.5: DSO handle and global destructor registration.
 extern "C" {
@@ -54,17 +55,34 @@ void __cxa_pure_virtual(void) {
 
 // ====== __cxa_guard_acquire / release / abort ======
 
-// Itanium C++ ABI §3.3.2: low byte of 64-bit guard is 1 once initialized.
+// Itanium C++ ABI §3.3.2: low byte = 1 once initialized, byte 1 = in-progress lock.
 int __cxa_guard_acquire(uint64_t *guard) {
-    return (*(volatile uint8_t *)guard == 0U) ? 1 : 0;
+    uint8_t *bytes = reinterpret_cast<uint8_t *>(guard);
+    for (;;) {
+        if (__atomic_load_n(&bytes[0], __ATOMIC_ACQUIRE) != 0U) {
+            return 0;
+        }
+        uint8_t expected = 0U;
+        if (__atomic_compare_exchange_n(&bytes[1], &expected, 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            if (__atomic_load_n(&bytes[0], __ATOMIC_ACQUIRE) != 0U) {
+                __atomic_store_n(&bytes[1], 0U, __ATOMIC_RELEASE);
+                return 0;
+            }
+            return 1;
+        }
+        (void)sched_yield();
+    }
 }
 
 void __cxa_guard_release(uint64_t *guard) {
-    *(volatile uint8_t *)guard = 1U;
+    uint8_t *bytes = reinterpret_cast<uint8_t *>(guard);
+    __atomic_store_n(&bytes[0], 1U, __ATOMIC_RELEASE);
+    __atomic_store_n(&bytes[1], 0U, __ATOMIC_RELEASE);
 }
 
 void __cxa_guard_abort(uint64_t *guard) {
-    (void)guard;
+    uint8_t *bytes = reinterpret_cast<uint8_t *>(guard);
+    __atomic_store_n(&bytes[1], 0U, __ATOMIC_RELEASE);
 }
 
 } // extern "C"

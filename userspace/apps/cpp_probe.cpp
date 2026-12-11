@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <typeinfo>
 #include <unistd.h>
 #include <voidos/gui.hpp>
 
@@ -50,6 +51,43 @@ public:
 private:
     uint64_t width_;
     uint64_t height_;
+};
+
+class CircleShape final : public Shape {
+public:
+    explicit CircleShape(uint64_t r) : radius_(r) {}
+
+    uint64_t area() const override {
+        return 3ULL * radius_ * radius_;
+    }
+
+private:
+    uint64_t radius_;
+};
+
+class Named {
+public:
+    virtual ~Named() = default;
+    virtual const char *label() const = 0;
+};
+
+class LabelledBox final : public Shape, public Named {
+public:
+    LabelledBox(uint64_t w, uint64_t h, const char *name)
+        : width_(w), height_(h), name_(name) {}
+
+    uint64_t area() const override {
+        return width_ * height_;
+    }
+
+    const char *label() const override {
+        return name_;
+    }
+
+private:
+    uint64_t width_;
+    uint64_t height_;
+    const char *name_;
 };
 
 // ====== write_str ======
@@ -346,11 +384,46 @@ extern "C" int main() {
         return 35;
     }
 
-    char msg[80];
+    // 10. Verify real C++17 RTTI: typeid(), downcast, bad cast, and MI cross-cast.
+    Shape *rtti_box = new RectShape(5U, 6U);
+    if (typeid(*rtti_box) != typeid(RectShape)
+        || typeid(*rtti_box) == typeid(CircleShape)
+    ) {
+        delete rtti_box;
+        write_str("CPP17_FAIL_TYPEID\n");
+        return 36;
+    }
+    RectShape *as_rect = dynamic_cast<RectShape *>(rtti_box);
+    CircleShape *as_circle = dynamic_cast<CircleShape *>(rtti_box);
+    if (as_rect == nullptr
+        || as_rect->area() != 30U
+        || as_circle != nullptr
+    ) {
+        delete rtti_box;
+        write_str("CPP17_FAIL_DYNCAST_SI\n");
+        return 37;
+    }
+    delete rtti_box;
+
+    Shape *mi_shape = new LabelledBox(7U, 8U, "void_widget");
+    Named *mi_named = dynamic_cast<Named *>(mi_shape);
+    LabelledBox *mi_back = mi_named ? dynamic_cast<LabelledBox *>(mi_named) : nullptr;
+    if (mi_named == nullptr
+        || strcmp(mi_named->label(), "void_widget") != 0
+        || mi_back == nullptr
+        || mi_back->area() != 56U
+    ) {
+        delete mi_shape;
+        write_str("CPP17_FAIL_DYNCAST_MI\n");
+        return 38;
+    }
+    delete mi_shape;
+
+    char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,
