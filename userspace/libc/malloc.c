@@ -116,7 +116,7 @@ static void split_block_private(VOIDC_BLOCK *blk, size_t wanted) {
 
 // ====== coalesce_adjacent_private ======
 
-static void coalesce_adjacent_private(VOIDC_BLOCK *blk) {
+static VOIDC_BLOCK *coalesce_adjacent_private(VOIDC_BLOCK *blk) {
     if (blk->Next
         && blk->Next->IsFree
         && blk->Next->Magic == VOIDC_MAGIC_FREE
@@ -142,7 +142,37 @@ static void coalesce_adjacent_private(VOIDC_BLOCK *blk) {
             blk->Next->Prev = prv;
         }
         blk->Magic = 0ULL;
+        blk = prv;
     }
+    return blk;
+}
+
+// ====== release_extra_empty_slab_private ======
+
+static void release_extra_empty_slab_private(VOIDC_BLOCK *blk) {
+    if (!blk
+        || !blk->IsFree
+        || blk->IsLarge
+        || blk->Size != VOIDC_SLAB_BYTES - sizeof(VOIDC_BLOCK)
+    ) {
+        return;
+    }
+    // Keep at least one hot slab to avoid mmap/munmap thrashing on tiny loops.
+    if (!blk->Prev
+        && !blk->Next
+    ) {
+        return;
+    }
+    if (blk->Prev) {
+        blk->Prev->Next = blk->Next;
+    } else {
+        heap_head = blk->Next;
+    }
+    if (blk->Next) {
+        blk->Next->Prev = blk->Prev;
+    }
+    blk->Magic = 0ULL;
+    os_unmap_private(blk, VOIDC_SLAB_BYTES);
 }
 
 // ====== malloc ======
@@ -238,7 +268,8 @@ void VOIDC_FREE_FN(void *ptr) {
     }
     blk->IsFree = 1U;
     blk->Magic = VOIDC_MAGIC_FREE;
-    coalesce_adjacent_private(blk);
+    blk = coalesce_adjacent_private(blk);
+    release_extra_empty_slab_private(blk);
 }
 
 // ====== realloc ======

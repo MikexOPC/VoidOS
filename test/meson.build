@@ -1,10 +1,12 @@
 project(
     'voidos-host-tests',
     'c',
+    'cpp',
     'rust',
     meson_version: '>=1.12.1',
     default_options: [
         'c_std=c11',
+        'cpp_std=c++17',
         'rust_std=2024',
         'warning_level=3',
         'werror=true',
@@ -733,6 +735,23 @@ userspace_libc_stdio_host = executable(
     include_directories: inc,
 )
 test('userspace_libc_stdio_host', userspace_libc_stdio_host, env: runtime)
+
+userspace_libc_string_host = executable(
+    'userspace_libc_string_host',
+    'userspace/libc/string_test.c',
+    repo / 'userspace/libc/string.c',
+    c_args: ['/DVOIDC_HOST_TEST'],
+    include_directories: inc,
+)
+test('userspace_libc_string_host', userspace_libc_string_host, env: runtime)
+
+userspace_libc_gui_host = executable(
+    'userspace_libc_gui_host',
+    'userspace/libc/gui_test.cpp',
+    repo / 'userspace/libc/gui.cpp',
+    include_directories: inc,
+)
+test('userspace_libc_gui_host', userspace_libc_gui_host, env: runtime)
 
 # ====== integrity (boot check + background monitor + Rust security policy) ======
 

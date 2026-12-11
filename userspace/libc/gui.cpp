@@ -1,5 +1,5 @@
-#include <voidos/gui.hpp>
-#include <voidos/syscall.h>
+#include "include/voidos/gui.hpp"
+#include "include/voidos/syscall.h"
 
 namespace voidos {
 
@@ -184,10 +184,18 @@ void Canvas::stroke_rect(Rect rect, int32_t thickness, Color color) {
     ) {
         return;
     }
+    int64_t t2 = static_cast<int64_t>(thickness) * 2LL;
+    if (t2 >= static_cast<int64_t>(rect.W)
+        || t2 >= static_cast<int64_t>(rect.H)
+    ) {
+        fill_rect(rect, color);
+        return;
+    }
+    int32_t inner_h = static_cast<int32_t>(static_cast<int64_t>(rect.H) - t2);
     fill_rect({rect.X, rect.Y, rect.W, thickness}, color);
     fill_rect({rect.X, rect.Y + rect.H - thickness, rect.W, thickness}, color);
-    fill_rect({rect.X, rect.Y + thickness, thickness, rect.H - 2 * thickness}, color);
-    fill_rect({rect.X + rect.W - thickness, rect.Y + thickness, thickness, rect.H - 2 * thickness}, color);
+    fill_rect({rect.X, rect.Y + thickness, thickness, inner_h}, color);
+    fill_rect({rect.X + rect.W - thickness, rect.Y + thickness, thickness, inner_h}, color);
 }
 
 void Canvas::fill_rounded_rect(Rect rect, int32_t radius, Color color) {

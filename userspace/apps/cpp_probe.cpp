@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -142,6 +143,14 @@ extern "C" int main() {
     ) {
         write_str("CPP17_FAIL_READ\n");
         return 12;
+    }
+    // Sandboxed child (FS_WRITE revoked) must be rejected on O_CREAT with errno == EACCES.
+    errno = 0;
+    if (open("/NOPE.TXT", O_CREAT | O_RDWR) >= 0
+        || errno != EACCES
+    ) {
+        write_str("CPP17_FAIL_SANDBOX_FS\n");
+        return 16;
     }
 
     // 6. Verify C++17 GUI SDK (DisplayInfo + RAII Surface SHM + clipped Canvas + alpha blend).

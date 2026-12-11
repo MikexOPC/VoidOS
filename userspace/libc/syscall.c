@@ -39,11 +39,13 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, int64_t offse
         || fd != -1
         || offset != 0
     ) {
+        errno = EINVAL;
         return MAP_FAILED;
     }
     uint64_t packed = ((uint64_t)(uint32_t)prot) | (((uint64_t)(uint32_t)flags) << 32);
     int64_t res = void_syscall(SYS_MMAP, (uint64_t)(uintptr_t)addr, (uint64_t)length, packed);
     if (res < 0) {
+        errno = ENOMEM;
         return MAP_FAILED;
     }
     return (void *)(uintptr_t)res;
@@ -53,25 +55,38 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, int64_t offse
 
 int munmap(void *addr, size_t length) {
     int64_t res = void_syscall(SYS_MUNMAP, (uint64_t)(uintptr_t)addr, (uint64_t)length, 0UL);
-    return (res < 0) ? -1 : 0;
+    if (res < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
 }
 
 // ====== mprotect ======
 
 int mprotect(void *addr, size_t length, int prot) {
     int64_t res = void_syscall(SYS_MPROTECT, (uint64_t)(uintptr_t)addr, (uint64_t)length, (uint64_t)(uint32_t)prot);
-    return (res < 0) ? -1 : 0;
+    if (res < 0) {
+        errno = EACCES;
+        return -1;
+    }
+    return 0;
 }
 
 // ====== open ======
 
 int open(const char *path, int flags, ...) {
     if (!path) {
+        errno = EINVAL;
         return -1;
     }
     size_t len = strlen(path);
     int64_t res = void_syscall(SYS_OPEN, (uint64_t)(uintptr_t)path, (uint64_t)len, (uint64_t)(uint32_t)flags);
-    return (res < 0) ? -1 : (int)res;
+    if (res < 0) {
+        errno = ((flags & (O_CREAT | O_WRONLY | O_RDWR)) != 0) ? EACCES : ENOENT;
+        return -1;
+    }
+    return (int)res;
 }
 
 // ====== read ======
@@ -80,10 +95,15 @@ ssize_t read(int fd, void *buf, size_t count) {
     if (fd < 0
         || (!buf && count > 0U)
     ) {
+        errno = (fd < 0) ? EBADF : EINVAL;
         return -1;
     }
     int64_t res = void_syscall(SYS_READ, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
-    return (res < 0) ? -1 : (ssize_t)res;
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return (ssize_t)res;
 }
 
 // ====== write ======
@@ -92,16 +112,22 @@ ssize_t write(int fd, const void *buf, size_t count) {
     if (fd < 0
         || (!buf && count > 0U)
     ) {
+        errno = (fd < 0) ? EBADF : EINVAL;
         return -1;
     }
+    int64_t res = 0;
     if (fd == STDOUT_FILENO
         || fd == STDERR_FILENO
     ) {
-        int64_t res = void_syscall(SYS_WRITE, (uint64_t)(uintptr_t)buf, (uint64_t)count, 0UL);
-        return (res < 0) ? -1 : (ssize_t)res;
+        res = void_syscall(SYS_WRITE, (uint64_t)(uintptr_t)buf, (uint64_t)count, 0UL);
+    } else {
+        res = void_syscall(SYS_WRITE_FILE, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
     }
-    int64_t res = void_syscall(SYS_WRITE_FILE, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
-    return (res < 0) ? -1 : (ssize_t)res;
+    if (res < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return (ssize_t)res;
 }
 
 // ====== close ======
