@@ -175,7 +175,7 @@ fn run_vfs_supervisor() -> ! {
             max_image_pages: 64,
             max_open_files: 4,
             cpu_budget_ms: 1000,
-            flags: 0,
+            flags: libvoid::BUDGET_FLAG_SYSINFO,
         },
     };
     let cpp_pid = libvoid::spawn(b"/bin/cppprobe.elf", Some(&cpp_args));
@@ -203,7 +203,8 @@ fn run_vfs_supervisor() -> ! {
                 | libvoid::BUDGET_FLAG_SPAWN
                 | libvoid::BUDGET_FLAG_FS_WRITE
                 | libvoid::BUDGET_FLAG_NET
-                | libvoid::BUDGET_FLAG_INTEGRITY,
+                | libvoid::BUDGET_FLAG_INTEGRITY
+                | libvoid::BUDGET_FLAG_SYSINFO,
         },
     };
     let ui_pid = libvoid::spawn(b"/bin/ui.elf", Some(&ui_args));
@@ -231,8 +232,19 @@ fn run_vfs_supervisor() -> ! {
             flags: 0,
         },
     };
+    let sysmon_args = libvoid::SpawnArgs {
+        initial_arg: 1,
+        flags: 0,
+        use_budget: 1,
+        budget: libvoid::SpawnBudget {
+            max_image_pages: 128,
+            max_open_files: 8,
+            cpu_budget_ms: 2000,
+            flags: libvoid::BUDGET_FLAG_SYSINFO,
+        },
+    };
     let term_pid = libvoid::spawn(b"/bin/terminal.elf", Some(&app_args));
-    let sysmon_pid = libvoid::spawn(b"/bin/sysmon.elf", Some(&app_args));
+    let sysmon_pid = libvoid::spawn(b"/bin/sysmon.elf", Some(&sysmon_args));
     let files_pid = libvoid::spawn(b"/bin/files.elf", Some(&app_args));
     if term_pid <= 0 || sysmon_pid <= 0 || files_pid <= 0 {
         libvoid::exit(78);

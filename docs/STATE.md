@@ -3,7 +3,7 @@
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
 - **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
-- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: completato tutto il blocco 60% Qt6+QML incluse le lacune POSIX `socket`/`signal`/`locale`/`dlfcn`).
+- **Contatore revisione di rotta (ogni 5 task):** `3/5` (Chiuso blocco Sicurezza Kernel 1: `D-002`, `D-005`, `D-003`).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -24,10 +24,12 @@
 
 - `c59f051a` + `9a4dc716` + `8907390a` + Task 4 — **Blocco 50–60% Qt6 + QML (Kernel + ELF `PT_TLS` + POSIX `FILE*` + `libm`):** aggiunti `SYS_SLEEP_MS=55` (`nanosleep`/`usleep`/`sleep` bloccanti), `SYS_CLOCK_REALTIME=56` (RTC Unix epoch), `SYS_POLL` bloccante con sveglia su `PipeGen`, `SYS_LSEEK=57`, `SYS_FSTAT=58`, `SYS_DUP=59`, `SYS_FCNTL=60` (`O_NONBLOCK`), `PT_TLS=7` validato nel parser ELF Rust del kernel + TLS Variant II (`.tdata`/`.tbss`, `thread_local` C++17 nativo su main e worker thread), `FILE*` buffered I/O (`core/file.c`), `libm` (`math.h`, `core/math.c`, `userspace_libc_math_host` ASan `< 1e-12`), `getenv`/`setenv`/`unsetenv`/`getcwd`/`chdir` (`sys/env.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
-- `4c04ede9` + Task 2 — **Chiusura lacune POSIX (`socket`, `signal`, `locale`, `dlfcn`):** aggiunti `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<netdb.h>`, `userspace/libc/sys/net.c` (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getaddrinfo`/`inet_pton`/`inet_ntop` sopra `SYS_NET_*`), `<signal.h>`, `<locale.h>`, `<dlfcn.h>` statico (`userspace/libc/sys/posix_ext.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=3)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+- `4c04ede9` + `aca07867` — **Chiusura lacune POSIX (`socket`, `signal`, `locale`, `dlfcn`):** aggiunti `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<netdb.h>`, `userspace/libc/sys/net.c` (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getaddrinfo`/`inet_pton`/`inet_ntop` sopra `SYS_NET_*`), `<signal.h>`, `<locale.h>`, `<dlfcn.h>` statico (`userspace/libc/sys/posix_ext.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=3)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+
+- `e649ec1a` + `1a9658b0` + Task 3 — **Chiusura Sicurezza Kernel 1 (`D-002`, `D-005`, `D-003`):** pool kstack syscall per-processo dedicato su `X86_LAYOUT_KSTACK_SLOT` (490) con guard page inferiore/superiore `P=0` (stride 8 pagine, fino a 1024 kstack, `KERNEL_HOLDING`, audit in `audit.c`, riconosciuto in `inventory.c`); policy/canary/puntatori di `integrity/` e `manager/lifecycle/` isolati su pagine 4 KiB dedicate e mappati Read-Only (`PTE.R/W=0`, `CR0.WP=1`) al `seal()` (`integrity_host` + `lifecycle_host` ASan PASS); capability dedicata `KERNEL_BUDGET_FLAG_SYSINFO` (64) fail-closed su `sys_sys_info`/`sys_net_info`/`x86_gui_sys_gpu_info` (`process_table_host` ASan PASS, negato a processi sandboxati come `files.elf`); verificato tutto sull'immagine di produzione con **10/10 boot QEMU SMP consecutivi PASS** e `layout-check.ps1` PASS (1077 file).
 
 ## Task corrente
-- **Nessuno (15 commit locali pronti per push e verifica CI su GitHub; blocco ~60% Qt6+QML completo).** Prossimo passo: `git push origin main` + verifica CI verde, poi passare alla roadmap salvata (Sicurezza `D-002`/`D-001`/`D-005` + Bootloader UEFI + Kernel operativo) oppure iniziare il porting GUI.
+- **Nessuno (18 commit locali pronti per push e verifica CI su GitHub; blocco Sicurezza Kernel 1 `D-002`/`D-005`/`D-003` chiuso).** Prossimo passo: `git push origin main` + verifica CI verde, poi decidere se chiudere `D-001` (KPTI reale) o `D-004`/`D-006` (rete + `bridge/`).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

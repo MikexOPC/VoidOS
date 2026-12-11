@@ -609,6 +609,9 @@ static BOOT_U64 sys_console_read(X86_PROCESS_CPU *cpu, BOOT_U64 buf_ptr, BOOT_U6
 
 static BOOT_U64 sys_sys_info(X86_PROCESS_CPU *cpu, BOOT_U64 out_ptr)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_SYSINFO)) {
+        return RESULT_QUOTA;
+    }
     if (!out_ptr || x86_process_copy_range(out_ptr, sizeof(X86_SYS_INFO)) != 1)
         return RESULT_RANGE;
     X86_SYS_INFO info = {0};
@@ -659,6 +662,9 @@ int process_budget_expired(BOOT_U64 rip)
 
 static BOOT_U64 sys_net_info(X86_PROCESS_CPU *cpu, BOOT_U64 out_ptr)
 {
+    if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_SYSINFO)) {
+        return RESULT_QUOTA;
+    }
     if (!out_ptr || x86_process_copy_range(out_ptr, sizeof(KERNEL_NET_INFO)) != 1)
         return RESULT_RANGE;
     KERNEL_NET_INFO info;

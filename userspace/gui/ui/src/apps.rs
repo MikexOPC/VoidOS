@@ -180,7 +180,8 @@ impl Applications {
             return true;
         }
         let app_flags = match kind {
-            0 => libvoid::BUDGET_FLAG_FS_WRITE | libvoid::BUDGET_FLAG_NET,
+            0 => libvoid::BUDGET_FLAG_FS_WRITE | libvoid::BUDGET_FLAG_NET | libvoid::BUDGET_FLAG_SYSINFO,
+            1 => libvoid::BUDGET_FLAG_SYSINFO,
             2 => libvoid::BUDGET_FLAG_FS_WRITE,
             _ => 0,
         };

@@ -66,6 +66,7 @@ pub const BUDGET_FLAG_FS_WRITE: u32 = 4;
 pub const BUDGET_FLAG_NET: u32 = 8;
 pub const BUDGET_FLAG_CONSOLE: u32 = 16;
 pub const BUDGET_FLAG_INTEGRITY: u32 = 32;
+pub const BUDGET_FLAG_SYSINFO: u32 = 64;
 
 pub const INPUT_NONE: u32 = 0;
 pub const INPUT_KEY: u32 = 1;

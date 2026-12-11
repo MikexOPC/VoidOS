@@ -484,11 +484,23 @@ BOOT_U64 x86_gui_sys_shm_view(X86_PROCESS_CPU *cpu, BOOT_U64 shm_id, BOOT_U64 ou
 // ====== x86_gui_sys_gpu_info ======
 
 BOOT_U64 x86_gui_sys_gpu_info(X86_PROCESS_CPU *cpu, BOOT_U64 out_ptr) {
-    if (!cpu ||
-        !out_ptr ||
-        x86_process_copy_range(out_ptr, sizeof(X86_GPU_INFO)) != 1
-    )
+    if (!cpu
+        || !cpu->Table
+        || !cpu->Pid
+    ) {
+        return RESULT_QUOTA;
+    }
+    KERNEL_PROCESS_BUDGET budget = {0};
+    if (!kernel_process_get_budget(cpu->Table, cpu->Pid, &budget)
+        || !(budget.Flags & KERNEL_BUDGET_FLAG_SYSINFO)
+    ) {
+        return RESULT_QUOTA;
+    }
+    if (!out_ptr
+        || x86_process_copy_range(out_ptr, sizeof(X86_GPU_INFO)) != 1
+    ) {
         return RESULT_RANGE;
+    }
 
     X86_GPU_INFO info = {0};
     BOOT_U64 fb_base = 0;

@@ -357,6 +357,8 @@ static void test_budget_non_escalation(KERNEL_HEAP *heap)
     assert(!kernel_process_create_with_budget(&table, ui_pid, 0, 17, &esc_con, &child_pid));
     KERNEL_PROCESS_BUDGET esc_int = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_INTEGRITY };
     assert(!kernel_process_create_with_budget(&table, ui_pid, 0, 18, &esc_int, &child_pid));
+    KERNEL_PROCESS_BUDGET esc_sysinfo = { 16U, 4U, 250U, KERNEL_BUDGET_FLAG_SYSINFO };
+    assert(!kernel_process_create_with_budget(&table, ui_pid, 0, 19, &esc_sysinfo, &child_pid));
 
     assert(kernel_process_table_destroy(&table));
 }
