@@ -1,0 +1,513 @@
+#ifndef VOIDC_UNORDERED_MAP
+#define VOIDC_UNORDERED_MAP
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef VOIDC_STL_HOST_TEST
+#include <new>
+#include "utility"
+#include "string"
+#else
+#include <new>
+#include <utility>
+#include <string>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== hash (FNV-1a 64-bit) ======
+
+namespace detail {
+
+inline size_t fnv1a_bytes(const void *data, size_t len) noexcept {
+    // FNV-1a 64-bit: offset basis 14695981039346656037, prime 1099511628211.
+    const uint8_t *p = static_cast<const uint8_t *>(data);
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0U; i < len; ++i) {
+        h ^= static_cast<uint64_t>(p[i]);
+        h *= 1099511628211ULL;
+    }
+    return static_cast<size_t>(h);
+}
+
+inline size_t mix_u64(uint64_t x) noexcept {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return static_cast<size_t>(x);
+}
+
+} // namespace detail
+
+template <typename T>
+struct hash;
+
+template <>
+struct hash<int32_t> {
+    size_t operator()(int32_t v) const noexcept {
+        return detail::mix_u64(static_cast<uint64_t>(v));
+    }
+};
+
+template <>
+struct hash<uint32_t> {
+    size_t operator()(uint32_t v) const noexcept {
+        return detail::mix_u64(static_cast<uint64_t>(v));
+    }
+};
+
+template <>
+struct hash<int64_t> {
+    size_t operator()(int64_t v) const noexcept {
+        return detail::mix_u64(static_cast<uint64_t>(v));
+    }
+};
+
+template <>
+struct hash<uint64_t> {
+    size_t operator()(uint64_t v) const noexcept {
+        return detail::mix_u64(v);
+    }
+};
+
+template <typename T>
+struct hash<T *> {
+    size_t operator()(T *p) const noexcept {
+        return detail::mix_u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p)));
+    }
+};
+
+template <>
+struct hash<string> {
+    size_t operator()(const string &s) const noexcept {
+        return detail::fnv1a_bytes(s.data(), s.size());
+    }
+};
+
+// ====== unordered_map ======
+
+template <typename Key, typename Value, typename Hash = hash<Key>>
+class unordered_map {
+public:
+    using key_type = Key;
+    using mapped_type = Value;
+    using value_type = pair<const Key, Value>;
+    using size_type = size_t;
+
+private:
+    enum SlotState : uint8_t {
+        SLOT_EMPTY = 0U,
+        SLOT_OCCUPIED = 1U,
+        SLOT_DELETED = 2U
+    };
+
+    struct Slot {
+        union {
+            value_type  Item;
+            uint8_t     Raw[sizeof(value_type)];
+        };
+        SlotState State;
+
+        Slot() noexcept : Raw{}, State(SLOT_EMPTY) {}
+        ~Slot() noexcept {}
+
+        value_type *ptr() noexcept {
+            return &Item;
+        }
+
+        const value_type *ptr() const noexcept {
+            return &Item;
+        }
+    };
+
+public:
+    class iterator {
+    public:
+        iterator() noexcept : slots_(nullptr), idx_(0U), cap_(0U) {}
+        iterator(Slot *slots, size_type idx, size_type cap) noexcept
+            : slots_(slots), idx_(idx), cap_(cap) {
+            advance_to_occupied_();
+        }
+
+        value_type &operator*() const noexcept {
+            return *slots_[idx_].ptr();
+        }
+
+        value_type *operator->() const noexcept {
+            return slots_[idx_].ptr();
+        }
+
+        iterator &operator++() noexcept {
+            if (idx_ < cap_) {
+                ++idx_;
+                advance_to_occupied_();
+            }
+            return *this;
+        }
+
+        bool operator==(const iterator &rhs) const noexcept {
+            return slots_ == rhs.slots_ && idx_ == rhs.idx_;
+        }
+
+        bool operator!=(const iterator &rhs) const noexcept {
+            return !(*this == rhs);
+        }
+
+    private:
+        friend class unordered_map;
+
+        void advance_to_occupied_() noexcept {
+            while (idx_ < cap_ && slots_[idx_].State != SLOT_OCCUPIED) {
+                ++idx_;
+            }
+        }
+
+        Slot      *slots_;
+        size_type  idx_;
+        size_type  cap_;
+    };
+
+    class const_iterator {
+    public:
+        const_iterator() noexcept : slots_(nullptr), idx_(0U), cap_(0U) {}
+        const_iterator(const Slot *slots, size_type idx, size_type cap) noexcept
+            : slots_(slots), idx_(idx), cap_(cap) {
+            advance_to_occupied_();
+        }
+
+        const value_type &operator*() const noexcept {
+            return *slots_[idx_].ptr();
+        }
+
+        const value_type *operator->() const noexcept {
+            return slots_[idx_].ptr();
+        }
+
+        const_iterator &operator++() noexcept {
+            if (idx_ < cap_) {
+                ++idx_;
+                advance_to_occupied_();
+            }
+            return *this;
+        }
+
+        bool operator==(const const_iterator &rhs) const noexcept {
+            return slots_ == rhs.slots_ && idx_ == rhs.idx_;
+        }
+
+        bool operator!=(const const_iterator &rhs) const noexcept {
+            return !(*this == rhs);
+        }
+
+    private:
+        void advance_to_occupied_() noexcept {
+            while (idx_ < cap_ && slots_[idx_].State != SLOT_OCCUPIED) {
+                ++idx_;
+            }
+        }
+
+        const Slot *slots_;
+        size_type   idx_;
+        size_type   cap_;
+    };
+
+    unordered_map() noexcept : slots_(nullptr), size_(0U), tombstones_(0U), cap_(0U), hasher_() {}
+
+    unordered_map(const unordered_map &other)
+        : slots_(nullptr), size_(0U), tombstones_(0U), cap_(0U), hasher_(other.hasher_) {
+        if (other.size_ > 0U) {
+            reserve(other.size_);
+            for (size_type i = 0U; i < other.cap_; ++i) {
+                if (other.slots_[i].State == SLOT_OCCUPIED) {
+                    const value_type *kv = other.slots_[i].ptr();
+                    insert_or_assign(kv->first, kv->second);
+                }
+            }
+        }
+    }
+
+    unordered_map(unordered_map &&other) noexcept
+        : slots_(other.slots_),
+          size_(other.size_),
+          tombstones_(other.tombstones_),
+          cap_(other.cap_),
+          hasher_(VOIDC_STD_NS::move(other.hasher_)) {
+        other.slots_ = nullptr;
+        other.size_ = 0U;
+        other.tombstones_ = 0U;
+        other.cap_ = 0U;
+    }
+
+    ~unordered_map() noexcept {
+        clear();
+        if (slots_ != nullptr) {
+            free(slots_);
+            slots_ = nullptr;
+        }
+        cap_ = 0U;
+    }
+
+    unordered_map &operator=(const unordered_map &other) {
+        if (this != &other) {
+            unordered_map tmp(other);
+            swap(tmp);
+        }
+        return *this;
+    }
+
+    unordered_map &operator=(unordered_map &&other) noexcept {
+        if (this != &other) {
+            clear();
+            if (slots_ != nullptr) {
+                free(slots_);
+            }
+            slots_ = other.slots_;
+            size_ = other.size_;
+            tombstones_ = other.tombstones_;
+            cap_ = other.cap_;
+            other.slots_ = nullptr;
+            other.size_ = 0U;
+            other.tombstones_ = 0U;
+            other.cap_ = 0U;
+        }
+        return *this;
+    }
+
+    void swap(unordered_map &other) noexcept {
+        VOIDC_STD_NS::swap(slots_, other.slots_);
+        VOIDC_STD_NS::swap(size_, other.size_);
+        VOIDC_STD_NS::swap(tombstones_, other.tombstones_);
+        VOIDC_STD_NS::swap(cap_, other.cap_);
+    }
+
+    size_type size() const noexcept {
+        return size_;
+    }
+
+    bool empty() const noexcept {
+        return size_ == 0U;
+    }
+
+    iterator begin() noexcept {
+        return iterator(slots_, 0U, cap_);
+    }
+
+    iterator end() noexcept {
+        return iterator(slots_, cap_, cap_);
+    }
+
+    const_iterator begin() const noexcept {
+        return const_iterator(slots_, 0U, cap_);
+    }
+
+    const_iterator end() const noexcept {
+        return const_iterator(slots_, cap_, cap_);
+    }
+
+    void clear() noexcept {
+        if (slots_ != nullptr) {
+            for (size_type i = 0U; i < cap_; ++i) {
+                if (slots_[i].State == SLOT_OCCUPIED) {
+                    slots_[i].ptr()->~value_type();
+                }
+                slots_[i].State = SLOT_EMPTY;
+            }
+        }
+        size_ = 0U;
+        tombstones_ = 0U;
+    }
+
+    void reserve(size_type expected_items) {
+        size_type needed = (expected_items * 10U) / 7U + 1U;
+        size_type new_cap = 16U;
+        while (new_cap < needed) {
+            if (new_cap > (static_cast<size_type>(-1) / 2U)) {
+                abort();
+            }
+            new_cap *= 2U;
+        }
+        if (new_cap > cap_) {
+            rehash_(new_cap);
+        }
+    }
+
+    iterator find(const Key &key) noexcept {
+        size_type idx = find_slot_(key);
+        if (idx == cap_) {
+            return end();
+        }
+        return iterator(slots_, idx, cap_);
+    }
+
+    const_iterator find(const Key &key) const noexcept {
+        size_type idx = find_slot_(key);
+        if (idx == cap_) {
+            return end();
+        }
+        return const_iterator(slots_, idx, cap_);
+    }
+
+    bool contains(const Key &key) const noexcept {
+        return find_slot_(key) != cap_;
+    }
+
+    size_type count(const Key &key) const noexcept {
+        return contains(key) ? 1U : 0U;
+    }
+
+    Value &operator[](const Key &key) {
+        ensure_capacity_();
+        size_type idx = find_or_insert_slot_(key);
+        if (slots_[idx].State != SLOT_OCCUPIED) {
+            if (slots_[idx].State == SLOT_DELETED) {
+                --tombstones_;
+            }
+            new (slots_[idx].ptr()) value_type(key, Value());
+            slots_[idx].State = SLOT_OCCUPIED;
+            ++size_;
+        }
+        return slots_[idx].ptr()->second;
+    }
+
+    template <typename V>
+    void insert_or_assign(const Key &key, V &&val) {
+        ensure_capacity_();
+        size_type idx = find_or_insert_slot_(key);
+        if (slots_[idx].State == SLOT_OCCUPIED) {
+            slots_[idx].ptr()->second = VOIDC_STD_NS::forward<V>(val);
+        } else {
+            if (slots_[idx].State == SLOT_DELETED) {
+                --tombstones_;
+            }
+            new (slots_[idx].ptr()) value_type(key, VOIDC_STD_NS::forward<V>(val));
+            slots_[idx].State = SLOT_OCCUPIED;
+            ++size_;
+        }
+    }
+
+    size_type erase(const Key &key) noexcept {
+        size_type idx = find_slot_(key);
+        if (idx == cap_) {
+            return 0U;
+        }
+        slots_[idx].ptr()->~value_type();
+        slots_[idx].State = SLOT_DELETED;
+        --size_;
+        ++tombstones_;
+        return 1U;
+    }
+
+private:
+    static Slot *alloc_slots_(size_type count) {
+        if (count > (static_cast<size_type>(-1) / sizeof(Slot))) {
+            abort();
+        }
+        Slot *mem = static_cast<Slot *>(malloc(count * sizeof(Slot)));
+        if (mem == nullptr) {
+            abort();
+        }
+        for (size_type i = 0U; i < count; ++i) {
+            mem[i].State = SLOT_EMPTY;
+        }
+        return mem;
+    }
+
+    void ensure_capacity_() {
+        if (cap_ == 0U) {
+            rehash_(16U);
+            return;
+        }
+        if ((size_ + tombstones_ + 1U) * 10U >= cap_ * 7U) {
+            size_type next_cap = (size_ * 2U >= cap_) ? (cap_ * 2U) : cap_;
+            if (next_cap < 16U) {
+                next_cap = 16U;
+            }
+            rehash_(next_cap);
+        }
+    }
+
+    void rehash_(size_type new_cap) {
+        Slot *fresh = alloc_slots_(new_cap);
+        size_type mask = new_cap - 1U;
+        for (size_type i = 0U; i < cap_; ++i) {
+            if (slots_[i].State == SLOT_OCCUPIED) {
+                value_type *old_kv = slots_[i].ptr();
+                size_type pos = hasher_(old_kv->first) & mask;
+                while (fresh[pos].State == SLOT_OCCUPIED) {
+                    pos = (pos + 1U) & mask;
+                }
+                new (fresh[pos].ptr()) value_type(
+                    old_kv->first,
+                    VOIDC_STD_NS::move(old_kv->second)
+                );
+                fresh[pos].State = SLOT_OCCUPIED;
+                old_kv->~value_type();
+            }
+        }
+        if (slots_ != nullptr) {
+            free(slots_);
+        }
+        slots_ = fresh;
+        cap_ = new_cap;
+        tombstones_ = 0U;
+    }
+
+    size_type find_slot_(const Key &key) const noexcept {
+        if (cap_ == 0U) {
+            return 0U;
+        }
+        size_type mask = cap_ - 1U;
+        size_type pos = hasher_(key) & mask;
+        for (size_type probe = 0U; probe < cap_; ++probe) {
+            if (slots_[pos].State == SLOT_EMPTY) {
+                return cap_;
+            }
+            if (slots_[pos].State == SLOT_OCCUPIED
+                && slots_[pos].ptr()->first == key
+            ) {
+                return pos;
+            }
+            pos = (pos + 1U) & mask;
+        }
+        return cap_;
+    }
+
+    size_type find_or_insert_slot_(const Key &key) const noexcept {
+        size_type mask = cap_ - 1U;
+        size_type pos = hasher_(key) & mask;
+        size_type first_deleted = cap_;
+        for (size_type probe = 0U; probe < cap_; ++probe) {
+            if (slots_[pos].State == SLOT_EMPTY) {
+                return (first_deleted != cap_) ? first_deleted : pos;
+            }
+            if (slots_[pos].State == SLOT_DELETED) {
+                if (first_deleted == cap_) {
+                    first_deleted = pos;
+                }
+            } else if (slots_[pos].ptr()->first == key) {
+                return pos;
+            }
+            pos = (pos + 1U) & mask;
+        }
+        return first_deleted;
+    }
+
+    Slot      *slots_;
+    size_type  size_;
+    size_type  tombstones_;
+    size_type  cap_;
+    Hash       hasher_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

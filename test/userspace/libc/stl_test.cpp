@@ -12,6 +12,8 @@
 #include "userspace/libc/include/string"
 #include "userspace/libc/include/functional"
 #include "userspace/libc/include/atomic"
+#include "userspace/libc/include/algorithm"
+#include "userspace/libc/include/unordered_map"
 
 namespace {
 
@@ -221,6 +223,75 @@ void test_function_and_atomic() {
     assert(--a64 == 100ULL);
 }
 
+// ====== test_algorithm_and_map ======
+
+void test_algorithm_and_map() {
+    assert(void_std::min(3, 7) == 3);
+    assert(void_std::max(3, 7) == 7);
+    assert(void_std::clamp(15, 0, 10) == 10);
+    assert(void_std::clamp(-5, 0, 10) == 0);
+
+    void_std::vector<int> nums;
+    int raw[8] = {42, 7, 19, 3, 99, 7, 1, 25};
+    for (int i = 0; i < 8; ++i) {
+        nums.push_back(raw[i]);
+    }
+    void_std::sort(nums.begin(), nums.end());
+    for (size_t i = 1U; i < nums.size(); ++i) {
+        assert(nums[i - 1U] <= nums[i]);
+    }
+    assert(nums[0] == 1 && nums[7] == 99);
+    auto lb = void_std::lower_bound(nums.begin(), nums.end(), 19);
+    assert(lb != nums.end() && *lb == 19);
+    auto new_end = void_std::remove_if(nums.begin(), nums.end(), [](int x) {
+        return x == 7;
+    });
+    assert(static_cast<size_t>(new_end - nums.begin()) == 6U);
+
+    assert(g_live_objects == 0);
+    {
+        void_std::unordered_map<void_std::string, TrackedObj> map;
+        char kbuf[32];
+        for (int i = 0; i < 200; ++i) {
+            snprintf(kbuf, sizeof(kbuf), "key_%d", i);
+            map.insert_or_assign(void_std::string(kbuf), TrackedObj(i * 3));
+        }
+        assert(map.size() == 200U);
+        assert(g_live_objects == 200);
+        assert(map.contains(void_std::string("key_123")));
+        assert(map.find(void_std::string("key_123"))->second.Value == 369);
+
+        // Erase half (creates tombstones), then reinsert new keys.
+        for (int i = 0; i < 100; ++i) {
+            snprintf(kbuf, sizeof(kbuf), "key_%d", i);
+            assert(map.erase(void_std::string(kbuf)) == 1U);
+        }
+        assert(map.size() == 100U);
+        assert(g_live_objects == 100);
+        assert(!map.contains(void_std::string("key_0")));
+        assert(map.contains(void_std::string("key_199")));
+
+        for (int i = 200; i < 260; ++i) {
+            snprintf(kbuf, sizeof(kbuf), "key_%d", i);
+            map[void_std::string(kbuf)] = TrackedObj(i);
+        }
+        assert(map.size() == 160U);
+        assert(g_live_objects == 160);
+
+        size_t iter_count = 0U;
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            ++iter_count;
+        }
+        assert(iter_count == 160U);
+
+        void_std::unordered_map<void_std::string, TrackedObj> copy(map);
+        assert(copy.size() == 160U);
+        void_std::unordered_map<void_std::string, TrackedObj> moved(void_std::move(copy));
+        assert(copy.empty() && moved.size() == 160U);
+    }
+    assert(g_live_objects == 0);
+}
+
 } // namespace
 
 // ====== main ======
@@ -230,6 +301,7 @@ int main() {
     test_vector();
     test_string();
     test_function_and_atomic();
+    test_algorithm_and_map();
     puts("USERSPACE_LIBC_STL_HOST_OK");
     return 0;
 }

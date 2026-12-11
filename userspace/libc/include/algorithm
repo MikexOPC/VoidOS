@@ -1,0 +1,248 @@
+#ifndef VOIDC_ALGORITHM
+#define VOIDC_ALGORITHM
+
+#include <stddef.h>
+
+#ifdef VOIDC_STL_HOST_TEST
+#include "utility"
+#else
+#include <utility>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== min / max / clamp ======
+
+template <typename T>
+constexpr const T &min(const T &a, const T &b) {
+    return (b < a) ? b : a;
+}
+
+template <typename T>
+constexpr const T &max(const T &a, const T &b) {
+    return (a < b) ? b : a;
+}
+
+template <typename T>
+constexpr const T &clamp(const T &v, const T &lo, const T &hi) {
+    return (v < lo) ? lo : ((hi < v) ? hi : v);
+}
+
+// ====== iter_swap / reverse ======
+
+template <typename It>
+void iter_swap(It a, It b) {
+    VOIDC_STD_NS::swap(*a, *b);
+}
+
+template <typename BidirIt>
+void reverse(BidirIt first, BidirIt last) {
+    while (first != last && first != --last) {
+        VOIDC_STD_NS::iter_swap(first, last);
+        ++first;
+    }
+}
+
+// ====== find / find_if / count / count_if ======
+
+template <typename InputIt, typename T>
+InputIt find(InputIt first, InputIt last, const T &value) {
+    for (; first != last; ++first) {
+        if (*first == value) {
+            return first;
+        }
+    }
+    return last;
+}
+
+template <typename InputIt, typename UnaryPred>
+InputIt find_if(InputIt first, InputIt last, UnaryPred pred) {
+    for (; first != last; ++first) {
+        if (pred(*first)) {
+            return first;
+        }
+    }
+    return last;
+}
+
+template <typename InputIt, typename T>
+size_t count(InputIt first, InputIt last, const T &value) {
+    size_t n = 0U;
+    for (; first != last; ++first) {
+        if (*first == value) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+template <typename InputIt, typename UnaryPred>
+size_t count_if(InputIt first, InputIt last, UnaryPred pred) {
+    size_t n = 0U;
+    for (; first != last; ++first) {
+        if (pred(*first)) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+// ====== copy / fill / equal ======
+
+template <typename InputIt, typename OutputIt>
+OutputIt copy(InputIt first, InputIt last, OutputIt d_first) {
+    for (; first != last; ++first, ++d_first) {
+        *d_first = *first;
+    }
+    return d_first;
+}
+
+template <typename ForwardIt, typename T>
+void fill(ForwardIt first, ForwardIt last, const T &value) {
+    for (; first != last; ++first) {
+        *first = value;
+    }
+}
+
+template <typename InputIt1, typename InputIt2>
+bool equal(InputIt1 first1, InputIt1 last1, InputIt2 first2) {
+    for (; first1 != last1; ++first1, ++first2) {
+        if (!(*first1 == *first2)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ====== all_of / any_of / none_of ======
+
+template <typename InputIt, typename UnaryPred>
+bool all_of(InputIt first, InputIt last, UnaryPred pred) {
+    for (; first != last; ++first) {
+        if (!pred(*first)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <typename InputIt, typename UnaryPred>
+bool any_of(InputIt first, InputIt last, UnaryPred pred) {
+    for (; first != last; ++first) {
+        if (pred(*first)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename InputIt, typename UnaryPred>
+bool none_of(InputIt first, InputIt last, UnaryPred pred) {
+    return !VOIDC_STD_NS::any_of(first, last, pred);
+}
+
+// ====== remove / remove_if ======
+
+template <typename ForwardIt, typename T>
+ForwardIt remove(ForwardIt first, ForwardIt last, const T &value) {
+    first = VOIDC_STD_NS::find(first, last, value);
+    if (first != last) {
+        for (ForwardIt it = first; ++it != last;) {
+            if (!(*it == value)) {
+                *first = VOIDC_STD_NS::move(*it);
+                ++first;
+            }
+        }
+    }
+    return first;
+}
+
+template <typename ForwardIt, typename UnaryPred>
+ForwardIt remove_if(ForwardIt first, ForwardIt last, UnaryPred pred) {
+    first = VOIDC_STD_NS::find_if(first, last, pred);
+    if (first != last) {
+        for (ForwardIt it = first; ++it != last;) {
+            if (!pred(*it)) {
+                *first = VOIDC_STD_NS::move(*it);
+                ++first;
+            }
+        }
+    }
+    return first;
+}
+
+// ====== lower_bound ======
+
+template <typename RandomIt, typename T>
+RandomIt lower_bound(RandomIt first, RandomIt last, const T &value) {
+    ptrdiff_t count = last - first;
+    while (count > 0) {
+        ptrdiff_t step = count / 2;
+        RandomIt mid = first + step;
+        if (*mid < value) {
+            first = mid + 1;
+            count -= step + 1;
+        } else {
+            count = step;
+        }
+    }
+    return first;
+}
+
+// ====== sort (in-place heapsort: O(n log n) worst-case, O(1) stack) ======
+
+namespace detail {
+
+template <typename RandomIt, typename Compare>
+void sift_down(RandomIt first, ptrdiff_t start, ptrdiff_t end, Compare comp) {
+    ptrdiff_t root = start;
+    while ((root * 2 + 1) <= end) {
+        ptrdiff_t child = root * 2 + 1;
+        ptrdiff_t swap_idx = root;
+        if (comp(*(first + swap_idx), *(first + child))) {
+            swap_idx = child;
+        }
+        if ((child + 1) <= end
+            && comp(*(first + swap_idx), *(first + child + 1))
+        ) {
+            swap_idx = child + 1;
+        }
+        if (swap_idx == root) {
+            return;
+        }
+        VOIDC_STD_NS::iter_swap(first + root, first + swap_idx);
+        root = swap_idx;
+    }
+}
+
+} // namespace detail
+
+template <typename RandomIt, typename Compare>
+void sort(RandomIt first, RandomIt last, Compare comp) {
+    ptrdiff_t count = last - first;
+    if (count < 2) {
+        return;
+    }
+    for (ptrdiff_t start = (count - 2) / 2; start >= 0; --start) {
+        detail::sift_down(first, start, count - 1, comp);
+    }
+    for (ptrdiff_t end = count - 1; end > 0; --end) {
+        VOIDC_STD_NS::iter_swap(first, first + end);
+        detail::sift_down(first, 0, end - 1, comp);
+    }
+}
+
+template <typename RandomIt>
+void sort(RandomIt first, RandomIt last) {
+    VOIDC_STD_NS::sort(first, last, [](const auto &a, const auto &b) {
+        return a < b;
+    });
+}
+
+} // namespace VOIDC_STD_NS
+
+#endif
