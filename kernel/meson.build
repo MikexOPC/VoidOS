@@ -162,11 +162,12 @@ if get_option('profile') == 'ordinary'
         ),
         command: [
             'powershell', '-NoProfile', '-Command',
-            '$cc = (Get-Command clang -ErrorAction SilentlyContinue).Source; '
-            + 'if (!$cc -and (Test-Path "C:\\msys64\\ucrt64\\bin\\clang.exe")) { $cc = "C:\\msys64\\ucrt64\\bin\\clang.exe" }; '
-            + 'if (!$cc -and (Test-Path "C:\\Program Files\\LLVM\\bin\\clang.exe")) { $cc = "C:\\Program Files\\LLVM\\bin\\clang.exe" }; '
-            + 'if (!$cc) { throw "clang not found" }; '
-            + '$cxx = Join-Path (Split-Path $cc) "clang++.exe"; '
+            '$dirs = @("C:\\Program Files\\LLVM\\bin", "C:\\msys64\\ucrt64\\bin"); '
+            + '$cmd = Get-Command clang -ErrorAction SilentlyContinue; if ($cmd) { $dirs += (Split-Path $cmd.Source) }; '
+            + '$llvm = $null; foreach ($d in $dirs) { if ((Test-Path (Join-Path $d "clang.exe")) -and (Test-Path (Join-Path $d "ld.lld.exe"))) { $llvm = $d; break } }; '
+            + 'if (!$llvm) { throw "clang.exe + ld.lld.exe pair not found" }; '
+            + '$env:PATH = "$llvm;$env:PATH"; '
+            + '$cc = Join-Path $llvm "clang.exe"; $cxx = Join-Path $llvm "clang++.exe"; '
             + '$tmp = Join-Path \'' + out + '\' "voidc-obj"; New-Item -ItemType Directory -Force -Path $tmp | Out-Null; '
             + '$inc = \'' + (repo / 'userspace/libc/include') + '\'; '
             + '$cf = @("--target=x86_64-unknown-none-elf","-ffreestanding","-fno-builtin","-fPIC","-O2","-Wall","-Wextra","-Werror","-I$inc"); '
