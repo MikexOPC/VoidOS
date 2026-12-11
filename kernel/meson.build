@@ -165,6 +165,7 @@ if get_option('profile') == 'ordinary'
             repo / 'userspace/libc/sys/pthread.c',
             repo / 'userspace/libc/sys/dirent.c',
             repo / 'userspace/libc/sys/env.c',
+            repo / 'userspace/libc/sys/net.c',
             repo / 'userspace/libc/cxx/cxx_runtime.cpp',
             repo / 'userspace/libc/cxx/cxx_rtti.cpp',
             repo / 'userspace/libc/cxx/unwind_dwarf.cpp',

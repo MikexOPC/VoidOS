@@ -85,6 +85,7 @@ def main() -> None:
         (cc, cflags, libc / "sys" / "pthread.c", obj_dir / "pthread.o"),
         (cc, cflags, libc / "sys" / "dirent.c", obj_dir / "dirent.o"),
         (cc, cflags, libc / "sys" / "env.c", obj_dir / "env.o"),
+        (cc, cflags, libc / "sys" / "net.c", obj_dir / "net.o"),
         (cxx, cxxflags_rt, libc / "cxx" / "cxx_runtime.cpp", obj_dir / "cxx_runtime.o"),
         (cxx, cxxflags_rt, libc / "cxx" / "cxx_rtti.cpp", obj_dir / "cxx_rtti.o"),
         (cxx, cxxflags_rt, libc / "cxx" / "unwind_dwarf.cpp", obj_dir / "unwind_dwarf.o"),

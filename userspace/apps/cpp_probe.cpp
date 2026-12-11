@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <condition_variable>
 #include <dirent.h>
@@ -9,6 +10,8 @@
 #include <math.h>
 #include <memory>
 #include <mutex>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -19,6 +22,7 @@
 #include <string.h>
 #include <sys/futex.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <thread>
 #include <time.h>
@@ -775,11 +779,47 @@ extern "C" int main() {
     }
     (void)unsetenv("QT_QUICK_BACKEND");
 
+    // 19. Verify POSIX socket API, inet_pton/inet_ntop, getaddrinfo (numeric), and byte-order helpers.
+    struct in_addr ip4 = {};
+    char ip_str[INET_ADDRSTRLEN] = {};
+    if (inet_pton(AF_INET, "192.168.1.42", &ip4) != 1
+        || !inet_ntop(AF_INET, &ip4, ip_str, sizeof(ip_str))
+        || strcmp(ip_str, "192.168.1.42") != 0
+        || inet_pton(AF_INET, "256.1.1.1", &ip4) != 0
+        || inet_pton(AF_INET, "01.2.3.4", &ip4) != 0
+        || ntohs(htons(8080U)) != 8080U
+    ) {
+        write_str("CPP17_FAIL_INET\n");
+        return 63;
+    }
+    struct addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICHOST;
+    struct addrinfo *ai = nullptr;
+    if (getaddrinfo("127.0.0.1", "8080", &hints, &ai) != 0
+        || !ai
+        || !ai->ai_addr
+    ) {
+        write_str("CPP17_FAIL_GETADDRINFO\n");
+        return 64;
+    }
+    int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock < 0
+        || bind(sock, ai->ai_addr, ai->ai_addrlen) != 0
+        || close(sock) != 0
+    ) {
+        freeaddrinfo(ai);
+        write_str("CPP17_FAIL_SOCKET\n");
+        return 65;
+    }
+    freeaddrinfo(ai);
+
     char msg[128];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=2)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

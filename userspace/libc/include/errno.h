@@ -13,9 +13,17 @@
 #define EINVAL    22
 #define EMFILE    24
 #define EPIPE     32
-#define ERANGE    34
-#define ENOSYS    38
-#define ETIMEDOUT 110
+#define ERANGE          34
+#define ENOSYS          38
+#define ENOTSOCK        88
+#define EPROTONOSUPPORT 93
+#define EOPNOTSUPP      95
+#define EAFNOSUPPORT    97
+#define EADDRINUSE      98
+#define EISCONN         106
+#define ENOTCONN        107
+#define ETIMEDOUT       110
+#define ECONNREFUSED    111
 
 #ifdef __cplusplus
 extern "C" {

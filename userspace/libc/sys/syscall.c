@@ -19,6 +19,11 @@
 static void (*atexit_handlers[VOIDC_MAX_ATEXIT])(void);
 static size_t atexit_count = 0U;
 
+extern int voidc_sock_is_fd(int fd);
+extern int voidc_sock_close(int fd);
+extern ssize_t recv(int sockfd, void *buf, size_t len, int flags);
+extern ssize_t send(int sockfd, const void *buf, size_t len, int flags);
+
 // ====== void_syscall ======
 
 // Intel SDM Vol. 2B, SYSCALL: rax=number, rdi/rsi/rdx=args, rcx/r11 clobbered.
@@ -99,6 +104,9 @@ ssize_t read(int fd, void *buf, size_t count) {
         errno = (fd < 0) ? EBADF : EINVAL;
         return -1;
     }
+    if (voidc_sock_is_fd(fd)) {
+        return recv(fd, buf, count, 0);
+    }
     int64_t res = void_syscall(SYS_READ, (uint64_t)(uint32_t)fd, (uint64_t)(uintptr_t)buf, (uint64_t)count);
     if (res < 0) {
         errno = (res == -6) ? EAGAIN : EIO;
@@ -115,6 +123,9 @@ ssize_t write(int fd, const void *buf, size_t count) {
     ) {
         errno = (fd < 0) ? EBADF : EINVAL;
         return -1;
+    }
+    if (voidc_sock_is_fd(fd)) {
+        return send(fd, buf, count, 0);
     }
     int64_t res = 0;
     if (fd == STDOUT_FILENO
@@ -271,6 +282,9 @@ int close(int fd) {
     if (fd < 0) {
         errno = EBADF;
         return -1;
+    }
+    if (voidc_sock_is_fd(fd)) {
+        return voidc_sock_close(fd);
     }
     int64_t res = void_syscall(SYS_CLOSE, (uint64_t)(uint32_t)fd, 0UL, 0UL);
     if (res < 0) {

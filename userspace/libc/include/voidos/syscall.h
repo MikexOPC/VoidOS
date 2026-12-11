@@ -23,9 +23,16 @@
 #define SYS_SHM_VIEW       24UL
 #define SYS_GUI_WAIT       27UL
 #define SYS_SYS_INFO       28UL
+#define SYS_NET_RESOLVE    32UL
+#define SYS_NET_TCP_OPEN   33UL
+#define SYS_NET_TCP_SEND   34UL
+#define SYS_NET_TCP_RECV   35UL
+#define SYS_NET_TCP_CLOSE  36UL
 #define SYS_MKDIR          37UL
 #define SYS_RMDIR          38UL
 #define SYS_RENAME         39UL
+#define SYS_NET_TCP_LISTEN 40UL
+#define SYS_NET_TCP_ACCEPT 41UL
 #define SYS_MMAP           44UL
 #define SYS_MUNMAP         45UL
 #define SYS_MPROTECT       46UL
