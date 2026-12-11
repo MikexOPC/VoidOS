@@ -10,6 +10,8 @@
 #include "userspace/libc/include/memory"
 #include "userspace/libc/include/vector"
 #include "userspace/libc/include/string"
+#include "userspace/libc/include/functional"
+#include "userspace/libc/include/atomic"
 
 namespace {
 
@@ -183,6 +185,42 @@ void test_string() {
     assert(names[99] == "widget_item_long_name_exceeding_sso");
 }
 
+// ====== test_function_and_atomic ======
+
+void test_function_and_atomic() {
+    assert(g_live_objects == 0);
+    {
+        TrackedObj cap(10);
+        void_std::function<int(int)> fn = [cap](int x) {
+            return cap.Value + x;
+        };
+        assert(static_cast<bool>(fn));
+        assert(fn(5) == 15);
+        void_std::function<int(int)> copy = fn;
+        assert(copy(7) == 17);
+        void_std::function<int(int)> moved = void_std::move(copy);
+        assert(!copy && moved(3) == 13);
+        moved = nullptr;
+        assert(!moved);
+    }
+    assert(g_live_objects == 0);
+
+    void_std::atomic<uint32_t> a32(10U);
+    assert(a32.load() == 10U);
+    assert(a32.fetch_add(5U) == 10U);
+    assert(a32.load() == 15U);
+    uint32_t exp = 15U;
+    assert(a32.compare_exchange_strong(exp, 20U));
+    assert(a32.load() == 20U);
+    exp = 99U;
+    assert(!a32.compare_exchange_strong(exp, 30U));
+    assert(exp == 20U);
+
+    void_std::atomic<uint64_t> a64(100ULL);
+    assert(++a64 == 101ULL);
+    assert(--a64 == 100ULL);
+}
+
 } // namespace
 
 // ====== main ======
@@ -191,6 +229,7 @@ int main() {
     test_smart_pointers();
     test_vector();
     test_string();
+    test_function_and_atomic();
     puts("USERSPACE_LIBC_STL_HOST_OK");
     return 0;
 }

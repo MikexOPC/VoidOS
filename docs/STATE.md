@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`d1470f6c`).
-- **Contatore revisione di rotta (ogni 5 task):** `2/5` (Fetta 3 Task 1 + Task 2 complete).
+- **Branch attivo / Commit di rollback:** `main` (`c8afa8a6`).
+- **Contatore revisione di rotta (ogni 5 task):** `4/5` (Fetta 3 completa: POSIX `pipe`/`stat`/`getpid`/`dirent.h` + RTTI `-frtti` + mini-STL C++17 freestanding).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -18,10 +18,10 @@
 
 - `98806fe4` + `41810456` + `d1470f6c` — **Fetta 2 (`futex` + `poll` + thread utente SMP + TLS `MSR_FS_BASE` + `pthread`):** coda `futex` isolata per CR3, `SYS_FUTEX_WAIT`/`WAKE`, `SYS_POLL`, `SYS_THREAD_CREATE`, `SYS_SET_FS_BASE`, `KERNEL_PROC_FLAG_THREAD` (stesso spazio CR3, zero escalation, teardown sicuro `SharedAddressSpace`), `userspace/libc/pthread.c` (`pthread_create`/`join`, `pthread_mutex` su `futex`, `pthread_cond`), `malloc.c` thread-safe; verificati 2 thread C++17 reali in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
-- `f4f0fa60` + Task 2 — **Fetta 3 (POSIX `pipe`/`stat`/`getpid`/`dirent.h` + C++17 RTTI reale `-frtti`):** aggiunti `kernel/process/pipe.{h,c}` (tabella dinamica fino a 256 slot, ring buffer 4 KiB, `POLLIN`/`POLLOUT`/`POLLHUP`/`POLLERR`), `SYS_PIPE=52`, `SYS_STAT=53`, `SYS_GETPID=54`, `dirent.h`/`dirent.c`, `process_pipe_host` (ASan PASS); implementato Itanium C++ ABI §2.9 RTTI (`userspace/libc/include/typeinfo`, `userspace/libc/cxx_rtti.cpp`: `typeid`, `__dynamic_cast` SI + MI cross-cast), `__cxa_guard` thread-safe, `.eh_frame` conservato in `link-cpp.ld`; verificato tutto in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+- `f4f0fa60` + `c8afa8a6` + `b6b0acf0` + Task 3.2 — **Fetta 3 (POSIX `pipe`/`stat`/`getpid`/`dirent.h` + C++17 RTTI reale `-frtti` + mini-STL C++17 freestanding):** aggiunti `kernel/process/pipe.{h,c}`, `SYS_PIPE=52`, `SYS_STAT=53`, `SYS_GETPID=54`, `dirent.h`/`dirent.c`, `process_pipe_host` (ASan); implementato Itanium C++ ABI §2.9 RTTI (`typeinfo`, `cxx_rtti.cpp`), `__cxa_guard` thread-safe, `.eh_frame` in `link-cpp.ld`; aggiunti header STL C++17 freestanding (`<utility>`, `<new>`, `<memory>`, `<vector>`, `<string>`, `<functional>`, `<atomic>`, `<mutex>`) + `userspace_libc_stl_host` (ASan); verificato tutto in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
 ## Task corrente
-- **Fetta 3 — Task 3 (da approvare):** eccezioni C++ (`try`/`catch` via DWARF `.eh_frame`) + STL base (`libc++` / header C++17), oppure push locale di tutti i 10 commit accumulati per verifica CI su GitHub.
+- **Fetta 3 chiusa in locale (2 commit pronti per push).** Prossimi fronti possibili: adattare il prototipo GUI C++17 dell'utente sopra VoidOS (`voidos/gui.hpp` + mini-STL + `pthread` + `pipe`/`poll`), oppure eccezioni C++ DWARF (`libunwind`/`libc++abi`).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

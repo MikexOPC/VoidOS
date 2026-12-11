@@ -1,0 +1,144 @@
+#ifndef VOIDC_FUNCTIONAL
+#define VOIDC_FUNCTIONAL
+
+#include <stddef.h>
+#include <stdlib.h>
+
+#ifdef VOIDC_STL_HOST_TEST
+#include "utility"
+#else
+#include <utility>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+namespace detail {
+
+template <typename A, typename B>
+struct is_same_type {
+    static constexpr bool value = false;
+};
+
+template <typename A>
+struct is_same_type<A, A> {
+    static constexpr bool value = true;
+};
+
+template <typename T>
+struct remove_cv_type {
+    using type = T;
+};
+
+template <typename T>
+struct remove_cv_type<const T> {
+    using type = T;
+};
+
+} // namespace detail
+
+template <typename Signature>
+class function;
+
+// ====== function<R(Args...)> ======
+
+template <typename R, typename... Args>
+class function<R(Args...)> {
+public:
+    constexpr function() noexcept : callable_(nullptr) {}
+    constexpr function(decltype(nullptr)) noexcept : callable_(nullptr) {}
+
+    template <
+        typename F,
+        typename = enable_if_t<
+            !detail::is_same_type<
+                typename detail::remove_cv_type<remove_reference_t<F>>::type,
+                function
+            >::value
+        >
+    >
+    function(F &&f) : callable_(new Model<remove_reference_t<F>>(VOIDC_STD_NS::forward<F>(f))) {}
+
+    function(const function &other)
+        : callable_(other.callable_ ? other.callable_->clone() : nullptr) {}
+
+    function(function &&other) noexcept : callable_(other.callable_) {
+        other.callable_ = nullptr;
+    }
+
+    ~function() noexcept {
+        delete callable_;
+        callable_ = nullptr;
+    }
+
+    function &operator=(decltype(nullptr)) noexcept {
+        delete callable_;
+        callable_ = nullptr;
+        return *this;
+    }
+
+    function &operator=(const function &other) {
+        if (this != &other) {
+            Concept *fresh = other.callable_ ? other.callable_->clone() : nullptr;
+            delete callable_;
+            callable_ = fresh;
+        }
+        return *this;
+    }
+
+    function &operator=(function &&other) noexcept {
+        if (this != &other) {
+            delete callable_;
+            callable_ = other.callable_;
+            other.callable_ = nullptr;
+        }
+        return *this;
+    }
+
+    explicit operator bool() const noexcept {
+        return callable_ != nullptr;
+    }
+
+    R operator()(Args... args) const {
+        if (callable_ == nullptr) {
+            abort();
+        }
+        return callable_->invoke(VOIDC_STD_NS::forward<Args>(args)...);
+    }
+
+    void swap(function &other) noexcept {
+        VOIDC_STD_NS::swap(callable_, other.callable_);
+    }
+
+private:
+    struct Concept {
+        virtual ~Concept() = default;
+        virtual R invoke(Args &&...args) const = 0;
+        virtual Concept *clone() const = 0;
+    };
+
+    template <typename F>
+    struct Model final : public Concept {
+        mutable F Fn;
+
+        explicit Model(const F &f) : Fn(f) {}
+        explicit Model(F &&f) : Fn(VOIDC_STD_NS::move(f)) {}
+
+        R invoke(Args &&...args) const override {
+            return Fn(VOIDC_STD_NS::forward<Args>(args)...);
+        }
+
+        Concept *clone() const override {
+            return new Model<F>(Fn);
+        }
+    };
+
+    Concept *callable_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

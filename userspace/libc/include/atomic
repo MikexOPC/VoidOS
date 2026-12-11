@@ -1,0 +1,237 @@
+#ifndef VOIDC_ATOMIC
+#define VOIDC_ATOMIC
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== memory_order ======
+
+enum memory_order {
+    memory_order_relaxed = 0,
+    memory_order_consume = 1,
+    memory_order_acquire = 2,
+    memory_order_release = 3,
+    memory_order_acq_rel = 4,
+    memory_order_seq_cst = 5
+};
+
+// ====== atomic<T> ======
+
+template <typename T>
+class atomic {
+public:
+    static_assert(sizeof(T) == 1U || sizeof(T) == 2U || sizeof(T) == 4U || sizeof(T) == 8U,
+        "atomic<T> supports 1, 2, 4, or 8 byte scalar types");
+
+    constexpr atomic() noexcept : val_(T{}) {}
+    constexpr atomic(T desired) noexcept : val_(desired) {}
+
+    atomic(const atomic &) = delete;
+    atomic &operator=(const atomic &) = delete;
+
+    T load(memory_order order = memory_order_seq_cst) const noexcept {
+#ifdef _MSC_VER
+        (void)order;
+        T v = *const_cast<const volatile T *>(&val_);
+        _ReadWriteBarrier();
+        return v;
+#else
+        return __atomic_load_n(&val_, to_builtin_order_(order));
+#endif
+    }
+
+    void store(T desired, memory_order order = memory_order_seq_cst) noexcept {
+#ifdef _MSC_VER
+        (void)order;
+        _ReadWriteBarrier();
+        *const_cast<volatile T *>(&val_) = desired;
+        _ReadWriteBarrier();
+#else
+        __atomic_store_n(&val_, desired, to_builtin_order_(order));
+#endif
+    }
+
+    T exchange(T desired, memory_order order = memory_order_seq_cst) noexcept {
+#ifdef _MSC_VER
+        (void)order;
+        if constexpr (sizeof(T) == 4U) {
+            return static_cast<T>(_InterlockedExchange(
+                reinterpret_cast<volatile long *>(&val_),
+                static_cast<long>(desired)
+            ));
+        } else if constexpr (sizeof(T) == 8U) {
+            return static_cast<T>(_InterlockedExchange64(
+                reinterpret_cast<volatile long long *>(&val_),
+                static_cast<long long>(desired)
+            ));
+        } else {
+            T old = val_;
+            val_ = desired;
+            return old;
+        }
+#else
+        return __atomic_exchange_n(&val_, desired, to_builtin_order_(order));
+#endif
+    }
+
+    bool compare_exchange_strong(
+        T &expected,
+        T desired,
+        memory_order success = memory_order_seq_cst,
+        memory_order failure = memory_order_seq_cst
+    ) noexcept {
+#ifdef _MSC_VER
+        (void)success;
+        (void)failure;
+        if constexpr (sizeof(T) == 4U) {
+            long prev = _InterlockedCompareExchange(
+                reinterpret_cast<volatile long *>(&val_),
+                static_cast<long>(desired),
+                static_cast<long>(expected)
+            );
+            if (prev == static_cast<long>(expected)) {
+                return true;
+            }
+            expected = static_cast<T>(prev);
+            return false;
+        } else if constexpr (sizeof(T) == 8U) {
+            long long prev = _InterlockedCompareExchange64(
+                reinterpret_cast<volatile long long *>(&val_),
+                static_cast<long long>(desired),
+                static_cast<long long>(expected)
+            );
+            if (prev == static_cast<long long>(expected)) {
+                return true;
+            }
+            expected = static_cast<T>(prev);
+            return false;
+        } else {
+            if (val_ == expected) {
+                val_ = desired;
+                return true;
+            }
+            expected = val_;
+            return false;
+        }
+#else
+        return __atomic_compare_exchange_n(
+            &val_,
+            &expected,
+            desired,
+            false,
+            to_builtin_order_(success),
+            to_builtin_order_(failure)
+        );
+#endif
+    }
+
+    bool compare_exchange_weak(
+        T &expected,
+        T desired,
+        memory_order success = memory_order_seq_cst,
+        memory_order failure = memory_order_seq_cst
+    ) noexcept {
+        return compare_exchange_strong(expected, desired, success, failure);
+    }
+
+    T fetch_add(T arg, memory_order order = memory_order_seq_cst) noexcept {
+#ifdef _MSC_VER
+        (void)order;
+        if constexpr (sizeof(T) == 4U) {
+            return static_cast<T>(_InterlockedExchangeAdd(
+                reinterpret_cast<volatile long *>(&val_),
+                static_cast<long>(arg)
+            ));
+        } else if constexpr (sizeof(T) == 8U) {
+            return static_cast<T>(_InterlockedExchangeAdd64(
+                reinterpret_cast<volatile long long *>(&val_),
+                static_cast<long long>(arg)
+            ));
+        } else {
+            T old = val_;
+            val_ = static_cast<T>(val_ + arg);
+            return old;
+        }
+#else
+        return __atomic_fetch_add(&val_, arg, to_builtin_order_(order));
+#endif
+    }
+
+    T fetch_sub(T arg, memory_order order = memory_order_seq_cst) noexcept {
+#ifdef _MSC_VER
+        (void)order;
+        if constexpr (sizeof(T) == 4U) {
+            return static_cast<T>(_InterlockedExchangeAdd(
+                reinterpret_cast<volatile long *>(&val_),
+                -static_cast<long>(arg)
+            ));
+        } else if constexpr (sizeof(T) == 8U) {
+            return static_cast<T>(_InterlockedExchangeAdd64(
+                reinterpret_cast<volatile long long *>(&val_),
+                -static_cast<long long>(arg)
+            ));
+        } else {
+            T old = val_;
+            val_ = static_cast<T>(val_ - arg);
+            return old;
+        }
+#else
+        return __atomic_fetch_sub(&val_, arg, to_builtin_order_(order));
+#endif
+    }
+
+    operator T() const noexcept {
+        return load();
+    }
+
+    T operator=(T desired) noexcept {
+        store(desired);
+        return desired;
+    }
+
+    T operator++() noexcept {
+        return static_cast<T>(fetch_add(static_cast<T>(1)) + static_cast<T>(1));
+    }
+
+    T operator++(int) noexcept {
+        return fetch_add(static_cast<T>(1));
+    }
+
+    T operator--() noexcept {
+        return static_cast<T>(fetch_sub(static_cast<T>(1)) - static_cast<T>(1));
+    }
+
+    T operator--(int) noexcept {
+        return fetch_sub(static_cast<T>(1));
+    }
+
+private:
+#ifndef _MSC_VER
+    static constexpr int to_builtin_order_(memory_order order) noexcept {
+        switch (order) {
+        case memory_order_relaxed: return __ATOMIC_RELAXED;
+        case memory_order_consume: return __ATOMIC_CONSUME;
+        case memory_order_acquire: return __ATOMIC_ACQUIRE;
+        case memory_order_release: return __ATOMIC_RELEASE;
+        case memory_order_acq_rel: return __ATOMIC_ACQ_REL;
+        default:                   return __ATOMIC_SEQ_CST;
+        }
+    }
+#endif
+
+    T val_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

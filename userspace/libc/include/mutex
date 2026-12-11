@@ -1,0 +1,110 @@
+#ifndef VOIDC_MUTEX
+#define VOIDC_MUTEX
+
+#include <pthread.h>
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== mutex ======
+
+class mutex {
+public:
+    constexpr mutex() noexcept : native_(PTHREAD_MUTEX_INITIALIZER) {}
+    ~mutex() noexcept = default;
+
+    mutex(const mutex &) = delete;
+    mutex &operator=(const mutex &) = delete;
+
+    void lock() {
+        (void)pthread_mutex_lock(&native_);
+    }
+
+    bool try_lock() noexcept {
+        return pthread_mutex_trylock(&native_) == 0;
+    }
+
+    void unlock() noexcept {
+        (void)pthread_mutex_unlock(&native_);
+    }
+
+    pthread_mutex_t *native_handle() noexcept {
+        return &native_;
+    }
+
+private:
+    pthread_mutex_t native_;
+};
+
+// ====== lock_guard ======
+
+template <typename Mutex>
+class lock_guard {
+public:
+    explicit lock_guard(Mutex &m) : mtx_(m) {
+        mtx_.lock();
+    }
+
+    ~lock_guard() noexcept {
+        mtx_.unlock();
+    }
+
+    lock_guard(const lock_guard &) = delete;
+    lock_guard &operator=(const lock_guard &) = delete;
+
+private:
+    Mutex &mtx_;
+};
+
+// ====== unique_lock ======
+
+template <typename Mutex>
+class unique_lock {
+public:
+    explicit unique_lock(Mutex &m) : mtx_(&m), owns_(true) {
+        mtx_->lock();
+    }
+
+    unique_lock(unique_lock &&other) noexcept : mtx_(other.mtx_), owns_(other.owns_) {
+        other.mtx_ = nullptr;
+        other.owns_ = false;
+    }
+
+    ~unique_lock() noexcept {
+        if (owns_ && mtx_ != nullptr) {
+            mtx_->unlock();
+        }
+    }
+
+    unique_lock(const unique_lock &) = delete;
+    unique_lock &operator=(const unique_lock &) = delete;
+
+    void lock() {
+        if (mtx_ != nullptr && !owns_) {
+            mtx_->lock();
+            owns_ = true;
+        }
+    }
+
+    void unlock() noexcept {
+        if (mtx_ != nullptr && owns_) {
+            mtx_->unlock();
+            owns_ = false;
+        }
+    }
+
+    bool owns_lock() const noexcept {
+        return owns_;
+    }
+
+private:
+    Mutex *mtx_;
+    bool   owns_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

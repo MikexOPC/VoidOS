@@ -1,12 +1,17 @@
+#include <atomic>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <poll.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string>
 #include <string.h>
 #include <sys/futex.h>
 #include <sys/mman.h>
@@ -14,6 +19,8 @@
 #include <time.h>
 #include <typeinfo>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 #include <voidos/gui.hpp>
 
 namespace {
@@ -419,11 +426,45 @@ extern "C" int main() {
     }
     delete mi_shape;
 
+    // 11. Verify freestanding C++17 STL: vector<string>, unique_ptr, shared_ptr, function, atomic, mutex.
+    std::vector<std::string> items;
+    items.emplace_back("window");
+    items.emplace_back("button_with_long_label_for_heap_path");
+    if (items.size() != 2U
+        || items[0] != "window"
+        || items[1].find("heap_path") == std::string::npos
+    ) {
+        write_str("CPP17_FAIL_STL_VEC_STR\n");
+        return 39;
+    }
+    auto uptr = std::make_unique<RectShape>(4U, 9U);
+    auto sptr = std::make_shared<RectShape>(3U, 7U);
+    auto sptr2 = sptr;
+    std::function<uint64_t(uint64_t)> cb = [base = uptr->area()](uint64_t x) {
+        return base + x;
+    };
+    if (sptr.use_count() != 2L
+        || cb(sptr2->area()) != 57ULL
+    ) {
+        write_str("CPP17_FAIL_STL_PTR_FN\n");
+        return 40;
+    }
+    std::mutex stl_mtx;
+    std::atomic<uint32_t> stl_atom(0U);
+    {
+        std::lock_guard<std::mutex> guard(stl_mtx);
+        stl_atom.fetch_add(7U);
+    }
+    if (stl_atom.load() != 7U) {
+        write_str("CPP17_FAIL_STL_SYNC\n");
+        return 41;
+    }
+
     char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,
