@@ -3,10 +3,12 @@
 #include <atomic>
 #include <condition_variable>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <exception>
 #include <fcntl.h>
 #include <functional>
+#include <locale.h>
 #include <math.h>
 #include <memory>
 #include <mutex>
@@ -14,6 +16,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -149,6 +152,14 @@ __attribute__((noinline)) void eh_rethrow_layer(int *destroyed) {
         eh_middle(destroyed);
     } catch (...) {
         throw;
+    }
+}
+
+volatile sig_atomic_t g_sigusr1_seen = 0;
+
+void sigusr1_handler(int sig) {
+    if (sig == SIGUSR1) {
+        g_sigusr1_seen = 1;
     }
 }
 
@@ -815,11 +826,33 @@ extern "C" int main() {
     }
     freeaddrinfo(ai);
 
+    // 20. Verify POSIX signal/raise, setlocale/localeconv, and honest static dlopen/dlerror.
+    if (signal(SIGUSR1, sigusr1_handler) == SIG_ERR
+        || raise(SIGUSR1) != 0
+        || g_sigusr1_seen != 1
+    ) {
+        write_str("CPP17_FAIL_SIGNAL\n");
+        return 66;
+    }
+    if (!setlocale(LC_ALL, "C")
+        || setlocale(LC_ALL, "xx_UNSUPPORTED") != nullptr
+        || strcmp(localeconv()->decimal_point, ".") != 0
+    ) {
+        write_str("CPP17_FAIL_LOCALE\n");
+        return 67;
+    }
+    if (dlopen("libnone.so", RTLD_NOW) != nullptr
+        || dlerror() == nullptr
+    ) {
+        write_str("CPP17_FAIL_DLFCN\n");
+        return 68;
+    }
+
     char msg[128];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=2)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=3)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

@@ -3,7 +3,7 @@
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
 - **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
-- **Contatore revisione di rotta (ogni 5 task):** `4/5` (completate tutte e 4 le task del blocco 50–60% Qt6+QML).
+- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: completato tutto il blocco 60% Qt6+QML incluse le lacune POSIX `socket`/`signal`/`locale`/`dlfcn`).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -24,8 +24,10 @@
 
 - `c59f051a` + `9a4dc716` + `8907390a` + Task 4 — **Blocco 50–60% Qt6 + QML (Kernel + ELF `PT_TLS` + POSIX `FILE*` + `libm`):** aggiunti `SYS_SLEEP_MS=55` (`nanosleep`/`usleep`/`sleep` bloccanti), `SYS_CLOCK_REALTIME=56` (RTC Unix epoch), `SYS_POLL` bloccante con sveglia su `PipeGen`, `SYS_LSEEK=57`, `SYS_FSTAT=58`, `SYS_DUP=59`, `SYS_FCNTL=60` (`O_NONBLOCK`), `PT_TLS=7` validato nel parser ELF Rust del kernel + TLS Variant II (`.tdata`/`.tbss`, `thread_local` C++17 nativo su main e worker thread), `FILE*` buffered I/O (`core/file.c`), `libm` (`math.h`, `core/math.c`, `userspace_libc_math_host` ASan `< 1e-12`), `getenv`/`setenv`/`unsetenv`/`getcwd`/`chdir` (`sys/env.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
+- `4c04ede9` + Task 2 — **Chiusura lacune POSIX (`socket`, `signal`, `locale`, `dlfcn`):** aggiunti `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<netdb.h>`, `userspace/libc/sys/net.c` (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getaddrinfo`/`inet_pton`/`inet_ntop` sopra `SYS_NET_*`), `<signal.h>`, `<locale.h>`, `<dlfcn.h>` statico (`userspace/libc/sys/posix_ext.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=3)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+
 ## Task corrente
-- **Nessuno (13 commit locali pronti per push e verifica CI su GitHub; obiettivo 50–60% Qt6+QML chiuso).** Prossimo passo consigliato: `git push origin main` + verifica CI verde, poi passare alla roadmap salvata (Sicurezza `D-002`/`D-001`/`D-005` + Bootloader UEFI + Kernel operativo) oppure iniziare l'adattamento del prototipo GUI.
+- **Nessuno (15 commit locali pronti per push e verifica CI su GitHub; blocco ~60% Qt6+QML completo).** Prossimo passo: `git push origin main` + verifica CI verde, poi passare alla roadmap salvata (Sicurezza `D-002`/`D-001`/`D-005` + Bootloader UEFI + Kernel operativo) oppure iniziare il porting GUI.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.
