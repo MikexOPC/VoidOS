@@ -3,7 +3,7 @@
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
 - **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
-- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: chiusi `D-002`, `D-005`, `D-003`, `D-004` e `D-006`).
+- **Contatore revisione di rotta (ogni 5 task):** `1/5` (Chiuso `D-001` KPTI reale con trampoline dedicato e shadow page table su 10/10 boot QEMU SMP).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -28,10 +28,12 @@
 
 - `e649ec1a` + `1a9658b0` + `316583f5` + `4e647fd5` — **Chiusura Sicurezza Kernel 1 (`D-002`, `D-005`, `D-003`) + CI verde (`#48885780446`, 14/14 step `success`):** pool kstack syscall per-processo dedicato su `X86_LAYOUT_KSTACK_SLOT` (490) con guard page inferiore/superiore `P=0` (stride 8 pagine, fino a 1024 kstack, `KERNEL_HOLDING`, audit in `audit.c`, riconosciuto in `inventory.c`); policy/canary/puntatori di `integrity/` e `manager/lifecycle/` isolati su pagine 4 KiB dedicate e mappati Read-Only (`PTE.R/W=0`, `CR0.WP=1`) al `seal()` (`integrity_host` + `lifecycle_host` ASan PASS); capability dedicata `KERNEL_BUDGET_FLAG_SYSINFO` (64) fail-closed su `sys_sys_info`/`sys_net_info`/`x86_gui_sys_gpu_info` (`process_table_host` ASan PASS); verificato 10/10 boot QEMU SMP e CI GitHub Actions verde.
 
-- `bc7a6852` + Task 2 — **Chiusura Rete e `bridge/` (`D-004`, `D-006`):** aggiunti SYN cookie crittografici SipHash-2-4 stateless su saturazione backlog (RFC 4987 §3.6), rate-limit Challenge ACK (100/s, RFC 5961 §10) e ICMP Echo Reply (50/s, RFC 4443 §2.4), quota disco per-PID `FS_WRITE` (16 MiB default, `KERNEL_STORAGE_ERR_NOSPC`) in `kernel/vfs/` (`net_host` + `vfs_fat_host` ASan PASS, 0 leak); migrato `bridge/` ai crate Cargo `void_bridge_protocol` (`bridge/api/rust/`) e `user_bridge` (`bridge/service/rust/`), zero `#[path]`, framing v2 da 8 byte (`"VB"` + versione + op/status + `seq` u32 LE), `bridge_protocol_rust` collegato a `test/meson.build` e CI, aggiornati `bridge.c` e `worker.rs`; verificato 3/3 boot QEMU SMP PASS.
+- `bc7a6852` + `85a473a9` — **Chiusura Rete e `bridge/` (`D-004`, `D-006`):** aggiunti SYN cookie crittografici SipHash-2-4 stateless su saturazione backlog (RFC 4987 §3.6), rate-limit Challenge ACK (100/s, RFC 5961 §10) e ICMP Echo Reply (50/s, RFC 4443 §2.4), quota disco per-PID `FS_WRITE` (16 MiB default, `KERNEL_STORAGE_ERR_NOSPC`) in `kernel/vfs/` (`net_host` + `vfs_fat_host` ASan PASS, 0 leak); migrato `bridge/` ai crate Cargo `void_bridge_protocol` (`bridge/api/rust/`) e `user_bridge` (`bridge/service/rust/`), zero `#[path]`, framing v2 da 8 byte (`"VB"` + versione + op/status + `seq` u32 LE), `bridge_protocol_rust` collegato a `test/meson.build` e CI, aggiornati `bridge.c` e `worker.rs`; verificato 3/3 boot QEMU SMP PASS.
+
+- Task `D-001` — **Chiusura KPTI reale (`D-001`):** creata sezione RX dedicata `.kpti` (`transition.asm`, `terminal.asm`, `interrupt.asm`, `image.rs`), switch stack/CR3 sicuro in `x86_process_copy` e `fault_kernel`, shadow page table minime condivise in `arch/x86/kernel/process/kpti.c` (`UserRoot` mappa solo 99/683 pagine di `SLOT_IMAGE` + stack syscall/IST BSP e metadata/syscall/IST AP; esclusi `.text` normale, `.rdata`, LAPIC MMIO, arena, page window, heap, kstack e stack AP principali); verificato `KERNEL_KPTI_FULL_OK` su **10/10 boot QEMU SMP consecutivi PASS**.
 
 ## Task corrente
-- **Nessuno (2 commit locali `D-004` + `D-006` pronti per push e verifica CI su GitHub).** Restano solo 4 debiti aperti in `docs/debt.md`: `D-001` (KPTI reale), `D-008` (file > 1000 righe), `D-011` (`KERNEL_TEST_*` legacy), `D-012` (`DW_CFA_expression`).
+- **Nessuno (3 commit locali `D-004` + `D-006` + `D-001` pronti per push e verifica CI su GitHub).** TUTTI i debiti di sicurezza e architettura di `docs/debt.md` (`D-001`..`D-007`, `D-009`, `D-010`, `D-013`) sono chiusi; restano solo i 3 debiti strutturali/rimandabili (`D-008`, `D-011`, `D-012`).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

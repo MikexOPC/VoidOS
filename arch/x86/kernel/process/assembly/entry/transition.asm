@@ -37,7 +37,10 @@ CPU_FX_SAVED   EQU 160
 CPU_KSTACK_TOP EQU 672
 CPU_SYSCALL_RESUME_RSP EQU 688
 
-.code
+_kpti_tr SEGMENT ALIGN(4096) READ EXECUTE ALIAS(".kpti") 'CODE'
+
+PUBLIC x86_kpti_transition_begin
+x86_kpti_transition_begin LABEL BYTE
 
 ; ====== attesa diagnostica senza registri, stack o GS ======
 
@@ -611,6 +614,11 @@ fault_kernel:
     push r9
     push r10
     push r11
+    mov rax, QWORD PTR gs:[GS_PROCESS_CPU]
+    test rax, rax
+    jz fault_fatal_saved
+    mov rax, QWORD PTR [rax+CPU_KROOT]
+    mov cr3, rax
     lea rcx, [rsp+56]
     mov rdx, cr2
     sub rsp, 32
@@ -657,6 +665,7 @@ x86_process_faults_end LABEL BYTE
 ; IF=0: la root del processo e AC aperto restano attivi solo per questa istruzione e per un NMI.
 PUBLIC x86_process_copy, x86_process_copy_first, x86_process_copy_last, x86_process_copy_fixup
 x86_process_copy PROC
+    push rbx
     push rdi
     push rsi
     mov rdi, rcx
@@ -665,6 +674,8 @@ x86_process_copy PROC
     cld
     lfence
     mov r9, QWORD PTR gs:[GS_PROCESS_CPU]
+    mov rbx, rsp
+    mov rsp, QWORD PTR gs:[GS_SYSCALL_TOP]
     mov rax, QWORD PTR [r9+CPU_UROOT]
     mov cr3, rax
     stac
@@ -675,18 +686,22 @@ x86_process_copy_last LABEL BYTE
     clac
     mov rax, QWORD PTR [r9+CPU_KROOT]
     mov cr3, rax
+    mov rsp, rbx
     xor eax, eax
     pop rsi
     pop rdi
+    pop rbx
     ret
 x86_process_copy_fixup LABEL BYTE
     clac
     mov r9, QWORD PTR gs:[GS_PROCESS_CPU]
     mov rax, QWORD PTR [r9+CPU_KROOT]
     mov cr3, rax
+    mov rsp, rbx
     mov eax, 1
     pop rsi
     pop rdi
+    pop rbx
     ret
 x86_process_copy ENDP
 
@@ -714,6 +729,10 @@ x86_process_spurious_check PROC
     ret
 x86_process_spurious_check ENDP
 ENDIF
+
+PUBLIC x86_kpti_transition_end
+x86_kpti_transition_end LABEL BYTE
+_kpti_tr ENDS
 
 ; ====== indirizzi dei gate in memoria non eseguibile ======
 

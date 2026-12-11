@@ -1,9 +1,9 @@
-#include "internal.h"
+﻿#include "internal.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "kernel/mm/physical/holdings.h"
 #include "kernel/security/random.h"
 
-// Intel SDM Vol. 3A §4.5 (4-level paging): dedicated supervisor PML4 slot for per-process guarded kstacks.
+// Intel SDM Vol. 3A Â§4.5 (4-level paging): dedicated supervisor PML4 slot for per-process guarded kstacks.
 // Stride = 8 pages: page 0 lower guard (P=0), pages 1..4 stack (16 KiB, RW+NX, U/S=0), pages 5..7 upper guard (P=0).
 // 64 slots per PT x 16 PTs = 1024 concurrent guarded process/thread kernel stacks.
 #define KSTACK_STRIDE_PAGES  8U
@@ -64,7 +64,7 @@ static int kstack_holdings_add_private(int64_t delta_pages)
 
 // ====== kstack_ensure_pt_private ======
 
-// Intel SDM Vol. 3A §4.5: allocate PDPT+PD once and PT[pt_idx] on demand under kstack_pool.Lock (IF=0).
+// Intel SDM Vol. 3A Â§4.5: allocate PDPT+PD once and PT[pt_idx] on demand under kstack_pool.Lock (IF=0).
 static int kstack_ensure_pt_private(BOOT_U32 pt_idx)
 {
     if (pt_idx >= KSTACK_MAX_PTS
@@ -136,7 +136,7 @@ static int kstack_ensure_pt_private(BOOT_U32 pt_idx)
     volatile BOOT_U64 *pd = (volatile BOOT_U64 *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
         X86_BOOT_RECURSIVE_SLOT, X86_BOOT_RECURSIVE_SLOT, X86_LAYOUT_KSTACK_SLOT, 0U);
     pd[pt_idx] = pt_lease.Base | PTE_PRESENT | PTE_WRITE;
-    // Intel SDM Vol. 3A §4.10.4.1: reload CR3 once when linking a brand-new PT so recursive views see it.
+    // Intel SDM Vol. 3A Â§4.10.4.1: reload CR3 once when linking a brand-new PT so recursive views see it.
     __writecr3(__readcr3());
     kstack_pool.PtLeases[pt_idx] = pt_lease;
     kstack_pool.PtPresent[pt_idx] = 1U;
@@ -199,7 +199,7 @@ static int kstack_alloc_private(KERNEL_PHYSICAL_LEASE *lease_out, BOOT_U32 *slot
     }
     BOOT_U64 guard_va = X86_LAYOUT_KSTACK_VIRTUAL + (BOOT_U64)slot_idx * KSTACK_STRIDE_PAGES * PAGE_BYTES;
     BOOT_U64 base_va = guard_va + PAGE_BYTES;
-    // Intel SDM Vol. 3A §4.10.4.2: invalidate local TLB and bump paging generation for SMP coherence.
+    // Intel SDM Vol. 3A Â§4.10.4.2: invalidate local TLB and bump paging generation for SMP coherence.
     x86_invalidate_page(guard_va);
     for (BOOT_U32 p = 0U; p < X86_PROCESS_KSTACK_PAGES; ++p) {
         x86_invalidate_page(base_va + (BOOT_U64)p * PAGE_BYTES);
@@ -377,23 +377,28 @@ static int map_image(const X86_PROCESS_IMAGE *image, const PROCESS_PLAN *plan,
     BOOT_U64 stack_base = ((BOOT_U64)stack_pd * 0x200000ULL) + ((BOOT_U64)stack_page_off * PAGE_BYTES);
     BOOT_U64 stack_top = stack_base + ((BOOT_U64)STACK_PAGES * PAGE_BYTES) - subpage_jitter;
 
+    BOOT_U64 img_pdpt = 0ULL;
+    BOOT_U64 win_pdpt = 0ULL;
+    BOOT_U64 ap_pdpt = 0ULL;
+    if (!x86_process_kpti_shadow_get(&img_pdpt, &win_pdpt, &ap_pdpt)) {
+        return 0;
+    }
     BOOT_U64 pages = TABLE_PAGES + plan->Count + STACK_PAGES;
     if (!x86_page_window_allocate_lease(process_rt.Window, pages, lease_out)) {
         return 0;
     }
     BOOT_U64 base = lease_out->Base;
     BOOT_U64 branch = PTE_PRESENT | PTE_WRITE | PTE_USER;
-    const volatile BOOT_U64 *root = x86_window_entries(0);
     BOOT_U64 entry = (base + PAGE_BYTES) | branch;
     if (!x86_page_window_write_lease(process_rt.Window, lease_out, 0, &entry, sizeof(entry))) goto fail;
-    entry = root[SLOT_IMAGE];
+    // Full KPTI (D-001): UserRoot maps ONLY minimal sparse shadow subtrees (trampoline .kpti,
+    // GDT/TSS/IDT, per-CPU GS/process_cpu, and per-CPU syscall/IST stacks).
+    entry = img_pdpt | PTE_PRESENT | PTE_WRITE;
     if (!x86_page_window_write_lease(process_rt.Window, lease_out, (BOOT_U64)SLOT_IMAGE * 8ULL, &entry, sizeof(entry))) goto fail;
-    entry = root[X86_LAYOUT_WINDOWS_SLOT];
+    entry = win_pdpt | PTE_PRESENT | PTE_WRITE;
     if (!x86_page_window_write_lease(process_rt.Window, lease_out, (BOOT_U64)X86_LAYOUT_WINDOWS_SLOT * 8ULL, &entry, sizeof(entry))) goto fail;
-    if (process_rt.Permanent) {
-        // KPTI: X86_LAYOUT_HEAP_SLOT is intentionally omitted from UserRoot so the entire
-        // 32 MiB kernel heap (VFS, caches, process table, IPC, task stacks) is unmapped in CPL3.
-        entry = root[X86_LAYOUT_AP_SLOT];
+    if (process_rt.Permanent && ap_pdpt) {
+        entry = ap_pdpt | PTE_PRESENT | PTE_WRITE;
         if (!x86_page_window_write_lease(process_rt.Window, lease_out, (BOOT_U64)X86_LAYOUT_AP_SLOT * 8ULL, &entry, sizeof(entry))) goto fail;
     }
     entry = (base + 2ULL * PAGE_BYTES) | branch;
@@ -622,7 +627,7 @@ int x86_process_slot_prepare_thread(X86_PROCESS_SLOT *slot, const X86_PROCESS_SL
     ) {
         return 0;
     }
-    // Intel SDM Vol. 3A §3.4.4: MSR_FS_BASE must be canonical user-space address (< 2^47).
+    // Intel SDM Vol. 3A Â§3.4.4: MSR_FS_BASE must be canonical user-space address (< 2^47).
     if (fs_base >= (1ULL << 47)
         || (stack_top & 15ULL) != 0ULL
         || stack_top < 4096ULL
@@ -788,7 +793,7 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
     cpu->Pid = pid;
     if (!kernel_deadline_start(cpu->BudgetClock, slot->RemainingTicks, &cpu->BudgetDeadline)) process_die("PROCESS_CLOCK_FAILED");
     process_timer_arm();
-    // Intel SDM Vol. 3A §3.4.4: load per-thread TLS pointer into MSR_FS_BASE (0xC0000100).
+    // Intel SDM Vol. 3A Â§3.4.4: load per-thread TLS pointer into MSR_FS_BASE (0xC0000100).
     __writemsr(MSR_FS_BASE, slot->FsBase);
     if (slot->SyscallSuspended) {
         BOOT_U64 resume_rsp = slot->SyscallResumeRsp;

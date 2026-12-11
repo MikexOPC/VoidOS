@@ -57,7 +57,7 @@ fn page_round(value: u64) -> u64 {
 
 fn expected_rights(name: &str) -> Result<u32, String> {
     match name {
-        ".text" => Ok(CODE_RIGHTS),
+        ".text" | ".kpti" => Ok(CODE_RIGHTS),
         ".data" => Ok(DATA_RIGHTS),
         ".rdata" | ".pdata" => Ok(READ_RIGHTS),
         _ => Err(format!("Sezione non supportata: {name}")),
@@ -151,7 +151,7 @@ fn read_sections(
         }
 
         let flags = match name.as_str() {
-            ".text" => 5,
+            ".text" | ".kpti" => 5,
             ".data" => 6,
             _ => 4,
         };

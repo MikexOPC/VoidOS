@@ -386,6 +386,7 @@ user	c	kernel/process/pipe.c	process-pipe.obj
 user	c	kernel/gui/gui.c	kernel-gui.obj
 user	c	arch/x86/kernel/process/runtime.c	k6-process.obj
 user	c	arch/x86/kernel/process/image.c	k6-image.obj
+user	c	arch/x86/kernel/process/kpti.c	k6-kpti.obj
 user	c	arch/x86/kernel/process/mmap.c	k6-mmap.obj
 user	c	arch/x86/kernel/process/syscall.c	k6-syscall.obj
 user	c	arch/x86/kernel/process/gui.c	process-gui.obj

@@ -353,6 +353,7 @@ int x86_process_close(void)
     __writemsr(MSR_FMASK, process_rt.MsrSaved[3]);
     __writemsr(MSR_KERNEL_GS, process_rt.AlternateSaved);
     if (rsp0_swap(process_rt.Rsp0Previous) != X86_KERNEL_SYSCALL_TOP) process_die("PROCESS_RSP0_CHANGED");
+    x86_process_kpti_shadow_shutdown();
     x86_process_kstack_pool_shutdown();
     if (!x86_kernel_stacks_release(&process_rt.SyscallStack)) process_die("PROCESS_STACK_RETAINED");
     x86_exception_load_idt(&process_rt.IdtPrevious);

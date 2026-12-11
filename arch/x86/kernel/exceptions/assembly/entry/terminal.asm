@@ -5,7 +5,9 @@ EXTERN xp_panic_armed:QWORD
 EXTERN x86_user_fault_active:QWORD
 EXTERN x86_user_leave_target:QWORD
 EXTERN x86_user_copy_recover_target:QWORD
-.code
+_kpti_exc SEGMENT ALIGN(4096) READ EXECUTE ALIAS(".kpti") 'CODE'
+PUBLIC x86_kpti_terminal_begin
+x86_kpti_terminal_begin LABEL BYTE
 
 ; ====== lettura IDTR e caricamento sullo stack gia validato dal loader ===== ;
 
@@ -91,6 +93,8 @@ x86_kernel_fault_common LABEL BYTE
     push r9
     push r10
     push r11
+    mov rax, QWORD PTR [rax]
+    mov cr3, rax
     lea rcx, [rsp+56]
     mov rdx, cr2
     sub rsp, 32
@@ -167,6 +171,9 @@ nested_halt:
     jmp nested_halt
 PUBLIC x86_kernel_fault_end
 x86_kernel_fault_end LABEL BYTE
+PUBLIC x86_kpti_terminal_end
+x86_kpti_terminal_end LABEL BYTE
+_kpti_exc ENDS
 
 ; ====== indirizzi dei trentadue ingressi in memoria non eseguibile ===== ;
 

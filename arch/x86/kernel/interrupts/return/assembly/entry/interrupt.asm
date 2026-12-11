@@ -7,7 +7,7 @@
 ; Microsoft x64 ABI: 32-byte shadow space, stack aligned before CALL.
 bits 64
 default rel
-section .text
+section .kpti alloc exec nowrite align=4096
 global x86_irq_begin, x86_irq_end
 extern x86_irq_dispatch, x86_irq_after
 extern x86_user_leave_target, x86_user_irq_capture_target, x86_user_fx_clean_target

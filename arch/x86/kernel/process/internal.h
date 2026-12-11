@@ -404,4 +404,7 @@ BOOT_U64 x86_process_sys_munmap(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 le
 BOOT_U64 x86_process_sys_mprotect(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 length, BOOT_U64 prot_val);
 void x86_process_mmap_release(X86_PROCESS_SLOT *slot);
 void x86_process_kstack_pool_shutdown(void);
+int x86_process_kpti_shadow_get(BOOT_U64 *image_pdpt, BOOT_U64 *windows_pdpt, BOOT_U64 *ap_pdpt);
+void x86_process_kpti_shadow_shutdown(void);
+BOOT_U32 x86_process_kpti_shadow_image_pages(void);
 #endif
