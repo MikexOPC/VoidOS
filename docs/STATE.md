@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`3d802bff`).
-- **Contatore revisione di rotta (ogni 5 task):** `3/5` (dopo consolidamento `lib/`).
+- **Branch attivo / Commit di rollback:** `main` (`f506e64b`).
+- **Contatore revisione di rotta (ogni 5 task):** `4/5` (dopo Task 1 `mmap`/`munmap`/`mprotect`).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -13,7 +13,7 @@
 - `02462397` + Task 3 — **Consolidamento completo `lib/` e `lib/security/`:** crate `void_security` unificato `no_std` panic-free in `lib/security/rust/` (zero `#[path]` in `csprng.rs`, `crc32.rs` IEEE 802.3 integrato in `fat.rs` GPT), fix overflow `os_bitmap_next` e `waste_private` + guardie NULL in `copy.h`, **tutte** le suite host di `lib/` (17 suite tra `lib/security/`, `containers`, `geometry`, `memory`, `firmware`, `vfs`, `csprng`) collegate a `test/meson.build` e CI; chiusi `D-007`, `D-009`, `D-010`.
 
 ## Task corrente
-- **Nessuno (consolidamento `lib/` chiuso).** In attesa di push su `origin/main` + verifica CI e passaggio alle basi per C++ / `libc` / Qt-QML.
+- **Fetta 1 (Basi C++ / `libc` / Qt):** Task 1 completato (`kernel/process/vma.c` + `arch/x86/kernel/process/mmap.c`, `SYS_MMAP`/`SYS_MUNMAP`/`SYS_MPROTECT` con W^X rigoroso e flush PCID). Prossimo: Task 2 (`userspace/libc/` con Clang/LLVM).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

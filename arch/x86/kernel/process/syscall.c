@@ -986,6 +986,21 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
     } else if (number == SYS_INTEGRITY_ACTION) {
         GPR(frame, GPR_RAX) = sys_integrity_action(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_MMAP) {
+        ++cpu->SyscallNoSuspend;
+        GPR(frame, GPR_RAX) = x86_process_sys_mmap(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
+        --cpu->SyscallNoSuspend;
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_MUNMAP) {
+        ++cpu->SyscallNoSuspend;
+        GPR(frame, GPR_RAX) = x86_process_sys_munmap(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        --cpu->SyscallNoSuspend;
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_MPROTECT) {
+        ++cpu->SyscallNoSuspend;
+        GPR(frame, GPR_RAX) = x86_process_sys_mprotect(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
+        --cpu->SyscallNoSuspend;
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;
 #ifdef KERNEL_TEST_K6_PROCESS

@@ -498,7 +498,9 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
 int x86_process_slot_reap(X86_PROCESS_SLOT *slot)
 {
     X86_PROCESS_CPU *cpu = x86_process_cpu_current();
-    if (!process_rt.Opened || !cpu || (cpu->Current && !cpu->InSyscall) || !slot || !slot->Lease.Id || !reap(cpu, &slot->Lease)) return 0;
+    if (!process_rt.Opened || !cpu || (cpu->Current && !cpu->InSyscall) || !slot || !slot->Lease.Id) return 0;
+    x86_process_mmap_release(slot);
+    if (!reap(cpu, &slot->Lease)) return 0;
     if (slot->KernelStackBase) {
         KERNEL_HEAP *heap = kernel_heap();
         if (heap)

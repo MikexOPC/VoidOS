@@ -16,6 +16,7 @@ typedef struct {
     BOOT_U64 KernelStackBase, SyscallResumeRsp;
     BOOT_U32 RemainingTicks, Yields, Waiting;
     BOOT_U32 SyscallSuspended, SyscallPreempts;
+    void *MmapState;
 } X86_PROCESS_SLOT;
 
 BOOT_U64 x86_ipc_open(IPC_CHANNEL *channel);

@@ -6,7 +6,6 @@ Questa cartella raccoglie il codice che dipende dalla piattaforma hardware:
 boot, CPU, paging e backend dei driver. I servizi comuni restano in
 [kernel/](../kernel/), le librerie generali in [lib/](../lib/).
 
-# #=======================================================================================================================================# #
 
 ## Struttura
 
@@ -18,7 +17,6 @@ boot, CPU, paging e backend dei driver. I servizi comuni restano in
 Non sono ancora presenti backend ARM o RISC-V. La cartella `x86/`
 non implica che sia disponibile anche un kernel x86 a 32 bit.
 
-# #=======================================================================================================================================# #
 
 ## Organizzazione
 

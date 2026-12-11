@@ -5,7 +5,6 @@
 Questo è il backend x86-64 di VoidOS. Contiene il bootloader UEFI e le
 operazioni del kernel che dipendono da CPU, registri, interrupt e paging x86.
 
-# #=======================================================================================================================================# #
 
 ## Struttura
 
@@ -21,7 +20,6 @@ In `kernel/drivers/` i dispositivi sono organizzati per categoria, come
 input, video, bus e memoria. Il codice comune dei driver si trova invece
 in [kernel/drivers/](../../kernel/drivers/).
 
-# #=======================================================================================================================================# #
 
 ## Confini e verifiche
 

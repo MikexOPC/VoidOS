@@ -100,6 +100,9 @@
 #define SYS_NET_TCP_ACCEPT 41ULL
 #define SYS_INTEGRITY_POLL 42ULL
 #define SYS_INTEGRITY_ACTION 43ULL
+#define SYS_MMAP 44ULL
+#define SYS_MUNMAP 45ULL
+#define SYS_MPROTECT 46ULL
 #define WAIT_HANDLE_GUI_MASK (1ULL << 63)
 
 #define X86_GPU_BACKEND_GOP_SW    0U
@@ -359,4 +362,8 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
     BOOT_U64 *wait_handle_io, int renew_budget);
 BOOT_U64 x86_process_copy_user(X86_PROCESS_CPU *cpu, void *target, const void *source,
     BOOT_U64 pointer, BOOT_U64 length, BOOT_U64 write);
+BOOT_U64 x86_process_sys_mmap(X86_PROCESS_CPU *cpu, BOOT_U64 hint, BOOT_U64 length, BOOT_U64 prot_flags);
+BOOT_U64 x86_process_sys_munmap(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 length);
+BOOT_U64 x86_process_sys_mprotect(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 length, BOOT_U64 prot_val);
+void x86_process_mmap_release(X86_PROCESS_SLOT *slot);
 #endif
