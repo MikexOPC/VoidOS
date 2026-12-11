@@ -194,7 +194,21 @@ fn execute_line(line: &[u8]) -> i64 {
         return 0;
     }
     if cmd == b"help" {
-        let _ = libvoid::write_str("sh: help | print | fl | rp | write | rm | mkdir | rmdir | mv | sync | run | exit\n");
+        let _ = libvoid::write_str(
+            "shell commands: \n 
+            help\n 
+            print \n 
+            fl \n
+            rp \n
+            write \n 
+            rm \n
+            mkdir \n
+            rmdir \n 
+            mv \n
+            sync \n
+            run \n
+            exit\n"
+        );
         return 0;
     }
     if cmd == b"print" {
@@ -231,7 +245,7 @@ fn execute_line(line: &[u8]) -> i64 {
         return cmd_run(arg);
     }
     if cmd == b"exit" {
-        let _ = libvoid::write_str("VoidOS sh exit\n");
+        let _ = libvoid::write_str("VoidOS shell exit\n");
         return 1;
     }
     let _ = libvoid::write_str("sh: unknown command\n");

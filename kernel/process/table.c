@@ -457,7 +457,7 @@ int kernel_process_create_with_budget(KERNEL_PROCESS_TABLE *table, uint64_t pare
     if (parent_pid != KERNEL_PID_KERNEL) {
         KERNEL_PROCESS *parent = find_process_private(table, parent_pid);
         if (!parent || parent->State == KERNEL_PROC_ZOMBIE ||
-            !(parent->Budget.Flags & KERNEL_BUDGET_FLAG_SPAWN)) {
+            (!(flags & KERNEL_PROC_FLAG_THREAD) && !(parent->Budget.Flags & KERNEL_BUDGET_FLAG_SPAWN))) {
             leave_private(&access);
             return 0;
         }

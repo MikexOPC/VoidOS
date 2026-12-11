@@ -11,6 +11,7 @@
 #define SYS_WRITE_FILE     8UL
 #define SYS_CLOSE          9UL
 #define SYS_UNLINK         10UL
+#define SYS_WAIT_PID       12UL
 #define SYS_LIST_DIR       13UL
 #define SYS_SYNC           14UL
 #define SYS_DISPLAY_INFO   16UL
@@ -31,6 +32,8 @@
 #define SYS_FUTEX_WAIT     47UL
 #define SYS_FUTEX_WAKE     48UL
 #define SYS_POLL           49UL
+#define SYS_THREAD_CREATE  50UL
+#define SYS_SET_FS_BASE    51UL
 
 #ifdef __cplusplus
 extern "C" {

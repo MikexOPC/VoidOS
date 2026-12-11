@@ -321,6 +321,56 @@ int x86_process_slot_prepare(X86_PROCESS_SLOT *slot, const X86_PROCESS_IMAGE *im
     return x86_process_slot_prepare_budgeted(slot, image, MAX_IMAGE_PAGES, PROCESS_BUDGET_MS);
 }
 
+// ====== x86_process_slot_prepare_thread ======
+
+int x86_process_slot_prepare_thread(X86_PROCESS_SLOT *slot, const X86_PROCESS_SLOT *parent,
+    BOOT_U64 entry_rip, BOOT_U64 stack_top, BOOT_U64 fs_base, BOOT_U32 cpu_budget_ms)
+{
+    X86_PROCESS_CPU *cpu = x86_process_cpu_current();
+    KERNEL_HEAP *heap = kernel_heap();
+    if (!process_rt.Opened
+        || !cpu
+        || !heap
+        || !slot
+        || !parent
+        || !parent->Lease.Id
+        || !cpu_budget_ms
+    ) {
+        return 0;
+    }
+    // Intel SDM Vol. 3A §3.4.4: MSR_FS_BASE must be canonical user-space address (< 2^47).
+    if (fs_base >= (1ULL << 47)
+        || (stack_top & 15ULL) != 0ULL
+        || stack_top < 4096ULL
+        || x86_process_copy_range(stack_top - 16ULL, 16ULL) != 1U
+        || !x86_process_return_valid(entry_rip, 0x33ULL, 0x202ULL, stack_top, 0x2bULL)
+    ) {
+        return 0;
+    }
+    BOOT_U32 ticks = kernel_clock_ms(cpu->BudgetClock, cpu_budget_ms);
+    if (ticks == UINT32_MAX) {
+        return 0;
+    }
+    void *kstack = kernel_heap_alloc(heap, X86_PROCESS_KSTACK_BYTES, 16);
+    if (!kstack) {
+        return 0;
+    }
+    *(volatile BOOT_U64 *)kstack = STACK_CANARY;
+    *slot = (X86_PROCESS_SLOT){0};
+    slot->Lease = parent->Lease;
+    slot->KernelStackBase = (BOOT_U64)(uintptr_t)kstack;
+    slot->KernelRoot = parent->KernelRoot;
+    slot->ImageEntry = parent->ImageEntry;
+    slot->WindowEntry = parent->WindowEntry;
+    slot->Entry = entry_rip;
+    slot->StackTop = stack_top;
+    slot->FsBase = fs_base;
+    slot->SharedAddressSpace = 1U;
+    slot->RemainingTicks = ticks;
+    slot->RemainingIrqs = x86_process_budget_initial();
+    return 1;
+}
+
 // ====== x86_process_slot_step ======
 
 int x86_process_slot_step(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *result,
@@ -451,6 +501,8 @@ int x86_process_slot_step_managed(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *re
     cpu->Pid = pid;
     if (!kernel_deadline_start(cpu->BudgetClock, slot->RemainingTicks, &cpu->BudgetDeadline)) process_die("PROCESS_CLOCK_FAILED");
     process_timer_arm();
+    // Intel SDM Vol. 3A §3.4.4: load per-thread TLS pointer into MSR_FS_BASE (0xC0000100).
+    __writemsr(MSR_FS_BASE, slot->FsBase);
     if (slot->SyscallSuspended) {
         BOOT_U64 resume_rsp = slot->SyscallResumeRsp;
         slot->SyscallSuspended = 0;
@@ -499,8 +551,10 @@ int x86_process_slot_reap(X86_PROCESS_SLOT *slot)
 {
     X86_PROCESS_CPU *cpu = x86_process_cpu_current();
     if (!process_rt.Opened || !cpu || (cpu->Current && !cpu->InSyscall) || !slot || !slot->Lease.Id) return 0;
-    x86_process_mmap_release(slot);
-    if (!reap(cpu, &slot->Lease)) return 0;
+    if (!slot->SharedAddressSpace) {
+        x86_process_mmap_release(slot);
+        if (!reap(cpu, &slot->Lease)) return 0;
+    }
     if (slot->KernelStackBase) {
         KERNEL_HEAP *heap = kernel_heap();
         if (heap)

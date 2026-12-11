@@ -16,6 +16,10 @@ typedef struct {
     BOOT_U64 KernelStackBase, SyscallResumeRsp;
     BOOT_U32 RemainingTicks, Yields, Waiting;
     BOOT_U32 SyscallSuspended, SyscallPreempts;
+    BOOT_U64 FsBase;
+    BOOT_U64 OwnerPid;
+    BOOT_U32 SharedAddressSpace;
+    BOOT_U32 ReservedSlot;
     void *MmapState;
 } X86_PROCESS_SLOT;
 
@@ -31,6 +35,8 @@ BOOT_U64 x86_ipc_receive_ready(const IPC_CHANNEL *channel, BOOT_U64 owner, BOOT_
 int x86_process_slot_prepare(X86_PROCESS_SLOT *slot, const X86_PROCESS_IMAGE *image);
 int x86_process_slot_prepare_budgeted(X86_PROCESS_SLOT *slot, const X86_PROCESS_IMAGE *image,
     BOOT_U32 max_image_pages, BOOT_U32 cpu_budget_ms);
+int x86_process_slot_prepare_thread(X86_PROCESS_SLOT *slot, const X86_PROCESS_SLOT *parent,
+    BOOT_U64 entry_rip, BOOT_U64 stack_top, BOOT_U64 fs_base, BOOT_U32 cpu_budget_ms);
 int x86_process_slot_step(X86_PROCESS_SLOT *slot, X86_PROCESS_RESULT *result,
     IPC_CHANNEL *channel, BOOT_U64 endpoint, int renew_budget);
 int x86_process_slot_reap(X86_PROCESS_SLOT *slot);

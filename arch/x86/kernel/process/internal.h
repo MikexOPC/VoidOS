@@ -107,6 +107,8 @@
 #define SYS_FUTEX_WAIT 47ULL
 #define SYS_FUTEX_WAKE 48ULL
 #define SYS_POLL 49ULL
+#define SYS_THREAD_CREATE 50ULL
+#define SYS_SET_FS_BASE 51ULL
 #define WAIT_HANDLE_GUI_MASK (1ULL << 63)
 #define WAIT_HANDLE_FUTEX_MASK (1ULL << 62)
 
@@ -165,6 +167,15 @@ typedef struct {
     BOOT_U64  ExitCode;
     BOOT_U64  FaultVector;
 } X86_WAIT_STATUS;
+
+typedef struct {
+    BOOT_U64  EntryRip;
+    BOOT_U64  StackTop;
+    BOOT_U64  Arg;
+    BOOT_U64  FsBase;
+} X86_THREAD_CREATE_ARGS;
+
+_Static_assert(sizeof(X86_THREAD_CREATE_ARGS) == 32U, "X86_THREAD_CREATE_ARGS ABI size");
 
 _Static_assert(sizeof(X86_SPAWN_ARGS) == 32U, "X86_SPAWN_ARGS ABI size");
 _Static_assert(sizeof(X86_WAIT_STATUS) == 24U, "X86_WAIT_STATUS ABI size");

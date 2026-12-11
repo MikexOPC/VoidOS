@@ -873,6 +873,46 @@ static BOOT_U64 sys_poll(X86_PROCESS_CPU *cpu, BOOT_U64 fds_ptr, BOOT_U64 nfds) 
     return ready_count;
 }
 
+// ====== sys_thread_create ======
+
+static BOOT_U64 sys_thread_create(X86_PROCESS_CPU *cpu, BOOT_U64 args_ptr) {
+    if (!cpu
+        || !cpu->Pid
+        || !args_ptr
+        || x86_process_copy_range(args_ptr, sizeof(X86_THREAD_CREATE_ARGS)) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+    X86_THREAD_CREATE_ARGS args = {0};
+    if (x86_process_copy_user(cpu, &args, (const void *)(uintptr_t)args_ptr, args_ptr, sizeof(args), 0ULL)) {
+        return RESULT_RANGE;
+    }
+    uint64_t tid = 0ULL;
+    if (!x86_process_spawn_thread(cpu->Pid, args.EntryRip, args.StackTop, args.Arg, args.FsBase, &tid)) {
+        return RESULT_QUOTA;
+    }
+    return tid;
+}
+
+// ====== sys_set_fs_base ======
+
+static BOOT_U64 sys_set_fs_base(X86_PROCESS_CPU *cpu, BOOT_U64 fs_base) {
+    // Intel SDM Vol. 3A §3.4.4: MSR_FS_BASE must be canonical user-space address (< 2^47).
+    if (!cpu
+        || !cpu->Pid
+        || fs_base >= (1ULL << 47)
+    ) {
+        return RESULT_RANGE;
+    }
+    X86_PROCESS_SLOT *slot = x86_process_slot_for_pid(cpu->Pid);
+    if (!slot) {
+        return RESULT_UNKNOWN;
+    }
+    slot->FsBase = fs_base;
+    __writemsr(MSR_FS_BASE, fs_base);
+    return 0ULL;
+}
+
 // ====== x86_process_syscall_dispatch ======
 
 int x86_process_syscall_dispatch(BOOT_U64 *frame)
@@ -1132,6 +1172,14 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else if (number == SYS_POLL) {
         GPR(frame, GPR_RAX) = sys_poll(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_THREAD_CREATE) {
+        ++cpu->SyscallNoSuspend;
+        GPR(frame, GPR_RAX) = sys_thread_create(cpu, GPR(frame, GPR_RDI));
+        --cpu->SyscallNoSuspend;
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_SET_FS_BASE) {
+        GPR(frame, GPR_RAX) = sys_set_fs_base(cpu, GPR(frame, GPR_RDI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;

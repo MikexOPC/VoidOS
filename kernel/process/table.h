@@ -41,6 +41,7 @@
 #define KERNEL_PROC_EXIT_KILLED       5U
 
 #define KERNEL_PROC_FLAG_RESIDENT     1U
+#define KERNEL_PROC_FLAG_THREAD       2U
 
 // Per-process resource budget defaults and hard ceilings (3584 pages = 14 MiB across 8 user PTs).
 #define KERNEL_PROCESS_MAX_IMAGE_PAGES        3584U

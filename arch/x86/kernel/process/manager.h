@@ -14,6 +14,8 @@ KERNEL_FUTEX_TABLE *x86_process_manager_futex(void);
 int x86_process_spawn(const X86_PROCESS_IMAGE *image, uint32_t flags, uint64_t *pid_out);
 int x86_process_spawn_with_budget(const X86_PROCESS_IMAGE *image, uint64_t parent_pid,
     uint32_t flags, const KERNEL_PROCESS_BUDGET *requested_budget, uint64_t *pid_out);
+int x86_process_spawn_thread(uint64_t caller_pid, uint64_t entry_rip,
+    uint64_t stack_top, uint64_t arg, uint64_t fs_base, uint64_t *tid_out);
 int x86_process_spawn_vfs(const char *path, uint64_t parent_pid, uint32_t flags,
     const KERNEL_PROCESS_BUDGET *requested_budget, uint64_t *pid_out);
 int x86_process_spawn_connected(const char *path, uint64_t parent_pid,

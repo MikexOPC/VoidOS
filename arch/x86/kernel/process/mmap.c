@@ -132,6 +132,12 @@ BOOT_U64 x86_process_sys_mmap(X86_PROCESS_CPU *cpu, BOOT_U64 hint, BOOT_U64 leng
         return RESULT_UNKNOWN;
     }
     X86_PROCESS_SLOT *slot = x86_process_slot_for_pid(cpu->Pid);
+    if (slot
+        && slot->SharedAddressSpace
+        && slot->OwnerPid
+    ) {
+        slot = x86_process_slot_for_pid(slot->OwnerPid);
+    }
     KERNEL_HEAP *heap = kernel_heap();
     if (!slot
         || !heap
@@ -230,6 +236,12 @@ BOOT_U64 x86_process_sys_mprotect(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 
         return RESULT_UNKNOWN;
     }
     X86_PROCESS_SLOT *slot = x86_process_slot_for_pid(cpu->Pid);
+    if (slot
+        && slot->SharedAddressSpace
+        && slot->OwnerPid
+    ) {
+        slot = x86_process_slot_for_pid(slot->OwnerPid);
+    }
     if (!slot
         || !slot->MmapState
     ) {
@@ -282,6 +294,12 @@ BOOT_U64 x86_process_sys_munmap(X86_PROCESS_CPU *cpu, BOOT_U64 addr, BOOT_U64 le
         return RESULT_UNKNOWN;
     }
     X86_PROCESS_SLOT *slot = x86_process_slot_for_pid(cpu->Pid);
+    if (slot
+        && slot->SharedAddressSpace
+        && slot->OwnerPid
+    ) {
+        slot = x86_process_slot_for_pid(slot->OwnerPid);
+    }
     if (!slot
         || !slot->MmapState
     ) {

@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`5188c1ca`).
-- **Contatore revisione di rotta (ogni 5 task):** `3/5` (dopo Blocco B+C `userspace/libc` POSIX + SDK C++17 GUI).
+- **Branch attivo / Commit di rollback:** `main` (`84f98574`).
+- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Fetta 2 completa: `futex` + `poll` + thread utente SMP + TLS `MSR_FS_BASE` + `pthread`).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -16,8 +16,10 @@
 
 - `b8bab79d` + `884b55d8` + Task 3 — **Blocco B+C (`userspace/libc` POSIX + mini-SDK C++17 GUI):** aggiunti `errno.h`, `time.h` (`clock_gettime`), `stdio.h` (`vsnprintf`/`snprintf`/`printf`/`puts`), `sys/stat.h` (`mkdir`/`rmdir`/`unlink`/`rename`) + test host ASan `userspace_libc_stdio_host`; aggiunto `voidos/gui.hpp` + `gui.cpp` (`Surface` RAII SHM, `Canvas` con clipping/alpha/rounded rect, `DisplayInfo`, `InputEvent`); pulito il build C++ con `scripts/tooling/cpp_userspace.py`; verificato tutto end-to-end in Ring 3 (`USER: CPP17_RING3_OK (1280x720)` + `KERNEL_VFS_EXEC_OK` 3/3 boot SMP).
 
+- `98806fe4` + Task 2/3 — **Fetta 2 (`futex` + `poll` + thread utente SMP + TLS `MSR_FS_BASE` + `pthread`):** coda `futex` isolata per CR3, `SYS_FUTEX_WAIT`/`WAKE`, `SYS_POLL`, `SYS_THREAD_CREATE`, `SYS_SET_FS_BASE`, `KERNEL_PROC_FLAG_THREAD` (stesso spazio CR3, zero escalation, teardown sicuro `SharedAddressSpace`), `userspace/libc/pthread.c` (`pthread_create`/`join`, `pthread_mutex` su `futex`, `pthread_cond`); verificati 2 thread C++17 reali in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+
 ## Task corrente
-- **Fetta 2 (`futex` + `poll` + thread utente + `pthread`):** Task 1 completato (`kernel/process/futex.c`, `SYS_FUTEX_WAIT`/`WAKE`, `SYS_POLL`, `sys/futex.h`, `poll.h`, `process_futex_host` ASan PASS, 3/3 boot QEMU SMP PASS). Prossimo: Task 2 (thread utente SMP con spazio di indirizzamento condiviso refcounted + `MSR_FS_BASE` TLS).
+- **Nessuno (Fetta 1 + Blocco B+C + Fetta 2 tutti chiusi e verdi in locale).** Pronti per push su `origin/main` + verifica CI, poi valutazione del prototipo GUI dell'utente o espansione C++/Qt.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

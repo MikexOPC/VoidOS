@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -53,6 +54,28 @@ private:
 
 void write_str(const char *s) {
     (void)write(STDOUT_FILENO, s, strlen(s));
+}
+
+// ====== multithread worker ======
+
+struct WorkerCtx {
+    pthread_mutex_t *Lock;
+    volatile uint32_t *Counter;
+    uint64_t ObservedFs;
+    uint32_t Iterations;
+};
+
+void *thread_worker(void *raw) {
+    WorkerCtx *w = static_cast<WorkerCtx *>(raw);
+    uint64_t tls_self = 0ULL;
+    __asm__ volatile("mov %%fs:0, %0" : "=r"(tls_self));
+    w->ObservedFs = tls_self;
+    for (uint32_t i = 0U; i < w->Iterations; ++i) {
+        (void)pthread_mutex_lock(w->Lock);
+        *w->Counter = *w->Counter + 1U;
+        (void)pthread_mutex_unlock(w->Lock);
+    }
+    return reinterpret_cast<void *>(0x1234ULL);
 }
 
 } // namespace
@@ -212,8 +235,40 @@ extern "C" int main() {
         return 20;
     }
 
+    // 8. Verify 2 real Ring 3 threads sharing CR3 + pthread_mutex (futex) + distinct TLS (MSR_FS_BASE).
+    pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+    volatile uint32_t shared_counter = 0U;
+    WorkerCtx w1 = {&mtx, &shared_counter, 0ULL, 250U};
+    WorkerCtx w2 = {&mtx, &shared_counter, 0ULL, 250U};
+    pthread_t t1 = 0ULL;
+    pthread_t t2 = 0ULL;
+    if (pthread_create(&t1, nullptr, thread_worker, &w1) != 0
+        || pthread_create(&t2, nullptr, thread_worker, &w2) != 0
+    ) {
+        write_str("CPP17_FAIL_PTHREAD_CREATE\n");
+        return 21;
+    }
+    void *r1 = nullptr;
+    void *r2 = nullptr;
+    if (pthread_join(t1, &r1) != 0
+        || pthread_join(t2, &r2) != 0
+    ) {
+        write_str("CPP17_FAIL_PTHREAD_JOIN\n");
+        return 22;
+    }
+    if (shared_counter != 500U
+        || r1 != reinterpret_cast<void *>(0x1234ULL)
+        || r2 != reinterpret_cast<void *>(0x1234ULL)
+        || w1.ObservedFs == 0ULL
+        || w2.ObservedFs == 0ULL
+        || w1.ObservedFs == w2.ObservedFs
+    ) {
+        write_str("CPP17_FAIL_PTHREAD_DATA\n");
+        return 23;
+    }
+
     char msg[64];
-    (void)snprintf(msg, sizeof(msg), "CPP17_RING3_OK (%ux%u)\n", dinfo.Width, dinfo.Height);
+    (void)snprintf(msg, sizeof(msg), "CPP17_RING3_OK (%ux%u, mt=%u)\n", dinfo.Width, dinfo.Height, shared_counter);
     write_str(msg);
     return 0;
 }

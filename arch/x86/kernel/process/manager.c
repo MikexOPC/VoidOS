@@ -173,6 +173,70 @@ int x86_process_spawn_with_budget(const X86_PROCESS_IMAGE *image, uint64_t paren
     return spawn_private(image, parent_pid, flags, requested_budget, 1, pid_out);
 }
 
+// ====== x86_process_spawn_thread ======
+
+int x86_process_spawn_thread(uint64_t caller_pid, uint64_t entry_rip,
+    uint64_t stack_top, uint64_t arg, uint64_t fs_base, uint64_t *tid_out)
+{
+    KERNEL_HEAP *heap = kernel_heap();
+    if (!manager_ready
+        || !heap
+        || !caller_pid
+        || !tid_out
+    ) {
+        return 0;
+    }
+    KERNEL_PROCESS_INFO parent_info = {0};
+    X86_PROCESS_ARCH *parent = arch_lookup_private(caller_pid, &parent_info);
+    if (!parent
+        || parent_info.State == KERNEL_PROC_ZOMBIE
+    ) {
+        return 0;
+    }
+    uint64_t owner_pid = (parent->Slot.SharedAddressSpace && parent->Slot.OwnerPid)
+        ? parent->Slot.OwnerPid
+        : caller_pid;
+    X86_PROCESS_ARCH *owner = (owner_pid == caller_pid) ? parent : arch_lookup_private(owner_pid, NULL);
+    if (!owner) {
+        return 0;
+    }
+
+    uint64_t existing[16];
+    if (kernel_process_list_children(&manager_table, caller_pid, existing, 16U) >= 16U) {
+        return 0;
+    }
+
+    X86_PROCESS_ARCH *arch = (X86_PROCESS_ARCH *)kernel_heap_alloc(heap, sizeof(*arch), 16);
+    if (!arch) {
+        return 0;
+    }
+    uint32_t budget_ms = parent_info.Budget.CpuBudgetMs ? parent_info.Budget.CpuBudgetMs : PROCESS_BUDGET_MS;
+    if (!x86_process_slot_prepare_thread(&arch->Slot, &owner->Slot, entry_rip, stack_top, fs_base, budget_ms)) {
+        (void)kernel_heap_free(heap, arch);
+        return 0;
+    }
+    arch->Slot.OwnerPid = owner_pid;
+    arch->InitialArg = arg;
+    arch->WaitHandle = 0;
+
+    uint64_t tid = 0;
+    if (!kernel_process_create_with_budget(&manager_table, caller_pid, KERNEL_PROC_FLAG_THREAD,
+        (uint64_t)(uintptr_t)arch, &parent_info.Budget, &tid)
+        || !kernel_process_set_state(&manager_table, tid, KERNEL_PROC_CREATED, KERNEL_PROC_RUNNABLE)
+    ) {
+        if (tid) {
+            (void)kernel_process_reap(&manager_table, tid, NULL);
+        }
+        (void)x86_process_slot_reap(&arch->Slot);
+        (void)kernel_heap_free(heap, arch);
+        return 0;
+    }
+    arch->Pid = tid;
+    arch->Flags = 0U;
+    *tid_out = tid;
+    return 1;
+}
+
 // ====== x86_process_spawn ======
 
 int x86_process_spawn(const X86_PROCESS_IMAGE *image, uint32_t flags, uint64_t *pid_out)
@@ -322,10 +386,12 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
     if (arch->Result.Kind) {
         uint32_t wake_count = 0;
         kernel_futex_cancel_pid(&manager_futex, pid);
-        x86_gui_release_owned(pid, &arch->Slot);
-        if (kernel_vfs())
-            kernel_vfs_close_owned(kernel_vfs(), pid);
-        kernel_net_close_owned(pid);
+        if (!arch->Slot.SharedAddressSpace) {
+            x86_gui_release_owned(pid, &arch->Slot);
+            if (kernel_vfs())
+                kernel_vfs_close_owned(kernel_vfs(), pid);
+            kernel_net_close_owned(pid);
+        }
         (void)kernel_process_terminate(&manager_table, pid,
             exit_kind_private(arch->Result.Kind), arch->Result.Code,
             arch->Result.Vector, arch->Result.Error, arch->Result.Rip, arch->Result.Cr2,
@@ -351,10 +417,12 @@ int x86_process_kill(uint64_t pid)
         return 0;
     X86_PROCESS_ARCH *arch = arch_lookup_private(pid, NULL);
     kernel_futex_cancel_pid(&manager_futex, pid);
-    x86_gui_release_owned(pid, arch ? &arch->Slot : NULL);
-    if (kernel_vfs())
-        kernel_vfs_close_owned(kernel_vfs(), pid);
-    kernel_net_close_owned(pid);
+    if (!arch || !arch->Slot.SharedAddressSpace) {
+        x86_gui_release_owned(pid, arch ? &arch->Slot : NULL);
+        if (kernel_vfs())
+            kernel_vfs_close_owned(kernel_vfs(), pid);
+        kernel_net_close_owned(pid);
+    }
     return kernel_process_terminate(&manager_table, pid, KERNEL_PROC_EXIT_KILLED, 0,
         0, 0, 0, 0, NULL, 0, &wake_count);
 }
@@ -401,11 +469,13 @@ int x86_process_reap(uint64_t pid, KERNEL_PROCESS_INFO *info_out)
     // Remove PID from the table before releasing arch/slot to prevent SMP UAF lookups.
     if (!kernel_process_reap(&manager_table, pid, info_out))
         return 0;
-    x86_gui_release_owned(pid, &arch->Slot);
-    if (kernel_vfs())
-        kernel_vfs_close_owned(kernel_vfs(), pid);
-    kernel_net_close_owned(pid);
-    uint64_t pages = arch->Slot.Lease.Pages;
+    if (!arch->Slot.SharedAddressSpace) {
+        x86_gui_release_owned(pid, &arch->Slot);
+        if (kernel_vfs())
+            kernel_vfs_close_owned(kernel_vfs(), pid);
+        kernel_net_close_owned(pid);
+    }
+    uint64_t pages = arch->Slot.SharedAddressSpace ? 0ULL : arch->Slot.Lease.Pages;
     if (!x86_process_slot_reap(&arch->Slot))
         kernel_panic("PROCESS_SLOT_REAP_FAILED");
     uint64_t h_if = ks_irq_save();
