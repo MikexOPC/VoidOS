@@ -38,6 +38,8 @@ void _exit(int status) __attribute__((noreturn));
 int sched_yield(void);
 int usleep(useconds_t usec);
 unsigned int sleep(unsigned int seconds);
+char *getcwd(char *buf, size_t size);
+int chdir(const char *path);
 
 #ifdef __cplusplus
 }

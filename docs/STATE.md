@@ -2,8 +2,8 @@
 
 - **Progetto / Architettura:** VoidOS — x86-64 UEFI, C11 + Rust `1.98.1` (`--edition=2024`, `no_std`) + Assembly x64, MSVC + Meson `1.12.1` + Ninja + QEMU/OVMF.
 - **Ore settimanali disponibili:** da definire con l'utente.
-- **Branch attivo / Commit di rollback:** `main` (`8097478f`).
-- **Contatore revisione di rotta (ogni 5 task):** `5/5` (Revisione di rotta raggiunta: completate tutte e 4 le task C++17 STL completa + eccezioni DWARF).
+- **Branch attivo / Commit di rollback:** `main` (`e4abca86`).
+- **Contatore revisione di rotta (ogni 5 task):** `4/5` (completate tutte e 4 le task del blocco 50–60% Qt6+QML).
 
 ## Task completati recenti
 - `4e0b6539` + `2fdad923` — Generatore Rust `qemu_runner usb-image` (64 MiB GPT+ESP FAT32) + supporto partizioni GPT nel VFS FAT32 + boot reale da sola chiavetta USB in QEMU.
@@ -22,8 +22,10 @@
 
 - `bb7e6659` + `7daf9347` + `d6ea6259` + `9c32adaf` + fix TLS/ABI — **Chiusura C++17 completo (STL + Eccezioni DWARF `-fexceptions` + TLS/ABI hardening):** aggiunti `<algorithm>`, `<unordered_map>`, `<thread>`, `<condition_variable>`, unwinder DWARF `.eh_frame` x86-64 (`userspace_libc_unwind_host` ASan), ABI eccezioni Itanium (`<exception>`, `cxx_eh.cpp`); spostati `errno` ed `EhStack` in TLS per-thread (anche sul main thread via `__voidc_tls_init_main`), resa dinamica la tabella `thread_slots` in `pthread.c`, preservato `errno` in `pthread_mutex_lock`/`pthread_cond_wait` e fissato l'allineamento stack System V AMD64 §3.2.2 con `__voidc_thread_entry` in `crt0.S`; verificato tutto live in Ring 3 su 3/3 boot QEMU SMP con 40 eccezioni concorrenti + 80 distruttori RAII (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
 
+- `c59f051a` + `9a4dc716` + `8907390a` + Task 4 — **Blocco 50–60% Qt6 + QML (Kernel + ELF `PT_TLS` + POSIX `FILE*` + `libm`):** aggiunti `SYS_SLEEP_MS=55` (`nanosleep`/`usleep`/`sleep` bloccanti), `SYS_CLOCK_REALTIME=56` (RTC Unix epoch), `SYS_POLL` bloccante con sveglia su `PipeGen`, `SYS_LSEEK=57`, `SYS_FSTAT=58`, `SYS_DUP=59`, `SYS_FCNTL=60` (`O_NONBLOCK`), `PT_TLS=7` validato nel parser ELF Rust del kernel + TLS Variant II (`.tdata`/`.tbss`, `thread_local` C++17 nativo su main e worker thread), `FILE*` buffered I/O (`core/file.c`), `libm` (`math.h`, `core/math.c`, `userspace_libc_math_host` ASan `< 1e-12`), `getenv`/`setenv`/`unsetenv`/`getcwd`/`chdir` (`sys/env.c`); verificato tutto live in Ring 3 su 3/3 boot QEMU SMP (`USER: CPP17_RING3_OK (1280x720, mt=500, pid=6, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=1)` + `KERNEL_VFS_EXEC_OK`, 0 leak).
+
 ## Task corrente
-- **Nessuno (8 commit locali pronti per push e verifica CI su GitHub: mini-STL C++17, eccezioni DWARF multi-thread, TLS `errno`/`EhStack`, riordino `userspace/libc/` in `sys/`, `core/`, `cxx/`, `gui/`).** Prossimo passo: push + CI verde, poi chiusura `D-002` (guard page kstack su `X86_HEAP_STACK_PD`) o adattamento del prototipo GUI dell'utente.
+- **Nessuno (13 commit locali pronti per push e verifica CI su GitHub; obiettivo 50–60% Qt6+QML chiuso).** Prossimo passo consigliato: `git push origin main` + verifica CI verde, poi passare alla roadmap salvata (Sicurezza `D-002`/`D-001`/`D-005` + Bootloader UEFI + Kernel operativo) oppure iniziare l'adattamento del prototipo GUI.
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

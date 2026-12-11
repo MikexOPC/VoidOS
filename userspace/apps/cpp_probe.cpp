@@ -6,6 +6,7 @@
 #include <exception>
 #include <fcntl.h>
 #include <functional>
+#include <math.h>
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -727,11 +728,58 @@ extern "C" int main() {
         return 57;
     }
 
+    // 18. Verify FILE* buffered I/O, libm math.h, and setenv/getenv/getcwd.
+    FILE *fp = fopen("/HELLO.TXT", "r");
+    if (!fp) {
+        write_str("CPP17_FAIL_FOPEN\n");
+        return 58;
+    }
+    char line[64] = {};
+    if (fseek(fp, 0L, SEEK_END) != 0
+        || ftell(fp) != 21L
+    ) {
+        (void)fclose(fp);
+        write_str("CPP17_FAIL_FSEEK\n");
+        return 59;
+    }
+    rewind(fp);
+    if (!fgets(line, static_cast<int>(sizeof(line)), fp)
+        || line[0] != 'V'
+    ) {
+        (void)fclose(fp);
+        write_str("CPP17_FAIL_FGETS\n");
+        return 60;
+    }
+    (void)fclose(fp);
+
+    if (fabs(sin(M_PI / 6.0) - 0.5) > 1e-9
+        || fabs(cos(M_PI / 3.0) - 0.5) > 1e-9
+        || fabs(pow(2.0, 10.0) - 1024.0) > 1e-9
+        || fabs(sqrt(2.0) - M_SQRT2) > 1e-9
+        || floor(-2.3) != -3.0
+        || ceil(2.1) != 3.0
+    ) {
+        write_str("CPP17_FAIL_MATH\n");
+        return 61;
+    }
+
+    char cwd_buf[64] = {};
+    if (setenv("QT_QUICK_BACKEND", "software", 1) != 0
+        || !getenv("QT_QUICK_BACKEND")
+        || strcmp(getenv("QT_QUICK_BACKEND"), "software") != 0
+        || !getcwd(cwd_buf, sizeof(cwd_buf))
+        || strcmp(cwd_buf, "/") != 0
+    ) {
+        write_str("CPP17_FAIL_ENV_CWD\n");
+        return 62;
+    }
+    (void)unsetenv("QT_QUICK_BACKEND");
+
     char msg[128];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1, qt60=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

@@ -19,6 +19,10 @@ int atexit(void (*func)(void));
 void exit(int status) __attribute__((noreturn));
 void abort(void) __attribute__((noreturn));
 
+char *getenv(const char *name);
+int setenv(const char *name, const char *value, int overwrite);
+int unsetenv(const char *name);
+
 #ifdef __cplusplus
 }
 #endif

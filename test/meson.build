@@ -875,3 +875,12 @@ userspace_libc_unwind_host = executable(
     cpp_args: ['/std:c++17', '-DVOIDC_UNWIND_HOST_TEST=1'],
 )
 test('userspace_libc_unwind_host', userspace_libc_unwind_host, env: runtime)
+
+userspace_libc_math_host = executable(
+    'userspace_libc_math_host',
+    'userspace/libc/math_test.c',
+    repo / 'userspace/libc/core/math.c',
+    include_directories: inc,
+    c_args: ['-DVOIDC_MATH_HOST_TEST=1'],
+)
+test('userspace_libc_math_host', userspace_libc_math_host, env: runtime)
