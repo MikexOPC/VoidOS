@@ -43,6 +43,39 @@ static PTHREAD_SLOT *thread_slots = NULL;
 static size_t thread_slots_cap = 0U;
 static pthread_mutex_t thread_slots_lock = PTHREAD_MUTEX_INITIALIZER;
 
+extern const uint8_t __tdata_start[];
+extern const uint8_t __tdata_end[];
+extern const uint8_t __tbss_end[];
+
+// ====== tls_sizes_private ======
+
+// ELF TLS Spec §3.4.2 (x86-64 Variant II): static TLS lives at negative offsets below TP (FS base).
+static void tls_sizes_private(size_t *filesz_out, size_t *alloc_out) {
+    uintptr_t s = (uintptr_t)__tdata_start;
+    uintptr_t e_data = (uintptr_t)__tdata_end;
+    uintptr_t e_bss = (uintptr_t)__tbss_end;
+    size_t filesz = (e_data > s) ? (size_t)(e_data - s) : 0U;
+    size_t memsz = (e_bss > s) ? (size_t)(e_bss - s) : filesz;
+    size_t aligned = (memsz + 15U) & ~(size_t)15U;
+    *filesz_out = filesz;
+    *alloc_out = aligned;
+}
+
+// ====== tls_populate_block_private ======
+
+static void tls_populate_block_private(uintptr_t tcb_addr, size_t filesz, size_t alloc_bytes) {
+    if (alloc_bytes == 0U) {
+        return;
+    }
+    uint8_t *tls_base = (uint8_t *)(tcb_addr - alloc_bytes);
+    if (filesz > 0U) {
+        memcpy(tls_base, __tdata_start, filesz);
+    }
+    if (alloc_bytes > filesz) {
+        memset(tls_base + filesz, 0, alloc_bytes - filesz);
+    }
+}
+
 // ====== current_tcb_private ======
 
 static PTHREAD_CTX *current_tcb_private(void) {
@@ -57,9 +90,29 @@ static PTHREAD_CTX *current_tcb_private(void) {
 // ====== __voidc_tls_init_main ======
 
 void __voidc_tls_init_main(void) {
-    memset(&main_tcb, 0, sizeof(main_tcb));
-    main_tcb.TlsSelf = (uint64_t)(uintptr_t)&main_tcb;
-    (void)void_syscall(SYS_SET_FS_BASE, main_tcb.TlsSelf, 0UL, 0UL);
+    size_t filesz = 0U;
+    size_t alloc_bytes = 0U;
+    tls_sizes_private(&filesz, &alloc_bytes);
+    if (alloc_bytes == 0U) {
+        memset(&main_tcb, 0, sizeof(main_tcb));
+        main_tcb.TlsSelf = (uint64_t)(uintptr_t)&main_tcb;
+        (void)void_syscall(SYS_SET_FS_BASE, main_tcb.TlsSelf, 0UL, 0UL);
+        return;
+    }
+    size_t map_bytes = (alloc_bytes + sizeof(PTHREAD_CTX) + 4095U) & ~(size_t)4095U;
+    void *region = mmap(NULL, map_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (region == MAP_FAILED) {
+        memset(&main_tcb, 0, sizeof(main_tcb));
+        main_tcb.TlsSelf = (uint64_t)(uintptr_t)&main_tcb;
+        (void)void_syscall(SYS_SET_FS_BASE, main_tcb.TlsSelf, 0UL, 0UL);
+        return;
+    }
+    uintptr_t tcb_addr = ((uintptr_t)region + alloc_bytes + 15U) & ~(uintptr_t)15U;
+    tls_populate_block_private(tcb_addr, filesz, alloc_bytes);
+    PTHREAD_CTX *tcb = (PTHREAD_CTX *)tcb_addr;
+    memset(tcb, 0, sizeof(*tcb));
+    tcb->TlsSelf = (uint64_t)tcb_addr;
+    (void)void_syscall(SYS_SET_FS_BASE, tcb->TlsSelf, 0UL, 0UL);
 }
 
 // ====== __voidc_errno_location ======
@@ -121,13 +174,19 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
         return EINVAL;
     }
 
-    void *stack = mmap(NULL, PTHREAD_STACK_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    size_t tls_filesz = 0U;
+    size_t tls_alloc = 0U;
+    tls_sizes_private(&tls_filesz, &tls_alloc);
+    size_t stack_bytes = (PTHREAD_STACK_BYTES + tls_alloc + 4095U) & ~(size_t)4095U;
+
+    void *stack = mmap(NULL, stack_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (stack == MAP_FAILED) {
         return ENOMEM;
     }
 
-    uintptr_t raw_top = (uintptr_t)stack + PTHREAD_STACK_BYTES;
+    uintptr_t raw_top = (uintptr_t)stack + stack_bytes;
     uintptr_t ctx_addr = (raw_top - sizeof(PTHREAD_CTX)) & ~(uintptr_t)15U;
+    tls_populate_block_private(ctx_addr, tls_filesz, tls_alloc);
     PTHREAD_CTX *ctx = (PTHREAD_CTX *)ctx_addr;
     memset(ctx, 0, sizeof(*ctx));
     ctx->TlsSelf = (uint64_t)ctx_addr;
@@ -135,9 +194,9 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
     ctx->Arg = arg;
     ctx->RetVal = NULL;
     ctx->StackBase = stack;
-    ctx->StackBytes = PTHREAD_STACK_BYTES;
+    ctx->StackBytes = stack_bytes;
 
-    uintptr_t stack_top = (ctx_addr - 16U) & ~(uintptr_t)15U;
+    uintptr_t stack_top = (ctx_addr - tls_alloc - 16U) & ~(uintptr_t)15U;
     struct {
         uint64_t EntryRip;
         uint64_t StackTop;
@@ -161,7 +220,7 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
     if (slot_idx == thread_slots_cap) {
         if (!thread_slots_grow_locked_private()) {
             pthread_mutex_unlock(&thread_slots_lock);
-            (void)munmap(stack, PTHREAD_STACK_BYTES);
+            (void)munmap(stack, stack_bytes);
             return EAGAIN;
         }
         for (size_t i = 0U; i < thread_slots_cap; ++i) {
@@ -175,7 +234,7 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
     int64_t tid = void_syscall(SYS_THREAD_CREATE, (uint64_t)(uintptr_t)&create_args, 0UL, 0UL);
     if (tid <= 0) {
         pthread_mutex_unlock(&thread_slots_lock);
-        (void)munmap(stack, PTHREAD_STACK_BYTES);
+        (void)munmap(stack, stack_bytes);
         return EAGAIN;
     }
 

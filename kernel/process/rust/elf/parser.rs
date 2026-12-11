@@ -14,6 +14,8 @@ const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PT_NOTE: u32 = 4;
 const PT_PHDR: u32 = 6;
+// System V gABI Ch. 5: PT_TLS = 7.
+const PT_TLS: u32 = 7;
 const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
 const PT_GNU_STACK: u32 = 0x6474_e551;
 const PT_GNU_RELRO: u32 = 0x6474_e552;
@@ -302,11 +304,29 @@ pub fn parse(bytes: &[u8]) -> Result<Image, Error> {
     let mut floor = 0u64;
     let mut entry_valid = false;
     let mut dynamic_ph: Option<(u64, u64)> = None;
+    let mut tls_seen = false;
     for index in 0..headers {
         let offset = table as usize + index * PROGRAM_BYTES;
         let kind = read_u32(bytes, offset).ok_or(Error::ProgramTable)?;
         match kind {
             PT_NULL | PT_NOTE | PT_PHDR | PT_GNU_EH_FRAME | PT_GNU_STACK | PT_GNU_RELRO => continue,
+            PT_TLS => {
+                if tls_seen {
+                    return Err(Error::SegmentType);
+                }
+                let tls_off = read_u64(bytes, offset + 8).ok_or(Error::ProgramTable)?;
+                let tls_filesz = read_u64(bytes, offset + 32).ok_or(Error::ProgramTable)?;
+                let tls_memsz = read_u64(bytes, offset + 40).ok_or(Error::ProgramTable)?;
+                if tls_filesz > tls_memsz {
+                    return Err(Error::ProgramTable);
+                }
+                let tls_end = tls_off.checked_add(tls_filesz).ok_or(Error::ProgramTable)?;
+                if tls_end > bytes.len() as u64 {
+                    return Err(Error::ProgramTable);
+                }
+                tls_seen = true;
+                continue;
+            }
             PT_DYNAMIC => {
                 if !is_pie || dynamic_ph.is_some() {
                     return Err(Error::SegmentType);

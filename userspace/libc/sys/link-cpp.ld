@@ -6,6 +6,7 @@ PHDRS
     rodata PT_LOAD FLAGS(4);
     data PT_LOAD FLAGS(6);
     dynamic PT_DYNAMIC FLAGS(6);
+    tls PT_TLS FLAGS(4);
 }
 
 SECTIONS
@@ -36,6 +37,17 @@ SECTIONS
         PROVIDE_HIDDEN(__init_array_end = .);
         *(.data .data.*)
     } :data
+    .tdata : ALIGN(16) {
+        PROVIDE_HIDDEN(__tdata_start = .);
+        *(.tdata .tdata.*)
+        PROVIDE_HIDDEN(__tdata_end = .);
+    } :data :tls
+    .tbss : ALIGN(16) {
+        PROVIDE_HIDDEN(__tbss_start = .);
+        *(.tbss .tbss.*)
+        *(.tcommon)
+        PROVIDE_HIDDEN(__tbss_end = .);
+    } :data :tls
     .dynamic : { *(.dynamic) } :data :dynamic
     .bss : { *(.bss .bss.*) } :data
     /DISCARD/ : { *(.comment) *(.note*) *(.interp) }

@@ -44,6 +44,9 @@ struct GlobalInitProbe {
 
 GlobalInitProbe global_probe;
 
+thread_local uint32_t g_tl_init_val = 42U;
+thread_local uint32_t g_tl_zero_val = 0U;
+
 // ====== Shape (polymorphic vtable check) ======
 
 class Shape {
@@ -688,11 +691,47 @@ extern "C" int main() {
     (void)close(dup_fd);
     (void)close(sfd);
 
-    char msg[112];
+    // 17. Verify native C++17 thread_local (.tdata + .tbss via ELF PT_TLS Variant II) across threads.
+    if (g_tl_init_val != 42U
+        || g_tl_zero_val != 0U
+    ) {
+        write_str("CPP17_FAIL_TLS_MAIN_INIT\n");
+        return 56;
+    }
+    g_tl_init_val = 100U;
+    g_tl_zero_val = 77U;
+    std::atomic<uint32_t> tls_threads_ok(0U);
+    auto tls_worker = [&](uint32_t tag) {
+        if (g_tl_init_val == 42U
+            && g_tl_zero_val == 0U
+        ) {
+            g_tl_init_val += tag;
+            g_tl_zero_val = tag * 10U;
+            std::this_thread::yield();
+            if (g_tl_init_val == 42U + tag
+                && g_tl_zero_val == tag * 10U
+            ) {
+                tls_threads_ok.fetch_add(1U);
+            }
+        }
+    };
+    std::thread tlt1([&]() { tls_worker(3U); });
+    std::thread tlt2([&]() { tls_worker(5U); });
+    tlt1.join();
+    tlt2.join();
+    if (tls_threads_ok.load() != 2U
+        || g_tl_init_val != 100U
+        || g_tl_zero_val != 77U
+    ) {
+        write_str("CPP17_FAIL_TLS_MT\n");
+        return 57;
+    }
+
+    char msg[128];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2, bpoll=1, fdops=1, tls=1)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

@@ -70,7 +70,7 @@ def main() -> None:
     ]
     cflags = common + ["-std=c11"]
     cxxflags_rt = common + ["-std=c++17", "-fno-exceptions", "-funwind-tables"]
-    cxxflags_app = common + ["-std=c++17", "-fexceptions", "-funwind-tables"]
+    cxxflags_app = common + ["-std=c++17", "-fexceptions", "-funwind-tables", "-ftls-model=local-exec"]
 
     libc = repo / "userspace" / "libc"
     sources: list[tuple[str, list[str], Path, Path]] = [
