@@ -716,6 +716,15 @@ lib_firmware_rsdp_rust = executable(
 )
 test('lib_firmware_rsdp_rust', lib_firmware_rsdp_rust)
 
+userspace_libc_malloc_host = executable(
+    'userspace_libc_malloc_host',
+    'userspace/libc/malloc_test.c',
+    repo / 'userspace/libc/malloc.c',
+    c_args: ['/DVOIDC_HOST_TEST'],
+    include_directories: inc,
+)
+test('userspace_libc_malloc_host', userspace_libc_malloc_host, env: runtime)
+
 # ====== integrity (boot check + background monitor + Rust security policy) ======
 
 integrity_policy_rust = executable(
