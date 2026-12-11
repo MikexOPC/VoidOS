@@ -6,6 +6,7 @@
 _start:
     xor %rbp, %rbp
     and $-16, %rsp
+    call __voidc_tls_init_main
 
     lea __init_array_start(%rip), %rbx
     lea __init_array_end(%rip), %r12
@@ -32,3 +33,16 @@ _start:
     jmp .Lhang
 
 .size _start, . - _start
+
+// ====== __voidc_thread_entry ======
+
+// System V AMD64 ABI §3.2.2: align RSP to 16 bytes before CALL so callee sees (RSP + 8) % 16 == 0.
+.section .text
+.global __voidc_thread_entry
+.type __voidc_thread_entry, @function
+__voidc_thread_entry:
+    xor %rbp, %rbp
+    and $-16, %rsp
+    call __voidc_thread_trampoline
+    ud2
+.size __voidc_thread_entry, . - __voidc_thread_entry

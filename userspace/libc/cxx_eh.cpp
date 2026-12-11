@@ -13,6 +13,7 @@ extern "C" void *void_rtti_upcast(
     const std::type_info *thrown_type,
     const std::type_info *catch_type
 );
+extern "C" void **__voidc_eh_stack_slot(void);
 
 namespace std {
 
@@ -54,8 +55,10 @@ struct alignas(16) CxaException {
 
 static_assert(sizeof(CxaException) % 16U == 0U, "CxaException must keep thrown object 16-byte aligned");
 
-// Per-process active caught exception stack (linked via NextException).
-CxaException *g_caught_stack = nullptr;
+// Per-thread active caught exception stack stored in TCB (MSR_FS_BASE).
+CxaException *&caught_stack_ref() noexcept {
+    return *reinterpret_cast<CxaException **>(__voidc_eh_stack_slot());
+}
 
 // ====== header_from_thrown / header_from_unwind ======
 
@@ -153,8 +156,9 @@ extern "C" void *__cxa_begin_catch(void *exc_ptr) {
         // Re-caught after __cxa_rethrow.
         hdr->HandlerCount = -hdr->HandlerCount;
     } else if (hdr->HandlerCount == 0) {
-        hdr->NextException = g_caught_stack;
-        g_caught_stack = hdr;
+        CxaException *&stack = caught_stack_ref();
+        hdr->NextException = stack;
+        stack = hdr;
         hdr->HandlerCount = 1;
     } else {
         ++hdr->HandlerCount;
@@ -165,7 +169,8 @@ extern "C" void *__cxa_begin_catch(void *exc_ptr) {
 // ====== __cxa_end_catch ======
 
 extern "C" void __cxa_end_catch(void) {
-    CxaException *hdr = g_caught_stack;
+    CxaException *&stack = caught_stack_ref();
+    CxaException *hdr = stack;
     if (hdr == nullptr) {
         return;
     }
@@ -173,14 +178,14 @@ extern "C" void __cxa_end_catch(void) {
         // Exception was rethrown; keep it alive until outer catch finishes.
         hdr->HandlerCount = -hdr->HandlerCount - 1;
         if (hdr->HandlerCount == 0) {
-            g_caught_stack = hdr->NextException;
+            stack = hdr->NextException;
             hdr->NextException = nullptr;
         }
         return;
     }
     --hdr->HandlerCount;
     if (hdr->HandlerCount == 0) {
-        g_caught_stack = hdr->NextException;
+        stack = hdr->NextException;
         hdr->NextException = nullptr;
         void *obj = thrown_from_header(hdr);
         if (hdr->ExceptionDestructor != nullptr) {
@@ -193,7 +198,7 @@ extern "C" void __cxa_end_catch(void) {
 // ====== __cxa_rethrow ======
 
 extern "C" void __cxa_rethrow(void) {
-    CxaException *hdr = g_caught_stack;
+    CxaException *hdr = caught_stack_ref();
     if (hdr == nullptr) {
         std::terminate();
     }

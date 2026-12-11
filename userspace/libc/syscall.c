@@ -15,8 +15,6 @@
 
 #define VOIDC_MAX_ATEXIT 32U
 
-int errno = 0;
-
 static void (*atexit_handlers[VOIDC_MAX_ATEXIT])(void);
 static size_t atexit_count = 0U;
 

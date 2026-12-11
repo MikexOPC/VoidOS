@@ -2,6 +2,8 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/futex.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -13,11 +15,16 @@
 #define __ATOMIC_RELEASE 3
 #endif
 
-#define PTHREAD_STACK_BYTES  65536U
-#define PTHREAD_MAX_SLOTS    16U
+#define PTHREAD_STACK_BYTES      65536U
+#define PTHREAD_INIT_SLOTS       16U
+// Safety ceiling to avoid unbounded metadata allocation from a single process.
+#define PTHREAD_MAX_SLOTS_CAP    1024U
 
 typedef struct {
     uint64_t  TlsSelf;
+    void     *EhStack;
+    int       Errno;
+    uint32_t  Reserved;
     void    *(*Start)(void *);
     void     *Arg;
     void     *RetVal;
@@ -31,12 +38,70 @@ typedef struct {
     uint32_t     Active;
 } PTHREAD_SLOT;
 
-static PTHREAD_SLOT thread_slots[PTHREAD_MAX_SLOTS];
+static PTHREAD_CTX main_tcb;
+static PTHREAD_SLOT *thread_slots = NULL;
+static size_t thread_slots_cap = 0U;
 static pthread_mutex_t thread_slots_lock = PTHREAD_MUTEX_INITIALIZER;
 
-// ====== thread_trampoline_private ======
+// ====== current_tcb_private ======
 
-static void thread_trampoline_private(uint64_t ctx_addr) {
+static PTHREAD_CTX *current_tcb_private(void) {
+    uint64_t self = 0ULL;
+    __asm__ volatile("mov %%fs:0, %0" : "=r"(self));
+    if (self == 0ULL) {
+        return &main_tcb;
+    }
+    return (PTHREAD_CTX *)(uintptr_t)self;
+}
+
+// ====== __voidc_tls_init_main ======
+
+void __voidc_tls_init_main(void) {
+    memset(&main_tcb, 0, sizeof(main_tcb));
+    main_tcb.TlsSelf = (uint64_t)(uintptr_t)&main_tcb;
+    (void)void_syscall(SYS_SET_FS_BASE, main_tcb.TlsSelf, 0UL, 0UL);
+}
+
+// ====== __voidc_errno_location ======
+
+int *__voidc_errno_location(void) {
+    return &current_tcb_private()->Errno;
+}
+
+// ====== __voidc_eh_stack_slot ======
+
+void **__voidc_eh_stack_slot(void) {
+    return &current_tcb_private()->EhStack;
+}
+
+// ====== thread_slots_grow_locked_private ======
+
+static int thread_slots_grow_locked_private(void) {
+    if (thread_slots_cap >= PTHREAD_MAX_SLOTS_CAP) {
+        return 0;
+    }
+    size_t next_cap = thread_slots_cap ? (thread_slots_cap * 2U) : PTHREAD_INIT_SLOTS;
+    if (next_cap > PTHREAD_MAX_SLOTS_CAP) {
+        next_cap = PTHREAD_MAX_SLOTS_CAP;
+    }
+    PTHREAD_SLOT *fresh = (PTHREAD_SLOT *)calloc(next_cap, sizeof(PTHREAD_SLOT));
+    if (!fresh) {
+        return 0;
+    }
+    if (thread_slots && thread_slots_cap > 0U) {
+        memcpy(fresh, thread_slots, thread_slots_cap * sizeof(PTHREAD_SLOT));
+        free(thread_slots);
+    }
+    thread_slots = fresh;
+    thread_slots_cap = next_cap;
+    return 1;
+}
+
+extern void __voidc_thread_entry(void);
+
+// ====== __voidc_thread_trampoline ======
+
+void __voidc_thread_trampoline(uint64_t ctx_addr) {
     PTHREAD_CTX *ctx = (PTHREAD_CTX *)(uintptr_t)ctx_addr;
     if (ctx
         && ctx->Start
@@ -64,6 +129,7 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
     uintptr_t raw_top = (uintptr_t)stack + PTHREAD_STACK_BYTES;
     uintptr_t ctx_addr = (raw_top - sizeof(PTHREAD_CTX)) & ~(uintptr_t)15U;
     PTHREAD_CTX *ctx = (PTHREAD_CTX *)ctx_addr;
+    memset(ctx, 0, sizeof(*ctx));
     ctx->TlsSelf = (uint64_t)ctx_addr;
     ctx->Start = start_routine;
     ctx->Arg = arg;
@@ -78,24 +144,32 @@ int pthread_create(pthread_t *thread, const void *attr, void *(*start_routine)(v
         uint64_t Arg;
         uint64_t FsBase;
     } create_args = {
-        .EntryRip = (uint64_t)(uintptr_t)thread_trampoline_private,
+        .EntryRip = (uint64_t)(uintptr_t)__voidc_thread_entry,
         .StackTop = (uint64_t)stack_top,
         .Arg      = (uint64_t)ctx_addr,
         .FsBase   = (uint64_t)ctx_addr,
     };
 
     pthread_mutex_lock(&thread_slots_lock);
-    size_t slot_idx = PTHREAD_MAX_SLOTS;
-    for (size_t i = 0U; i < PTHREAD_MAX_SLOTS; ++i) {
+    size_t slot_idx = thread_slots_cap;
+    for (size_t i = 0U; i < thread_slots_cap; ++i) {
         if (!thread_slots[i].Active) {
             slot_idx = i;
             break;
         }
     }
-    if (slot_idx == PTHREAD_MAX_SLOTS) {
-        pthread_mutex_unlock(&thread_slots_lock);
-        (void)munmap(stack, PTHREAD_STACK_BYTES);
-        return EAGAIN;
+    if (slot_idx == thread_slots_cap) {
+        if (!thread_slots_grow_locked_private()) {
+            pthread_mutex_unlock(&thread_slots_lock);
+            (void)munmap(stack, PTHREAD_STACK_BYTES);
+            return EAGAIN;
+        }
+        for (size_t i = 0U; i < thread_slots_cap; ++i) {
+            if (!thread_slots[i].Active) {
+                slot_idx = i;
+                break;
+            }
+        }
     }
 
     int64_t tid = void_syscall(SYS_THREAD_CREATE, (uint64_t)(uintptr_t)&create_args, 0UL, 0UL);
@@ -144,7 +218,7 @@ int pthread_join(pthread_t thread, void **retval) {
     void *ret = NULL;
 
     pthread_mutex_lock(&thread_slots_lock);
-    for (size_t i = 0U; i < PTHREAD_MAX_SLOTS; ++i) {
+    for (size_t i = 0U; i < thread_slots_cap; ++i) {
         if (thread_slots[i].Active
             && thread_slots[i].Tid == thread
         ) {
@@ -213,7 +287,7 @@ int pthread_mutex_lock(pthread_mutex_t *mutex) {
         if (expected == 2U
             || __atomic_compare_exchange_n(&mutex->State, &expected, 2U, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)
         ) {
-            (void)futex_wait(&mutex->State, 2U, 0ULL);
+            (void)void_syscall(SYS_FUTEX_WAIT, (uint64_t)(uintptr_t)&mutex->State, 2ULL, 0ULL);
         }
         expected = 0U;
         if (__atomic_compare_exchange_n(&mutex->State, &expected, 2U, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
@@ -228,7 +302,7 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex) {
     }
     uint32_t prev = __atomic_exchange_n(&mutex->State, 0U, __ATOMIC_RELEASE);
     if (prev == 2U) {
-        (void)futex_wake(&mutex->State, 1U);
+        (void)void_syscall(SYS_FUTEX_WAKE, (uint64_t)(uintptr_t)&mutex->State, 1ULL, 0ULL);
     }
     return 0;
 }
@@ -259,7 +333,7 @@ int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex) {
     }
     uint32_t seq = __atomic_load_n(&cond->Seq, __ATOMIC_ACQUIRE);
     (void)pthread_mutex_unlock(mutex);
-    (void)futex_wait(&cond->Seq, seq, 0ULL);
+    (void)void_syscall(SYS_FUTEX_WAIT, (uint64_t)(uintptr_t)&cond->Seq, (uint64_t)seq, 0ULL);
     return pthread_mutex_lock(mutex);
 }
 
@@ -268,7 +342,7 @@ int pthread_cond_signal(pthread_cond_t *cond) {
         return EINVAL;
     }
     (void)__atomic_add_fetch(&cond->Seq, 1U, __ATOMIC_RELEASE);
-    (void)futex_wake(&cond->Seq, 1U);
+    (void)void_syscall(SYS_FUTEX_WAKE, (uint64_t)(uintptr_t)&cond->Seq, 1ULL, 0ULL);
     return 0;
 }
 
@@ -277,6 +351,6 @@ int pthread_cond_broadcast(pthread_cond_t *cond) {
         return EINVAL;
     }
     (void)__atomic_add_fetch(&cond->Seq, 1U, __ATOMIC_RELEASE);
-    (void)futex_wake(&cond->Seq, UINT32_MAX);
+    (void)void_syscall(SYS_FUTEX_WAKE, (uint64_t)(uintptr_t)&cond->Seq, (uint64_t)UINT32_MAX, 0ULL);
     return 0;
 }

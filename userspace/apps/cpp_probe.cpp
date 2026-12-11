@@ -559,11 +559,43 @@ extern "C" int main() {
         return 44;
     }
 
+    // 14. Verify per-thread TLS errno and concurrent multi-thread C++17 exceptions on SMP.
+    errno = EPERM;
+    std::atomic<uint32_t> mt_eh_ok(0U);
+    auto eh_worker = [&](int my_errno) {
+        errno = my_errno;
+        int local_destroyed = 0;
+        for (int i = 0; i < 20; ++i) {
+            try {
+                eh_rethrow_layer(&local_destroyed);
+            } catch (const std::exception &e) {
+                if (strcmp(e.what(), "void_eh_ok") == 0) {
+                    mt_eh_ok.fetch_add(1U);
+                }
+            }
+        }
+        if (errno != my_errno
+            || local_destroyed != 40
+        ) {
+            mt_eh_ok.store(0U);
+        }
+    };
+    std::thread eht1([&]() { eh_worker(EINVAL); });
+    std::thread eht2([&]() { eh_worker(ENOMEM); });
+    eht1.join();
+    eht2.join();
+    if (errno != EPERM
+        || mt_eh_ok.load() != 40U
+    ) {
+        write_str("CPP17_FAIL_MT_EH_TLS\n");
+        return 45;
+    }
+
     char msg[96];
     (void)snprintf(
         msg,
         sizeof(msg),
-        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=1)\n",
+        "CPP17_RING3_OK (%ux%u, mt=%u, pid=%lld, rtti=1, stl=2, eh=2)\n",
         dinfo.Width,
         dinfo.Height,
         shared_counter,

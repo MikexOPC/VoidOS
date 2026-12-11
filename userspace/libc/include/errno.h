@@ -21,7 +21,8 @@
 extern "C" {
 #endif
 
-extern int errno;
+int *__voidc_errno_location(void);
+#define errno (*__voidc_errno_location())
 
 #ifdef __cplusplus
 }
