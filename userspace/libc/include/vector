@@ -1,0 +1,286 @@
+#ifndef VOIDC_VECTOR
+#define VOIDC_VECTOR
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#ifdef VOIDC_STL_HOST_TEST
+#include <new>
+#include "utility"
+#else
+#include <new>
+#include <utility>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== vector ======
+
+template <typename T>
+class vector {
+public:
+    using value_type = T;
+    using size_type = size_t;
+    using iterator = T *;
+    using const_iterator = const T *;
+
+    constexpr vector() noexcept : data_(nullptr), size_(0U), cap_(0U) {}
+
+    explicit vector(size_type count) : data_(nullptr), size_(0U), cap_(0U) {
+        resize(count);
+    }
+
+    vector(size_type count, const T &value) : data_(nullptr), size_(0U), cap_(0U) {
+        reserve(count);
+        for (size_type i = 0U; i < count; ++i) {
+            new (&data_[i]) T(value);
+        }
+        size_ = count;
+    }
+
+    vector(const vector &other) : data_(nullptr), size_(0U), cap_(0U) {
+        if (other.size_ > 0U) {
+            reserve(other.size_);
+            for (size_type i = 0U; i < other.size_; ++i) {
+                new (&data_[i]) T(other.data_[i]);
+            }
+            size_ = other.size_;
+        }
+    }
+
+    vector(vector &&other) noexcept
+        : data_(other.data_), size_(other.size_), cap_(other.cap_) {
+        other.data_ = nullptr;
+        other.size_ = 0U;
+        other.cap_ = 0U;
+    }
+
+    ~vector() {
+        clear();
+        if (data_ != nullptr) {
+            free(data_);
+            data_ = nullptr;
+        }
+        cap_ = 0U;
+    }
+
+    vector &operator=(const vector &other) {
+        if (this != &other) {
+            vector tmp(other);
+            swap(tmp);
+        }
+        return *this;
+    }
+
+    vector &operator=(vector &&other) noexcept {
+        if (this != &other) {
+            clear();
+            if (data_ != nullptr) {
+                free(data_);
+            }
+            data_ = other.data_;
+            size_ = other.size_;
+            cap_ = other.cap_;
+            other.data_ = nullptr;
+            other.size_ = 0U;
+            other.cap_ = 0U;
+        }
+        return *this;
+    }
+
+    void swap(vector &other) noexcept {
+        VOIDC_STD_NS::swap(data_, other.data_);
+        VOIDC_STD_NS::swap(size_, other.size_);
+        VOIDC_STD_NS::swap(cap_, other.cap_);
+    }
+
+    size_type size() const noexcept {
+        return size_;
+    }
+
+    size_type capacity() const noexcept {
+        return cap_;
+    }
+
+    bool empty() const noexcept {
+        return size_ == 0U;
+    }
+
+    T *data() noexcept {
+        return data_;
+    }
+
+    const T *data() const noexcept {
+        return data_;
+    }
+
+    iterator begin() noexcept {
+        return data_;
+    }
+
+    iterator end() noexcept {
+        return data_ + size_;
+    }
+
+    const_iterator begin() const noexcept {
+        return data_;
+    }
+
+    const_iterator end() const noexcept {
+        return data_ + size_;
+    }
+
+    T &operator[](size_type idx) noexcept {
+        return data_[idx];
+    }
+
+    const T &operator[](size_type idx) const noexcept {
+        return data_[idx];
+    }
+
+    T &front() noexcept {
+        return data_[0];
+    }
+
+    const T &front() const noexcept {
+        return data_[0];
+    }
+
+    T &back() noexcept {
+        return data_[size_ - 1U];
+    }
+
+    const T &back() const noexcept {
+        return data_[size_ - 1U];
+    }
+
+    void clear() noexcept {
+        for (size_type i = 0U; i < size_; ++i) {
+            data_[i].~T();
+        }
+        size_ = 0U;
+    }
+
+    void reserve(size_type new_cap) {
+        if (new_cap <= cap_) {
+            return;
+        }
+        T *fresh = allocate_raw_(new_cap);
+        for (size_type i = 0U; i < size_; ++i) {
+            new (&fresh[i]) T(VOIDC_STD_NS::move(data_[i]));
+            data_[i].~T();
+        }
+        if (data_ != nullptr) {
+            free(data_);
+        }
+        data_ = fresh;
+        cap_ = new_cap;
+    }
+
+    void resize(size_type new_size) {
+        if (new_size < size_) {
+            for (size_type i = new_size; i < size_; ++i) {
+                data_[i].~T();
+            }
+            size_ = new_size;
+            return;
+        }
+        if (new_size > cap_) {
+            reserve(new_size);
+        }
+        for (size_type i = size_; i < new_size; ++i) {
+            new (&data_[i]) T();
+        }
+        size_ = new_size;
+    }
+
+    void push_back(const T &val) {
+        if (size_ == cap_) {
+            // Copy before reallocation in case val aliases an element inside data_.
+            T copy(val);
+            grow_one_();
+            new (&data_[size_]) T(VOIDC_STD_NS::move(copy));
+            ++size_;
+            return;
+        }
+        new (&data_[size_]) T(val);
+        ++size_;
+    }
+
+    void push_back(T &&val) {
+        if (size_ == cap_) {
+            T moved(VOIDC_STD_NS::move(val));
+            grow_one_();
+            new (&data_[size_]) T(VOIDC_STD_NS::move(moved));
+            ++size_;
+            return;
+        }
+        new (&data_[size_]) T(VOIDC_STD_NS::move(val));
+        ++size_;
+    }
+
+    template <typename... Args>
+    T &emplace_back(Args &&...args) {
+        if (size_ == cap_) {
+            grow_one_();
+        }
+        new (&data_[size_]) T(VOIDC_STD_NS::forward<Args>(args)...);
+        ++size_;
+        return data_[size_ - 1U];
+    }
+
+    void pop_back() noexcept {
+        if (size_ > 0U) {
+            --size_;
+            data_[size_].~T();
+        }
+    }
+
+    iterator erase(iterator pos) {
+        if (pos < data_
+            || pos >= data_ + size_
+        ) {
+            return end();
+        }
+        size_type idx = static_cast<size_type>(pos - data_);
+        for (size_type i = idx; i + 1U < size_; ++i) {
+            data_[i] = VOIDC_STD_NS::move(data_[i + 1U]);
+        }
+        --size_;
+        data_[size_].~T();
+        return data_ + idx;
+    }
+
+private:
+    static T *allocate_raw_(size_type count) {
+        if (count > (static_cast<size_type>(-1) / sizeof(T))) {
+            abort();
+        }
+        void *mem = malloc(count * sizeof(T));
+        if (mem == nullptr) {
+            abort();
+        }
+        return static_cast<T *>(mem);
+    }
+
+    void grow_one_() {
+        size_type next_cap = (cap_ == 0U) ? 8U : (cap_ * 2U);
+        if (next_cap <= cap_) {
+            abort();
+        }
+        reserve(next_cap);
+    }
+
+    T         *data_;
+    size_type  size_;
+    size_type  cap_;
+};
+
+} // namespace VOIDC_STD_NS
+
+#endif

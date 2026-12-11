@@ -1,0 +1,133 @@
+#ifndef VOIDC_UTILITY
+#define VOIDC_UTILITY
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== remove_reference ======
+
+template <typename T>
+struct remove_reference {
+    using type = T;
+};
+
+template <typename T>
+struct remove_reference<T &> {
+    using type = T;
+};
+
+template <typename T>
+struct remove_reference<T &&> {
+    using type = T;
+};
+
+template <typename T>
+using remove_reference_t = typename remove_reference<T>::type;
+
+// ====== is_lvalue_reference ======
+
+template <typename T>
+struct is_lvalue_reference {
+    static constexpr bool value = false;
+};
+
+template <typename T>
+struct is_lvalue_reference<T &> {
+    static constexpr bool value = true;
+};
+
+// ====== enable_if ======
+
+template <bool Cond, typename T = void>
+struct enable_if {};
+
+template <typename T>
+struct enable_if<true, T> {
+    using type = T;
+};
+
+template <bool Cond, typename T = void>
+using enable_if_t = typename enable_if<Cond, T>::type;
+
+// ====== move ======
+
+template <typename T>
+constexpr remove_reference_t<T> &&move(T &&val) noexcept {
+    return static_cast<remove_reference_t<T> &&>(val);
+}
+
+// ====== forward ======
+
+template <typename T>
+constexpr T &&forward(remove_reference_t<T> &val) noexcept {
+    return static_cast<T &&>(val);
+}
+
+template <typename T>
+constexpr T &&forward(remove_reference_t<T> &&val) noexcept {
+    static_assert(!is_lvalue_reference<T>::value, "cannot forward rvalue as lvalue");
+    return static_cast<T &&>(val);
+}
+
+// ====== swap ======
+
+template <typename T>
+void swap(T &a, T &b) noexcept {
+    T tmp = VOIDC_STD_NS::move(a);
+    a = VOIDC_STD_NS::move(b);
+    b = VOIDC_STD_NS::move(tmp);
+}
+
+// ====== exchange ======
+
+template <typename T, typename U = T>
+T exchange(T &obj, U &&new_value) noexcept {
+    T old = VOIDC_STD_NS::move(obj);
+    obj = VOIDC_STD_NS::forward<U>(new_value);
+    return old;
+}
+
+// ====== pair ======
+
+template <typename T1, typename T2>
+struct pair {
+    T1 first;
+    T2 second;
+
+    constexpr pair() : first(), second() {}
+
+    constexpr pair(const T1 &a, const T2 &b) : first(a), second(b) {}
+
+    template <typename U1, typename U2>
+    constexpr pair(U1 &&a, U2 &&b)
+        : first(VOIDC_STD_NS::forward<U1>(a)),
+          second(VOIDC_STD_NS::forward<U2>(b)) {}
+
+    bool operator==(const pair &rhs) const {
+        return first == rhs.first && second == rhs.second;
+    }
+
+    bool operator!=(const pair &rhs) const {
+        return !(*this == rhs);
+    }
+};
+
+// ====== make_pair ======
+
+template <typename T1, typename T2>
+constexpr pair<remove_reference_t<T1>, remove_reference_t<T2>> make_pair(T1 &&a, T2 &&b) {
+    return pair<remove_reference_t<T1>, remove_reference_t<T2>>(
+        VOIDC_STD_NS::forward<T1>(a),
+        VOIDC_STD_NS::forward<T2>(b)
+    );
+}
+
+} // namespace VOIDC_STD_NS
+
+#endif

@@ -1,0 +1,34 @@
+#ifndef VOIDC_NEW
+#define VOIDC_NEW
+
+#include <stddef.h>
+
+#ifndef VOIDC_STL_HOST_TEST
+
+namespace std {
+
+struct nothrow_t {
+    explicit nothrow_t() = default;
+};
+
+inline constexpr nothrow_t nothrow{};
+
+} // namespace std
+
+// ====== placement new / delete ======
+
+inline void *operator new(size_t, void *ptr) noexcept {
+    return ptr;
+}
+
+inline void *operator new[](size_t, void *ptr) noexcept {
+    return ptr;
+}
+
+inline void operator delete(void *, void *) noexcept {}
+
+inline void operator delete[](void *, void *) noexcept {}
+
+#endif
+
+#endif

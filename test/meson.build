@@ -858,3 +858,11 @@ lifecycle_host = executable(
     include_directories: inc,
 )
 test('lifecycle_host', lifecycle_host, env: runtime)
+
+userspace_libc_stl_host = executable(
+    'userspace_libc_stl_host',
+    'userspace/libc/stl_test.cpp',
+    include_directories: inc,
+    cpp_args: ['/std:c++17'],
+)
+test('userspace_libc_stl_host', userspace_libc_stl_host, env: runtime)

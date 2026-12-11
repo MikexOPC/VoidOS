@@ -1,0 +1,357 @@
+#ifndef VOIDC_MEMORY
+#define VOIDC_MEMORY
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef VOIDC_STL_HOST_TEST
+#include <intrin.h>
+#include <new>
+#include "utility"
+#else
+#include <new>
+#include <utility>
+#endif
+
+#ifndef VOIDC_STD_NS
+#define VOIDC_STD_NS std
+#endif
+
+namespace VOIDC_STD_NS {
+
+// ====== default_delete ======
+
+template <typename T>
+struct default_delete {
+    constexpr default_delete() noexcept = default;
+
+    void operator()(T *ptr) const noexcept {
+        delete ptr;
+    }
+};
+
+template <typename T>
+struct default_delete<T[]> {
+    constexpr default_delete() noexcept = default;
+
+    void operator()(T *ptr) const noexcept {
+        delete[] ptr;
+    }
+};
+
+// ====== unique_ptr (single object) ======
+
+template <typename T, typename Deleter = default_delete<T>>
+class unique_ptr {
+public:
+    using element_type = T;
+    using pointer = T *;
+    using deleter_type = Deleter;
+
+    constexpr unique_ptr() noexcept : ptr_(nullptr), del_() {}
+    constexpr unique_ptr(decltype(nullptr)) noexcept : ptr_(nullptr), del_() {}
+    explicit unique_ptr(pointer p) noexcept : ptr_(p), del_() {}
+    unique_ptr(pointer p, const Deleter &d) noexcept : ptr_(p), del_(d) {}
+
+    unique_ptr(unique_ptr &&other) noexcept
+        : ptr_(other.release()), del_(VOIDC_STD_NS::move(other.del_)) {}
+
+    template <typename U>
+    unique_ptr(unique_ptr<U> &&other) noexcept : ptr_(other.release()), del_() {}
+
+    unique_ptr(const unique_ptr &) = delete;
+    unique_ptr &operator=(const unique_ptr &) = delete;
+
+    ~unique_ptr() noexcept {
+        reset();
+    }
+
+    unique_ptr &operator=(unique_ptr &&other) noexcept {
+        if (this != &other) {
+            reset(other.release());
+            del_ = VOIDC_STD_NS::move(other.del_);
+        }
+        return *this;
+    }
+
+    unique_ptr &operator=(decltype(nullptr)) noexcept {
+        reset();
+        return *this;
+    }
+
+    pointer get() const noexcept {
+        return ptr_;
+    }
+
+    Deleter &get_deleter() noexcept {
+        return del_;
+    }
+
+    const Deleter &get_deleter() const noexcept {
+        return del_;
+    }
+
+    explicit operator bool() const noexcept {
+        return ptr_ != nullptr;
+    }
+
+    T &operator*() const noexcept {
+        return *ptr_;
+    }
+
+    pointer operator->() const noexcept {
+        return ptr_;
+    }
+
+    pointer release() noexcept {
+        pointer old = ptr_;
+        ptr_ = nullptr;
+        return old;
+    }
+
+    void reset(pointer p = nullptr) noexcept {
+        pointer old = ptr_;
+        ptr_ = p;
+        if (old != nullptr) {
+            del_(old);
+        }
+    }
+
+    void swap(unique_ptr &other) noexcept {
+        VOIDC_STD_NS::swap(ptr_, other.ptr_);
+        VOIDC_STD_NS::swap(del_, other.del_);
+    }
+
+private:
+    pointer ptr_;
+    Deleter del_;
+};
+
+// ====== unique_ptr (array) ======
+
+template <typename T, typename Deleter>
+class unique_ptr<T[], Deleter> {
+public:
+    using element_type = T;
+    using pointer = T *;
+
+    constexpr unique_ptr() noexcept : ptr_(nullptr), del_() {}
+    constexpr unique_ptr(decltype(nullptr)) noexcept : ptr_(nullptr), del_() {}
+    explicit unique_ptr(pointer p) noexcept : ptr_(p), del_() {}
+
+    unique_ptr(unique_ptr &&other) noexcept
+        : ptr_(other.release()), del_(VOIDC_STD_NS::move(other.del_)) {}
+
+    unique_ptr(const unique_ptr &) = delete;
+    unique_ptr &operator=(const unique_ptr &) = delete;
+
+    ~unique_ptr() noexcept {
+        reset();
+    }
+
+    unique_ptr &operator=(unique_ptr &&other) noexcept {
+        if (this != &other) {
+            reset(other.release());
+            del_ = VOIDC_STD_NS::move(other.del_);
+        }
+        return *this;
+    }
+
+    pointer get() const noexcept {
+        return ptr_;
+    }
+
+    explicit operator bool() const noexcept {
+        return ptr_ != nullptr;
+    }
+
+    T &operator[](size_t idx) const noexcept {
+        return ptr_[idx];
+    }
+
+    pointer release() noexcept {
+        pointer old = ptr_;
+        ptr_ = nullptr;
+        return old;
+    }
+
+    void reset(pointer p = nullptr) noexcept {
+        pointer old = ptr_;
+        ptr_ = p;
+        if (old != nullptr) {
+            del_(old);
+        }
+    }
+
+private:
+    pointer ptr_;
+    Deleter del_;
+};
+
+// ====== make_unique ======
+
+template <typename T, typename... Args>
+unique_ptr<T> make_unique(Args &&...args) {
+    return unique_ptr<T>(new T(VOIDC_STD_NS::forward<Args>(args)...));
+}
+
+// ====== shared_ptr control block ======
+
+namespace detail {
+
+struct SharedCtrl {
+    volatile long Refs;
+    void (*Destroy)(void *);
+    void *Ptr;
+
+    void add_ref() noexcept {
+#ifdef _MSC_VER
+        _InterlockedIncrement(&Refs);
+#else
+        __atomic_fetch_add(&Refs, 1L, __ATOMIC_RELAXED);
+#endif
+    }
+
+    long release_ref() noexcept {
+#ifdef _MSC_VER
+        return _InterlockedDecrement(&Refs);
+#else
+        return __atomic_sub_fetch(&Refs, 1L, __ATOMIC_ACQ_REL);
+#endif
+    }
+
+    long load_refs() const noexcept {
+#ifdef _MSC_VER
+        return Refs;
+#else
+        return __atomic_load_n(&Refs, __ATOMIC_ACQUIRE);
+#endif
+    }
+};
+
+template <typename U>
+void shared_delete_fn(void *raw) noexcept {
+    delete static_cast<U *>(raw);
+}
+
+} // namespace detail
+
+// ====== shared_ptr ======
+
+template <typename T>
+class shared_ptr {
+public:
+    using element_type = T;
+
+    constexpr shared_ptr() noexcept : ptr_(nullptr), ctrl_(nullptr) {}
+    constexpr shared_ptr(decltype(nullptr)) noexcept : ptr_(nullptr), ctrl_(nullptr) {}
+
+    template <typename U>
+    explicit shared_ptr(U *p) : ptr_(p), ctrl_(nullptr) {
+        if (p != nullptr) {
+            ctrl_ = new detail::SharedCtrl{1L, &detail::shared_delete_fn<U>, p};
+        }
+    }
+
+    shared_ptr(const shared_ptr &other) noexcept : ptr_(other.ptr_), ctrl_(other.ctrl_) {
+        if (ctrl_ != nullptr) {
+            ctrl_->add_ref();
+        }
+    }
+
+    template <typename U>
+    shared_ptr(const shared_ptr<U> &other) noexcept : ptr_(other.ptr_), ctrl_(other.ctrl_) {
+        if (ctrl_ != nullptr) {
+            ctrl_->add_ref();
+        }
+    }
+
+    shared_ptr(shared_ptr &&other) noexcept : ptr_(other.ptr_), ctrl_(other.ctrl_) {
+        other.ptr_ = nullptr;
+        other.ctrl_ = nullptr;
+    }
+
+    ~shared_ptr() noexcept {
+        reset();
+    }
+
+    shared_ptr &operator=(const shared_ptr &other) noexcept {
+        if (this != &other) {
+            shared_ptr tmp(other);
+            swap(tmp);
+        }
+        return *this;
+    }
+
+    shared_ptr &operator=(shared_ptr &&other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = other.ptr_;
+            ctrl_ = other.ctrl_;
+            other.ptr_ = nullptr;
+            other.ctrl_ = nullptr;
+        }
+        return *this;
+    }
+
+    void reset() noexcept {
+        detail::SharedCtrl *c = ctrl_;
+        ptr_ = nullptr;
+        ctrl_ = nullptr;
+        if (c != nullptr
+            && c->release_ref() == 0L
+        ) {
+            c->Destroy(c->Ptr);
+            delete c;
+        }
+    }
+
+    template <typename U>
+    void reset(U *p) {
+        shared_ptr tmp(p);
+        swap(tmp);
+    }
+
+    void swap(shared_ptr &other) noexcept {
+        VOIDC_STD_NS::swap(ptr_, other.ptr_);
+        VOIDC_STD_NS::swap(ctrl_, other.ctrl_);
+    }
+
+    T *get() const noexcept {
+        return ptr_;
+    }
+
+    long use_count() const noexcept {
+        return ctrl_ != nullptr ? ctrl_->load_refs() : 0L;
+    }
+
+    explicit operator bool() const noexcept {
+        return ptr_ != nullptr;
+    }
+
+    T &operator*() const noexcept {
+        return *ptr_;
+    }
+
+    T *operator->() const noexcept {
+        return ptr_;
+    }
+
+private:
+    template <typename U>
+    friend class shared_ptr;
+
+    T                  *ptr_;
+    detail::SharedCtrl *ctrl_;
+};
+
+// ====== make_shared ======
+
+template <typename T, typename... Args>
+shared_ptr<T> make_shared(Args &&...args) {
+    return shared_ptr<T>(new T(VOIDC_STD_NS::forward<Args>(args)...));
+}
+
+} // namespace VOIDC_STD_NS
+
+#endif
