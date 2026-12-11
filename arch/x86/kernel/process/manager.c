@@ -19,6 +19,7 @@ typedef struct {
 } X86_PROCESS_ARCH;
 
 static KERNEL_PROCESS_TABLE manager_table;
+static KERNEL_FUTEX_TABLE manager_futex;
 static KERNEL_HOLDING manager_holding;
 static uint64_t manager_held_pages;
 static volatile long manager_holdings_lock;
@@ -59,6 +60,10 @@ int x86_process_manager_init(void)
     if (!kernel_process_table_init(&manager_table, heap,
         KERNEL_PROCESS_INIT_CAPACITY, KERNEL_IPC_INIT_CHANNELS))
         return 0;
+    if (!kernel_futex_init(&manager_futex, heap)) {
+        (void)kernel_process_table_destroy(&manager_table);
+        return 0;
+    }
     manager_held_pages = 0;
     if (!kernel_holdings_register(&manager_holding, 0)) {
         (void)kernel_process_table_destroy(&manager_table);
@@ -84,6 +89,13 @@ int x86_process_manager_ready(void)
 KERNEL_PROCESS_TABLE *x86_process_manager_table(void)
 {
     return manager_ready ? &manager_table : NULL;
+}
+
+// ====== x86_process_manager_futex ======
+
+KERNEL_FUTEX_TABLE *x86_process_manager_futex(void)
+{
+    return manager_ready ? &manager_futex : NULL;
 }
 
 // ====== spawn_private ======
@@ -284,6 +296,17 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
                 return 1;
             }
             arch->WaitHandle = 0;
+        } else if ((arch->WaitHandle & WAIT_HANDLE_FUTEX_MASK) != 0ULL) {
+            int timed_out = 0;
+            if (!kernel_futex_poll_ready(&manager_futex, pid, x86_gui_uptime_now_ms(), &timed_out)) {
+                if (state_out) *state_out = KERNEL_PROC_BLOCKED;
+                return 1;
+            }
+            if (timed_out) {
+                GPR(arch->Slot.Frame, GPR_RAX) = RESULT_TIMED_OUT;
+            }
+            arch->Slot.Waiting = 0;
+            arch->WaitHandle = 0;
         } else {
             BOOT_U64 ready = kernel_ipc_receive_ready(&manager_table, pid, arch->WaitHandle);
             if (ready == KERNEL_IPC_WOULD_BLOCK) {
@@ -298,6 +321,7 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
         return 0;
     if (arch->Result.Kind) {
         uint32_t wake_count = 0;
+        kernel_futex_cancel_pid(&manager_futex, pid);
         x86_gui_release_owned(pid, &arch->Slot);
         if (kernel_vfs())
             kernel_vfs_close_owned(kernel_vfs(), pid);
@@ -326,6 +350,7 @@ int x86_process_kill(uint64_t pid)
     if (!manager_ready || !pid)
         return 0;
     X86_PROCESS_ARCH *arch = arch_lookup_private(pid, NULL);
+    kernel_futex_cancel_pid(&manager_futex, pid);
     x86_gui_release_owned(pid, arch ? &arch->Slot : NULL);
     if (kernel_vfs())
         kernel_vfs_close_owned(kernel_vfs(), pid);

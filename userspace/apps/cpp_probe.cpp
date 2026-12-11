@@ -1,10 +1,12 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/futex.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -180,6 +182,34 @@ extern "C" int main() {
             return 15;
         }
         // ~Surface() unmaps SHM automatically here.
+    }
+
+    // 7. Verify futex_wait (mismatch -> EAGAIN, timeout -> ETIMEDOUT), futex_wake, and poll().
+    volatile uint32_t futex_word = 7U;
+    errno = 0;
+    if (futex_wait(&futex_word, 99U, 10ULL) != -1
+        || errno != EAGAIN
+    ) {
+        write_str("CPP17_FAIL_FUTEX_EAGAIN\n");
+        return 17;
+    }
+    errno = 0;
+    if (futex_wait(&futex_word, 7U, 15ULL) != -1
+        || errno != ETIMEDOUT
+    ) {
+        write_str("CPP17_FAIL_FUTEX_TIMEOUT\n");
+        return 18;
+    }
+    if (futex_wake(&futex_word, 1U) != 0) {
+        write_str("CPP17_FAIL_FUTEX_WAKE\n");
+        return 19;
+    }
+    struct pollfd pfd = {STDOUT_FILENO, POLLOUT, 0};
+    if (poll(&pfd, 1U, 0) != 1
+        || (pfd.revents & POLLOUT) == 0
+    ) {
+        write_str("CPP17_FAIL_POLL\n");
+        return 20;
     }
 
     char msg[64];

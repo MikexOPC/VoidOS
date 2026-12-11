@@ -17,7 +17,7 @@
 - `b8bab79d` + `884b55d8` + Task 3 — **Blocco B+C (`userspace/libc` POSIX + mini-SDK C++17 GUI):** aggiunti `errno.h`, `time.h` (`clock_gettime`), `stdio.h` (`vsnprintf`/`snprintf`/`printf`/`puts`), `sys/stat.h` (`mkdir`/`rmdir`/`unlink`/`rename`) + test host ASan `userspace_libc_stdio_host`; aggiunto `voidos/gui.hpp` + `gui.cpp` (`Surface` RAII SHM, `Canvas` con clipping/alpha/rounded rect, `DisplayInfo`, `InputEvent`); pulito il build C++ con `scripts/tooling/cpp_userspace.py`; verificato tutto end-to-end in Ring 3 (`USER: CPP17_RING3_OK (1280x720)` + `KERNEL_VFS_EXEC_OK` 3/3 boot SMP).
 
 ## Task corrente
-- **Nessuno (Blocco B+C chiuso).** In attesa di push su `origin/main` + CI verde, poi Fetta 2 (thread utente + `futex` + `poll`) o valutazione del prototipo GUI dell'utente.
+- **Fetta 2 (`futex` + `poll` + thread utente + `pthread`):** Task 1 completato (`kernel/process/futex.c`, `SYS_FUTEX_WAIT`/`WAKE`, `SYS_POLL`, `sys/futex.h`, `poll.h`, `process_futex_host` ASan PASS, 3/3 boot QEMU SMP PASS). Prossimo: Task 2 (thread utente SMP con spazio di indirizzamento condiviso refcounted + `MSR_FS_BASE` TLS).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.

@@ -28,6 +28,9 @@
 #define SYS_MMAP           44UL
 #define SYS_MUNMAP         45UL
 #define SYS_MPROTECT       46UL
+#define SYS_FUTEX_WAIT     47UL
+#define SYS_FUTEX_WAKE     48UL
+#define SYS_POLL           49UL
 
 #ifdef __cplusplus
 extern "C" {

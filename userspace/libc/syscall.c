@@ -1,10 +1,12 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/futex.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -239,6 +241,92 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp) {
     tp->tv_sec = (time_t)(uptime_ms / 1000ULL);
     tp->tv_nsec = (int64_t)((uptime_ms % 1000ULL) * 1000000ULL);
     return 0;
+}
+
+// ====== futex_wait ======
+
+int futex_wait(const volatile uint32_t *uaddr, uint32_t expected, uint64_t timeout_ms) {
+    if (!uaddr
+        || (((uintptr_t)uaddr) & 3U) != 0U
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_FUTEX_WAIT, (uint64_t)(uintptr_t)uaddr, (uint64_t)expected, timeout_ms);
+    if (res == 0) {
+        return 0;
+    }
+    if (res == -6) {
+        errno = EAGAIN;
+    } else if (res == -9) {
+        errno = ETIMEDOUT;
+    } else {
+        errno = EINVAL;
+    }
+    return -1;
+}
+
+// ====== futex_wake ======
+
+int futex_wake(const volatile uint32_t *uaddr, uint32_t max_wake) {
+    if (!uaddr
+        || (((uintptr_t)uaddr) & 3U) != 0U
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    int64_t res = void_syscall(SYS_FUTEX_WAKE, (uint64_t)(uintptr_t)uaddr, (uint64_t)max_wake, 0UL);
+    if (res < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return (int)res;
+}
+
+// ====== poll ======
+
+int poll(struct pollfd *fds, nfds_t nfds, int timeout_ms) {
+    if (nfds > 0U
+        && !fds
+    ) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t start_ms = 0ULL;
+    if (timeout_ms > 0) {
+        struct timespec ts = {0, 0};
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+            start_ms = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000LL);
+        }
+    }
+    for (;;) {
+        int64_t ready = void_syscall(SYS_POLL, (uint64_t)(uintptr_t)fds, (uint64_t)nfds, 0UL);
+        if (ready < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (ready > 0
+            || timeout_ms == 0
+        ) {
+            return (int)ready;
+        }
+        uint64_t wait_slice = 10ULL;
+        if (timeout_ms > 0) {
+            struct timespec now = {0, 0};
+            uint64_t now_ms = start_ms;
+            if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+                now_ms = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)(now.tv_nsec / 1000000LL);
+            }
+            if (now_ms >= start_ms + (uint64_t)timeout_ms) {
+                return 0;
+            }
+            uint64_t rem = (start_ms + (uint64_t)timeout_ms) - now_ms;
+            if (rem < wait_slice) {
+                wait_slice = rem;
+            }
+        }
+        (void)void_syscall(SYS_GUI_WAIT, wait_slice, 0UL, 0UL);
+    }
 }
 
 // ====== sched_yield ======

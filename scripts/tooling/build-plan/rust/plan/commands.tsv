@@ -380,6 +380,7 @@ user	c	kernel/vfs/fd.c	kernel-vfs-fd.obj
 user	rustc.exe	--edition=2024	--crate-type=lib	--crate-name	k6_process	--emit=obj	--target	x86_64-pc-windows-msvc	-D	warnings	-C	panic=abort	-C	opt-level=2	-C	codegen-units=1	{repo}/kernel/process/rust/lib.rs	-o	{out}/k6-policy.obj
 user	c	kernel/process/table.c	process-table.obj
 user	c	kernel/process/vma.c	process-vma.obj
+user	c	kernel/process/futex.c	process-futex.obj
 user	c	kernel/gui/gui.c	kernel-gui.obj
 user	c	arch/x86/kernel/process/runtime.c	k6-process.obj
 user	c	arch/x86/kernel/process/image.c	k6-image.obj

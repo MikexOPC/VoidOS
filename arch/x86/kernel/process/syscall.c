@@ -788,6 +788,91 @@ static BOOT_U64 sys_integrity_action(X86_PROCESS_CPU *cpu, BOOT_U64 subsystem_id
     return (BOOT_U64)(int64_t)rc;
 }
 
+// ====== sys_futex_wake ======
+
+static BOOT_U64 sys_futex_wake(X86_PROCESS_CPU *cpu, BOOT_U64 uaddr, BOOT_U64 max_wake) {
+    KERNEL_FUTEX_TABLE *futex = x86_process_manager_futex();
+    if (!futex
+        || !cpu
+        || !cpu->Pid
+        || (uaddr & 3ULL) != 0ULL
+        || x86_process_copy_range(uaddr, 4ULL) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+    uint64_t space_id = cpu->UserRoot & X86_CR3_ADDR_MASK;
+    uint32_t limit = (max_wake > UINT32_MAX) ? UINT32_MAX : (uint32_t)max_wake;
+    return (BOOT_U64)kernel_futex_wake(futex, space_id, uaddr, limit);
+}
+
+// ====== sys_poll ======
+
+typedef struct {
+    int32_t  Fd;
+    int16_t  Events;
+    int16_t  Revents;
+} X86_POLLFD;
+
+_Static_assert(sizeof(X86_POLLFD) == 8U, "X86_POLLFD ABI size");
+
+static BOOT_U64 sys_poll(X86_PROCESS_CPU *cpu, BOOT_U64 fds_ptr, BOOT_U64 nfds) {
+    if (!cpu
+        || !cpu->Pid
+    ) {
+        return RESULT_UNKNOWN;
+    }
+    if (nfds == 0ULL) {
+        return 0ULL;
+    }
+    if (nfds > 32ULL
+        || !fds_ptr
+        || copy_range_chunked_private(fds_ptr, nfds * sizeof(X86_POLLFD), 32ULL * sizeof(X86_POLLFD)) != 1U
+    ) {
+        return RESULT_RANGE;
+    }
+
+    X86_POLLFD fds[32];
+    if (x86_process_copy_user(cpu, fds, (const void *)(uintptr_t)fds_ptr, fds_ptr, nfds * sizeof(X86_POLLFD), 0ULL)) {
+        return RESULT_RANGE;
+    }
+
+    BOOT_U64 ready_count = 0ULL;
+    for (BOOT_U64 i = 0ULL; i < nfds; ++i) {
+        int16_t revents = 0;
+        int32_t fd = fds[i].Fd;
+        int16_t ev = fds[i].Events;
+        if (fd == 0) {
+            if ((ev & 0x0001) != 0
+                && console_ring_count > 0U
+            ) {
+                revents |= 0x0001;
+            }
+        } else if (fd == 1
+            || fd == 2
+        ) {
+            if ((ev & 0x0004) != 0) {
+                revents |= 0x0004;
+            }
+        } else if (fd > 2) {
+            if ((ev & 0x0001) != 0) {
+                revents |= 0x0001;
+            }
+            if ((ev & 0x0004) != 0) {
+                revents |= 0x0004;
+            }
+        }
+        fds[i].Revents = revents;
+        if (revents != 0) {
+            ++ready_count;
+        }
+    }
+
+    if (x86_process_copy_user(cpu, (void *)(uintptr_t)fds_ptr, fds, fds_ptr, nfds * sizeof(X86_POLLFD), 1ULL)) {
+        return RESULT_RANGE;
+    }
+    return ready_count;
+}
+
 // ====== x86_process_syscall_dispatch ======
 
 int x86_process_syscall_dispatch(BOOT_U64 *frame)
@@ -856,6 +941,47 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
             for (BOOT_U32 index = 0; index < USER_FRAME_WORDS; ++index) cpu->YieldFrame[index] = frame[index];
             cpu->Yielded = 1;
             outcome = 2;
+        }
+    } else if (cpu->YieldFrame && cpu->Table && number == SYS_FUTEX_WAIT) {
+        BOOT_U64 uaddr = GPR(frame, GPR_RDI);
+        BOOT_U64 expected = GPR(frame, GPR_RSI);
+        BOOT_U64 timeout_ms = GPR(frame, GPR_RDX);
+        KERNEL_FUTEX_TABLE *futex = x86_process_manager_futex();
+        if (!futex
+            || (uaddr & 3ULL) != 0ULL
+            || x86_process_copy_range(uaddr, 4ULL) != 1U
+        ) {
+            GPR(frame, GPR_RAX) = RESULT_RANGE;
+            outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+        } else {
+            uint32_t cur_val = 0U;
+            if (x86_process_copy_user(cpu, &cur_val, (const void *)(uintptr_t)uaddr, uaddr, sizeof(cur_val), 0ULL)) {
+                GPR(frame, GPR_RAX) = RESULT_RANGE;
+                outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+            } else if (cur_val != (uint32_t)expected) {
+                GPR(frame, GPR_RAX) = IPC_WOULD_BLOCK;
+                outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+            } else {
+                uint64_t deadline = 0ULL;
+                if (timeout_ms > 0ULL) {
+                    if (timeout_ms > 60000ULL) {
+                        timeout_ms = 60000ULL;
+                    }
+                    deadline = x86_gui_uptime_now_ms() + timeout_ms;
+                }
+                uint64_t space_id = cpu->UserRoot & X86_CR3_ADDR_MASK;
+                if (!kernel_futex_wait_enqueue(futex, cpu->Pid, space_id, uaddr, deadline)) {
+                    GPR(frame, GPR_RAX) = RESULT_QUOTA;
+                    outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+                } else {
+                    GPR(frame, GPR_RAX) = 0ULL;
+                    cpu->Waiting = 1;
+                    cpu->WaitHandle = WAIT_HANDLE_FUTEX_MASK;
+                    for (BOOT_U32 index = 0; index < USER_FRAME_WORDS; ++index) cpu->YieldFrame[index] = frame[index];
+                    cpu->Yielded = 1;
+                    outcome = 2;
+                }
+            }
         }
     } else if (ipc_enabled && (number == SYS_SEND || number == SYS_RECV)) {
         BOOT_U64 handle = GPR(frame, GPR_RDI), pointer = GPR(frame, GPR_RSI), length = GPR(frame, GPR_RDX);
@@ -1000,6 +1126,12 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         ++cpu->SyscallNoSuspend;
         GPR(frame, GPR_RAX) = x86_process_sys_mprotect(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI), GPR(frame, GPR_RDX));
         --cpu->SyscallNoSuspend;
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_FUTEX_WAKE) {
+        GPR(frame, GPR_RAX) = sys_futex_wake(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
+        outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
+    } else if (number == SYS_POLL) {
+        GPR(frame, GPR_RAX) = sys_poll(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI));
         outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
     } else {
         GPR(frame, GPR_RAX) = number == SYS_WRITE ? sys_write(cpu, GPR(frame, GPR_RDI), GPR(frame, GPR_RSI)) : RESULT_UNKNOWN;
