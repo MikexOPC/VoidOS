@@ -852,18 +852,23 @@ int kernel_vfs_sync(KERNEL_VFS *vfs)
     if (!enter_private(vfs, &access))
         return KERNEL_STORAGE_ERR_ARG;
 
-    for (uint32_t i = 0; i < vfs->MountCount; ++i) {
-        if (vfs->Mounts[i].Active && vfs->Mounts[i].Cache) {
-            int status = kernel_block_cache_flush(vfs->Mounts[i].Cache);
-            if (status != KERNEL_STORAGE_OK) {
-                leave_private(&access);
-                return status;
-            }
+    int first_error = KERNEL_STORAGE_OK;
+
+    for (uint32_t i = 0U; i < vfs->MountCount; ++i) {
+        if (!vfs->Mounts[i].Active) {
+            continue;
+        }
+
+        int status = kernel_block_cache_flush(vfs->Mounts[i].Cache);
+        if (status != KERNEL_STORAGE_OK &&
+            first_error == KERNEL_STORAGE_OK
+        ) {
+            first_error = status;
         }
     }
 
     leave_private(&access);
-    return KERNEL_STORAGE_OK;
+    return first_error;
 }
 
 // ====== kernel_vfs ======

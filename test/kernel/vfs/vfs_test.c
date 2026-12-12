@@ -15,6 +15,8 @@ static KERNEL_HEAP test_heap;
 
 typedef struct {
     uint8_t   Storage[DISK_SECTORS * DISK_SECTOR_BYTES];
+    int       FlushStatus;
+    uint32_t  FlushCalls;
     int       FailWriteActive;
     uint64_t  FailWriteLba;
     uint32_t  IoWithIrqEnabled;
@@ -68,6 +70,15 @@ static int ram_write(KERNEL_BLOCK_DEVICE *device, uint64_t lba, uint32_t count, 
     }
     memcpy(disk->Storage + lba * DISK_SECTOR_BYTES, buffer, (size_t)count * DISK_SECTOR_BYTES);
     return KERNEL_STORAGE_OK;
+}
+
+// ====== ram_flush ======
+
+static int ram_flush(KERNEL_BLOCK_DEVICE *device) {
+    RAM_DISK *disk = (RAM_DISK *)device->Context;
+    CHECK(ks_irq_state() != 0);
+    ++disk->FlushCalls;
+    return disk->FlushStatus;
 }
 
 // ====== write_le16 ======
@@ -178,12 +189,37 @@ int main(void)
     fat32_dev.Ready = 1U;
     fat32_dev.Read = ram_read;
     fat32_dev.Write = ram_write;
+    fat32_dev.Flush = ram_flush;
 
     CHECK(kernel_block_cache_init(&fat32_cache, &test_heap, &fat32_dev, 16U) == KERNEL_STORAGE_OK);
 
     KERNEL_VFS vfs;
     CHECK(kernel_vfs_init(&vfs, &test_heap) == KERNEL_STORAGE_OK);
     CHECK(kernel_vfs_mount_fat(&vfs, "/", &fat32_cache) == KERNEL_STORAGE_OK);
+
+    static RAM_DISK second_disk;
+    KERNEL_BLOCK_DEVICE second_dev = fat32_dev;
+    KERNEL_BLOCK_CACHE second_cache = {0};
+
+    format_test_fat32(&second_disk);
+    second_dev.Self = (uintptr_t)&second_dev;
+    second_dev.Name = "ram1";
+    second_dev.Context = &second_disk;
+    CHECK(kernel_block_cache_init(&second_cache, &test_heap, &second_dev, 16U) == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_mount_fat(&vfs, "/second", &second_cache) == KERNEL_STORAGE_OK);
+
+    fat32_disk.FlushStatus = KERNEL_STORAGE_ERR_IO;
+    second_disk.FlushStatus = KERNEL_STORAGE_ERR_ARG;
+    CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_ERR_IO);
+    CHECK(fat32_disk.FlushCalls == 1U);
+    CHECK(second_disk.FlushCalls == 1U);
+
+    fat32_disk.FlushStatus = KERNEL_STORAGE_OK;
+    CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_ERR_ARG);
+    second_disk.FlushStatus = KERNEL_STORAGE_OK;
+    CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_unmount(&vfs, "/second") == KERNEL_STORAGE_OK);
+    kernel_block_cache_destroy(&second_cache);
 
     // Stat & readdir on root
     KERNEL_VFS_STAT st;
@@ -294,7 +330,11 @@ int main(void)
     fat32_disk.FailWriteLba = 8U;
     CHECK(kernel_vfs_unlink(&vfs, "/FAULT.TXT") == KERNEL_STORAGE_ERR_IO);
     fat32_disk.FailWriteActive = 0;
-    CHECK(kernel_block_cache_invalidate(&fat32_cache) == KERNEL_STORAGE_OK);
+    kernel_vfs_destroy(&vfs);
+    kernel_block_cache_destroy(&fat32_cache);
+    CHECK(kernel_block_cache_init(&fat32_cache, &test_heap, &fat32_dev, 16U) == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_init(&vfs, &test_heap) == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_mount_fat(&vfs, "/", &fat32_cache) == KERNEL_STORAGE_OK);
 
     memcpy(&fat_word, fat32_disk.Storage + 4U * 512U + first_cluster * 4U, 4U);
     CHECK((fat_word & 0x0FFFFFFFU) != 0U);

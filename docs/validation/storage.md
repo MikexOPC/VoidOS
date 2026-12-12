@@ -1,5 +1,18 @@
 # Validazione dell'Obiettivo 3 — Storage (22 novembre 2026)
 
+## Errori di sincronizzazione (13 dicembre 2026)
+
+Il VFS prova il flush su tutti i mount attivi e restituisce il primo errore.
+In chiusura, il BSP registra `KERNEL_VFS_SYNC_FAILED`, esegue il teardown
+dei servizi e non dichiara lo shutdown riuscito se il flush fallisce.
+
+- Host con ASan, due dischi RAM. Verificati errori distinti sui due volumi,
+  secondo volume raggiunto dopo il primo errore e sync successivo riuscito.
+- Unlink FAT32 con errore di scrittura della directory. Ricreati cache e VFS
+  e rimontato il volume, il file conserva tutti i 600 byte iniziali.
+- QEMU, `ordinary`, 4 vCPU, 3/3 boot con shell e shutdown ordinario.
+  Nessun errore I/O iniettato in VM. Perdita di alimentazione non provata.
+
 ## Perimetro e immagine verificata
 
 - **Profilo:** Meson `ordinary` (immagine unica di produzione).

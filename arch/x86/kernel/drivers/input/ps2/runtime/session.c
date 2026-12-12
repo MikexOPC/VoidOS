@@ -537,8 +537,13 @@ int x86_ps2_after_dispatch(void)
         if (!kernel_ps2_stop(&session.Controller)) return 0;
 #endif
     }
-    if (kernel_vfs())
-        (void)kernel_vfs_sync(kernel_vfs());
+    KERNEL_VFS *vfs = kernel_vfs();
+    int sync_status = vfs ? kernel_vfs_sync(vfs) : KERNEL_STORAGE_OK;
+
+    if (sync_status != KERNEL_STORAGE_OK) {
+        kernel_log(3, "KERNEL_VFS_SYNC_FAILED");
+    }
+
     session.Quiet = 1; session.Ready = 1;
     // Drain any owned IRR (including trailing storage MSI/MSI-X) before releasing the handler; independent HPET ack.
     if (!x86_watchdog_idle(&session.Ready)) return 0;
@@ -555,8 +560,15 @@ int x86_ps2_after_dispatch(void)
             !x86_irq_registry_unbind(x86_irq_registry(),&session.Mouse.Token) || !x86_ps2_mouse_route_apply(&session,2)) return 0;
 #endif
     }
-    if (lifecycle_run_shutdown(lc_clock_ms_private, NULL) != LIFECYCLE_OK)
+    if (lifecycle_run_shutdown(lc_clock_ms_private, NULL) != LIFECYCLE_OK) {
+        kernel_log(3, "KERNEL_LIFECYCLE_SHUTDOWN_FAILED");
         return 0;
+    }
+
+    if (sync_status != KERNEL_STORAGE_OK) {
+        return 0;
+    }
+
     (void)kernel_log(0, "KERNEL_LIFECYCLE_SHUTDOWN_OK");
 #ifdef KERNEL_AP_TASKS
     // The dispatcher must still own the scheduler while xcn_close drains event 7.
