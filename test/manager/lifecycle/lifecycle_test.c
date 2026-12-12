@@ -1,11 +1,13 @@
 #include "manager/lifecycle/lifecycle.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     uint32_t  Log[16];
     uint32_t  Count;
     uint32_t  FailId;
+    uint32_t  StopFailId;
     uint64_t  NowMs;
 } TRACE_CTX;
 
@@ -39,7 +41,7 @@ static int step_stop_private(void *ctx)
     uint32_t id = pack[0];
     if (t->Count < 16U)
         t->Log[t->Count++] = 1000U + id;
-    return 1;
+    return t->StopFailId != id;
 }
 
 typedef struct {
@@ -120,10 +122,69 @@ static void test_tampered_handoff_rejected(void)
     check_private(lifecycle_init(&handoff) == LIFECYCLE_ERR_INVALID, "init rejects tampered handoff");
 }
 
+// ====== test_stop_failure ======
+
+static void test_stop_failure(int rollback) {
+    TRACE_CTX trace = {0};
+    NODE_BINDING bindings[] = {
+        { 1U, 0U, &trace },
+        { 2U, 0U, &trace },
+        { 3U, 0U, &trace },
+    };
+    LIFECYCLE_NODE_DESC nodes[] = {
+        { 1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "core", step_start_private, step_stop_private, &bindings[0] },
+        { 2U, 1U, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "storage", step_start_private, step_stop_private, &bindings[1] },
+        { 3U, 2U, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "vfs", step_start_private, step_stop_private, &bindings[2] },
+    };
+
+    trace.FailId = rollback ? 3U : 0U;
+    trace.StopFailId = 2U;
+    check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "init");
+
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        check_private(lifecycle_register(&nodes[i]) == LIFECYCLE_OK, "register");
+    }
+
+    check_private(lifecycle_seal() == LIFECYCLE_OK, "seal");
+    int result = lifecycle_run_startup(fake_clock_private, &trace);
+
+    if (!rollback) {
+        check_private(result == LIFECYCLE_OK, "startup");
+        result = lifecycle_run_shutdown(fake_clock_private, &trace);
+    }
+
+    check_private(result == LIFECYCLE_ERR_STOP_FAILED, "stop failure reported");
+    check_private(trace.Count == (rollback ? 5U : 6U), "only started nodes stopped");
+    check_private(trace.Log[trace.Count - 1U] == 1001U, "remaining cleanup executed");
+
+    LIFECYCLE_NODE_STATUS node = {0};
+    check_private(lifecycle_query_node(1U, &node) == LIFECYCLE_OK, "storage status");
+    check_private(node.State == LIFECYCLE_STATE_FAILED, "storage stop failed");
+
+    LIFECYCLE_STATS stats = {0};
+    check_private(lifecycle_stats(&stats) == LIFECYCLE_OK, "stats");
+    check_private(stats.ShutdownDone == 0U, "incomplete shutdown");
+    check_private(stats.FailedNodes == (rollback ? 2U : 1U), "failed nodes");
+
+    uint32_t count = trace.Count;
+    check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_ERR_STOP_FAILED, "sticky stop error");
+    check_private(lifecycle_run_startup(NULL, NULL) == LIFECYCLE_ERR_STOP_FAILED, "unsafe restart refused");
+    check_private(trace.Count == count, "callbacks not repeated");
+}
+
 // ====== main ======
 
-int main(void)
-{
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        int rollback = strcmp(argv[1], "rollback") == 0;
+        check_private(rollback || strcmp(argv[1], "shutdown") == 0, "scenario");
+        test_stop_failure(rollback);
+        return 0;
+    }
+
     test_tampered_handoff_rejected();
     // Unknown node flags must be rejected before seal.
     check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "init before flag check");

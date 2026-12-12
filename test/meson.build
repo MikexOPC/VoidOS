@@ -858,6 +858,8 @@ lifecycle_host = executable(
     include_directories: inc,
 )
 test('lifecycle_host', lifecycle_host, env: runtime)
+test('lifecycle_rollback', lifecycle_host, args: ['rollback'], env: runtime)
+test('lifecycle_shutdown', lifecycle_host, args: ['shutdown'], env: runtime)
 
 userspace_libc_stl_host = executable(
     'userspace_libc_stl_host',
