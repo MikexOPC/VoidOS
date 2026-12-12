@@ -1,5 +1,53 @@
 # Design del consolidamento
 
+## Piano di stabilizzazione del 13 dicembre 2026
+
+1. **Fatta.** Shell senza desktop. Il runner distingue i due esiti.
+2. **Fatta.** Il Manager conserva gli errori riportati dalle callback di
+   arresto, anche durante il rollback. Le API native che restituiscono
+   `void` non comunicano eventuali errori interni al Manager.
+3. **Fatta per gli errori I/O simulati.** Flush di tutti i volumi, primo
+   errore propagato, lettura dopo rimontaggio FAT32. Rimane da provare
+   la perdita di alimentazione su un disco di prova.
+4. **Non fatta.** Estrarre la regia del boot dal driver di input.
+5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
+   da uno che non risponde e verificare il recupero con IPC reale.
+6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
+   sopra 1000 righe per responsabilita, verificando ABI e permessi.
+7. **Non fatta.** Rimuovere gli include x86 dal codice comune, partendo
+   dal contratto di boot.
+8. **Non fatta.** Misurare latenza, memoria e throughput con 1, 2, 4 e 8
+   vCPU a carico ripetibile, riportando mediana e p95.
+9. **Non fatta.** CI, dieci boot consecutivi sulla stessa immagine,
+   stress di almeno 30 minuti e prova separata su PC fisico.
+
+### Decisione aperta per la task 4
+
+Il dispatcher HPET chiama oggi `x86_ps2_session_run`, che possiede anche
+il piano di startup. La sessione conserva la gestione dei dispositivi
+di input. Il responsabile del boot deve possedere il contesto dei servizi
+fino alla fine dello shutdown. Il Manager resta proprietario del piano
+sigillato e dello stato dei nodi. I driver mantengono le proprie risorse.
+
+- **A, integrazione x86.** Il dispatcher avvia i servizi prima di aprire
+  la sessione input. Spostare registrazione, callback e controlli di
+  integrita in `arch/x86/kernel`. Conservare ordine e dipendenze attuali.
+- **B, coordinamento comune.** Il livello `kernel/startup` possiede le fasi.
+  Un adattatore x86 espone callback e contesto opaco. Richiede un contratto
+  comune per clock, dispositivi e diagnostica.
+
+In entrambi i casi verificare i passaggi da registrazione a sigillo,
+avvio, esecuzione e arresto. Un errore essenziale interrompe l'avvio e
+attiva il rollback. Il flush precede la chiusura dei driver. Il log deve
+distinguere gli errori dei servizi da quelli di input. Verificare su
+`ordinary` con e senza PS/2, con GUI assente e con una callback fallita.
+La modifica non introduce avvio parallelo delle callback.
+
+Riferimento per l'ordinamento dei servizi e la separazione dai driver
+nel [manuale di architettura FreeBSD](https://docs.freebsd.org/en/books/arch-handbook/sysinit/).
+
+## Piano storico
+
 Versione completa precedente in `docs/design/k1-higher-half.md`, `docs/design/g7-smp-user.md`, `docs/design/project-direction.md` e `docs/design/k6-design.md` (Migrazione della build), al commit `efecb8b`.
 
 L'immagine Meson `ordinary` riunisce shell e programmi incorporati in
