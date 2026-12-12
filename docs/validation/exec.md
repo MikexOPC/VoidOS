@@ -1,5 +1,17 @@
 # Validazione dell'Obiettivo 4 — Esecuzione da file (22 novembre 2026)
 
+## Avvio senza desktop (13 dicembre 2026)
+
+Con lo stesso kernel e lo stesso init di produzione, il runner QEMU
+`--ordinary-no-ui --smp 4 --boots 1` omette solo `user-ui.elf` dal disco FAT.
+Il test richiede `VoidOS console fallback: UI unavailable`, la shell Ring 3,
+i comandi interattivi e il ritorno in idle. Il percorso `--ordinary-shell`
+richiede invece che il supervisore abbia completato i controlli grafici.
+Un errore di attesa o un bilancio di memoria errato resta bloccante.
+
+## Evidenze storiche
+
+
 ## Perimetro e immagine verificata
 
 - **Profilo:** Meson `ordinary` (immagine unica di produzione).

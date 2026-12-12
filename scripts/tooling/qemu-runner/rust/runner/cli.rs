@@ -1,7 +1,7 @@
 use crate::vm::machine::Inject;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "qemu_runner --image FILE [--boots 1..10] (--copy | --copy-negative 20..25 | --process | --process-negative 31..37 | --process-disabled | --ordinary | --ordinary-shell | --ordinary-shell-bridge-fault | --ordinary-no-ps2 | --ordinary-soak 1..120 | --ordinary-gui 1..120) [--cpu MODEL] [--smp 1..8]\n\
+pub const USAGE: &str = "qemu_runner --image FILE [--boots 1..10] (--copy | --copy-negative 20..25 | --process | --process-negative 31..37 | --process-disabled | --ordinary | --ordinary-shell | --ordinary-no-ui | --ordinary-shell-bridge-fault | --ordinary-no-ps2 | --ordinary-soak 1..120 | --ordinary-gui 1..120) [--cpu MODEL] [--smp 1..8]\n\
     \x20   [--root DIR] [--qemu-dir DIR] [--loader FILE] [--out DIR] [--inject drop|stop|quit]\n\
     qemu_runner dump BOOT_DIR\n\
     qemu_runner parity CAMPAIGN_DIR CAMPAIGN_DIR\n\
@@ -163,6 +163,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Mode, String
                 let minutes = number_in(&value_of(&mut arguments, "--ordinary-soak")?, "--ordinary-soak", 1..=120)?;
                 options.ordinary = true;
                 options.negative = Some(crate::scenario::ordinary::SOAK_CASE_BASE + minutes);
+                selected = true;
+            }
+            "--ordinary-no-ui" => {
+                options.ordinary = true;
+                options.negative = Some(crate::scenario::ordinary::NO_UI_CASE);
                 selected = true;
             }
             "--ordinary-no-ps2" => {

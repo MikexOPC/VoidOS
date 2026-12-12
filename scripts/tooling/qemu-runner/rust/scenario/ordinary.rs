@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 pub const SHELL_CASE: u32 = 1;
 pub const SHELL_BRIDGE_FAULT_CASE: u32 = 2;
 pub const NO_PS2_CASE: u32 = 3;
+pub const NO_UI_CASE: u32 = 4;
 pub const GUI_CASE_BASE: u32 = 2000;
 // --ordinary-soak N is encoded as SOAK_CASE_BASE + N minutes.
 pub const SOAK_CASE_BASE: u32 = 1000;
@@ -440,9 +441,30 @@ fn wait_dispatcher(vm: &mut Vm) -> Result<Value, String> {
     Err("BSP dispatcher did not idle with interrupts enabled".to_string())
 }
 
+// ====== check_desktop_output ======
+
+pub fn check_desktop_output(serial: &[u8], recovery: bool) -> Result<(), String> {
+    let contains = |line: &[u8]| serial.windows(line.len()).any(|window| window == line);
+    let complete = contains(b"USER: VoidOS init vfs supervisor ok");
+    let fallback = contains(b"USER: VoidOS console fallback:");
+
+    if recovery {
+        if complete ||
+            !contains(b"USER: VoidOS console fallback: UI unavailable") {
+            return Err("Expected console recovery without UI".to_string());
+        }
+    }
+    else if !complete || fallback {
+        return Err("Desktop startup failed or was skipped".to_string());
+    }
+
+    Ok(())
+}
+
 // ====== shell_boot ======
 
-fn shell_boot(vm: &mut Vm, plan: &Plan, fault: bool) -> Result<Value, String> {
+fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
+    let fault = case == SHELL_BRIDGE_FAULT_CASE;
     let log = vm.wait("KERNEL_PS2_ROUTE_ACQUIRED", 1, Some("INFO"))?;
     let enabled = expected_protection(plan.cpu) & (SMEP | SMAP) == SMEP | SMAP;
     if !log.failures().is_empty() || log.terminal() ||
@@ -454,7 +476,18 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, fault: bool) -> Result<Value, String> {
     if serial.windows(INIT_LINE.len()).any(|window| window == INIT_LINE) != enabled {
         return Err("Unexpected first-process output".to_string());
     }
-    vm.wait("KERNEL_PS2_INPUT_READY", 1, Some("OK"))?;
+    let ready = vm.wait("KERNEL_PS2_INPUT_READY", 1, Some("OK"))?;
+    if enabled {
+        check_desktop_output(&serial, case == NO_UI_CASE)?;
+        if !ready.before("KERNEL_VFS_EXEC_OK", SHELL_READY) ||
+            !ready.before("KERNEL_USER_SHELL_OK", SHELL_READY) {
+            return Err("Missing VFS or userspace shell evidence".to_string());
+        }
+    }
+    else if case == NO_UI_CASE {
+        return Err("Console recovery requires userspace".to_string());
+    }
+
     let marker = if enabled && !fault { "SHELL_BRIDGE_STATUS_OK" } else { "SHELL_BRIDGE_UNAVAILABLE" };
     for count in 1..=2 {
         shell_type(vm, "bridge status")?;
@@ -813,10 +846,12 @@ pub fn run_ordinary(
     limits: Limits,
     negative: Option<u32>,
 ) -> Result<Value, String> {
-    let mut vm = Vm::start(directory, image, paths, plan, limits)?;
+    let omit_ui = negative == Some(NO_UI_CASE);
+    let mut vm = Vm::start_with_disk(directory, image, paths, plan, limits, omit_ui)?;
     let outcome = match negative {
-        Some(SHELL_CASE) => shell_boot(&mut vm, plan, false),
-        Some(SHELL_BRIDGE_FAULT_CASE) => shell_boot(&mut vm, plan, true),
+        Some(case @ (SHELL_CASE | SHELL_BRIDGE_FAULT_CASE | NO_UI_CASE)) => {
+            shell_boot(&mut vm, plan, case)
+        }
         Some(NO_PS2_CASE) => no_ps2_boot(&mut vm, plan),
         Some(case) if case > GUI_CASE_BASE => super::gui::run(&mut vm, case - GUI_CASE_BASE),
         Some(case) if case > SOAK_CASE_BASE => soak_boot(&mut vm, plan, case - SOAK_CASE_BASE),

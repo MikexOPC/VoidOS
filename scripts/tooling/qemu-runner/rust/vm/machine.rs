@@ -100,7 +100,7 @@ fn fat32_set_fat(vblk: &mut [u8], fat_sectors: usize, cluster: u32, value: u32) 
 
 // ====== build_vblk_fat32 ======
 
-fn build_vblk_fat32(image_dir: Option<&Path>) -> Result<Vec<u8>, String> {
+fn build_vblk_fat32(image_dir: Option<&Path>, omit_ui: bool) -> Result<Vec<u8>, String> {
     const TOTAL_SECTORS: usize = 32768;
     const RESERVED_SECTORS: usize = 4;
     const FAT_SECTORS: usize = 256;
@@ -179,6 +179,10 @@ fn build_vblk_fat32(image_dir: Option<&Path>) -> Result<Vec<u8>, String> {
     ];
     if let Some(dir) = image_dir {
         for (name_83, file_name) in binaries {
+            if omit_ui && file_name == "user-ui.elf" {
+                continue;
+            }
+
             let candidate = dir.join(file_name);
             if !candidate.is_file() {
                 continue;
@@ -221,6 +225,17 @@ fn build_vblk_fat32(image_dir: Option<&Path>) -> Result<Vec<u8>, String> {
 // ====== prepare_esp ======
 
 pub fn prepare_esp(directory: &Path, image: &Path, paths: &Paths) -> Result<PathBuf, String> {
+    prepare_boot_disk(directory, image, paths, false)
+}
+
+// ====== prepare_boot_disk ======
+
+fn prepare_boot_disk(
+    directory: &Path,
+    image: &Path,
+    paths: &Paths,
+    omit_ui: bool,
+) -> Result<PathBuf, String> {
     fs::create_dir(directory).map_err(|error| format!("Boot directory: {error}"))?;
     let esp = directory.join("esp");
     let boot = esp.join("EFI/BOOT");
@@ -236,7 +251,7 @@ pub fn prepare_esp(directory: &Path, image: &Path, paths: &Paths) -> Result<Path
     fs::write(boot.join("boot-check.txt"), b"OS boot check\r\n").map_err(|error| format!("ESP file: {error}"))?;
     fs::write(boot.join("kernel.sha256"), format!("{copied}  kernel.elf\r\n")).map_err(|error| format!("ESP sha256: {error}"))?;
     fs::write(boot.join("boot.cfg"), b"mode=ordinary\r\nmax_weight=4\r\n").map_err(|error| format!("ESP boot.cfg: {error}"))?;
-    let vblk = build_vblk_fat32(image.parent())?;
+    let vblk = build_vblk_fat32(image.parent(), omit_ui)?;
     fs::write(directory.join("vblk.img"), &vblk).map_err(|error| format!("VirtIO disk: {error}"))?;
     Ok(esp)
 }
@@ -277,7 +292,20 @@ pub fn arguments(directory: &Path, paths: &Paths, plan: &Plan) -> Vec<String> {
 
 impl Vm {
     pub fn start(directory: &Path, image: &Path, paths: &Paths, plan: &Plan, limits: Limits) -> Result<Vm, String> {
-        prepare_esp(directory, image, paths)?;
+        Self::start_with_disk(directory, image, paths, plan, limits, false)
+    }
+
+    // ====== start_with_disk ======
+
+    pub fn start_with_disk(
+        directory: &Path,
+        image: &Path,
+        paths: &Paths,
+        plan: &Plan,
+        limits: Limits,
+        omit_ui: bool,
+    ) -> Result<Vm, String> {
+        prepare_boot_disk(directory, image, paths, omit_ui)?;
         fs::copy(paths.qemu_dir.join("share/edk2-i386-vars.fd"), directory.join("vars.fd"))
             .map_err(|error| format!("OVMF variables: {error}"))?;
         let list = arguments(directory, paths, plan);

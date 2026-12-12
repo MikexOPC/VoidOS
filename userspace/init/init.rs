@@ -190,7 +190,33 @@ fn run_vfs_supervisor() -> ! {
         libvoid::exit(79);
     }
 
-    // 5) Launch /bin/ui.elf once in self-check mode (Slint render + terminal IPC + read-only SHM + clean release).
+    let message: &[u8] = match check_desktop() {
+        Ok(()) => &SUPERVISOR_OK,
+        Err(reason) => reason,
+    };
+    let written = libvoid::write_console(message);
+    libvoid::exit(if written == message.len() as i64 { 0 } else { 67 });
+}
+
+// ====== desktop_child_ok ======
+
+fn desktop_child_ok(pid: i64) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+
+    let mut status = libvoid::WaitStatus::default();
+    if libvoid::wait_pid(pid as u64, Some(&mut status)) != 0 {
+        libvoid::exit(77);
+    }
+
+    status.exit_kind == libvoid::EXIT_KIND_NORMAL
+        && status.exit_code == 0
+}
+
+// ====== check_desktop ======
+
+fn check_desktop() -> Result<(), &'static [u8]> {
     let ui_args = libvoid::SpawnArgs {
         initial_arg: 1,
         flags: 0,
@@ -209,18 +235,13 @@ fn run_vfs_supervisor() -> ! {
     };
     let ui_pid = libvoid::spawn(b"/bin/ui.elf", Some(&ui_args));
     if ui_pid <= 0 {
-        libvoid::exit(76);
-    }
-    let mut ui_status = libvoid::WaitStatus::default();
-    if libvoid::wait_pid(ui_pid as u64, Some(&mut ui_status)) != 0
-        || ui_status.exit_kind != libvoid::EXIT_KIND_NORMAL
-        || ui_status.exit_code != 0
-    {
-        libvoid::exit(77);
+        return Err(b"VoidOS console fallback: UI unavailable\n");
     }
 
-    // 6) Launch /bin/terminal.elf and /bin/sysmon.elf concurrently (sandboxed, no DISPLAY flag)
-    // to verify multi-app SHM coexistence, animated rendering, and zero-leak cleanup.
+    if !desktop_child_ok(ui_pid) {
+        return Err(b"VoidOS console fallback: UI failed\n");
+    }
+
     let app_args = libvoid::SpawnArgs {
         initial_arg: 1,
         flags: 0,
@@ -246,33 +267,17 @@ fn run_vfs_supervisor() -> ! {
     let term_pid = libvoid::spawn(b"/bin/terminal.elf", Some(&app_args));
     let sysmon_pid = libvoid::spawn(b"/bin/sysmon.elf", Some(&sysmon_args));
     let files_pid = libvoid::spawn(b"/bin/files.elf", Some(&app_args));
-    if term_pid <= 0 || sysmon_pid <= 0 || files_pid <= 0 {
-        libvoid::exit(78);
-    }
-    let mut term_status = libvoid::WaitStatus::default();
-    let mut sysmon_status = libvoid::WaitStatus::default();
-    let mut files_status = libvoid::WaitStatus::default();
-    if libvoid::wait_pid(term_pid as u64, Some(&mut term_status)) != 0
-        || term_status.exit_kind != libvoid::EXIT_KIND_NORMAL
-        || term_status.exit_code != 0
-    {
-        libvoid::exit(79);
-    }
-    if libvoid::wait_pid(sysmon_pid as u64, Some(&mut sysmon_status)) != 0
-        || sysmon_status.exit_kind != libvoid::EXIT_KIND_NORMAL
-        || sysmon_status.exit_code != 0
-    {
-        libvoid::exit(80);
-    }
-    if libvoid::wait_pid(files_pid as u64, Some(&mut files_status)) != 0
-        || files_status.exit_kind != libvoid::EXIT_KIND_NORMAL
-        || files_status.exit_code != 0
-    {
-        libvoid::exit(81);
+    let terminal_ok = desktop_child_ok(term_pid);
+    let sysmon_ok = desktop_child_ok(sysmon_pid);
+    let files_ok = desktop_child_ok(files_pid);
+
+    if !terminal_ok ||
+        !sysmon_ok ||
+        !files_ok {
+        return Err(b"VoidOS console fallback: desktop app failed\n");
     }
 
-    let written = libvoid::write_console(&SUPERVISOR_OK);
-    libvoid::exit(if written == SUPERVISOR_OK.len() as i64 { 0 } else { 67 });
+    Ok(())
 }
 
 // ====== program_main ======

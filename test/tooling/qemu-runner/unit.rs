@@ -359,6 +359,35 @@ fn cli_mirrors_campaign_arguments() {
     assert_eq!(parsed(&["dump", "d"]), Ok(Mode::Dump(PathBuf::from("d"))));
 }
 
+// ====== console_recovery_requires_distinct_evidence ======
+
+#[test]
+fn console_recovery_requires_distinct_evidence() {
+    use qemu_runner_core::scenario::ordinary::{NO_UI_CASE, check_desktop_output};
+
+    let args = strings(&["--image", "kernel.elf", "--ordinary-no-ui"]);
+    let cli::Mode::Run(options) = cli::parse(args).unwrap() else {
+        panic!("Expected a boot campaign");
+    };
+
+    assert!(options.ordinary);
+    assert_eq!(options.negative, Some(NO_UI_CASE));
+
+    let complete = b"USER: VoidOS init vfs supervisor ok";
+    let recovery = b"USER: VoidOS console fallback: UI unavailable";
+    let failed = b"USER: VoidOS console fallback: UI failed";
+
+    assert!(check_desktop_output(complete, false).is_ok());
+    assert!(check_desktop_output(recovery, true).is_ok());
+    assert!(check_desktop_output(complete, true).is_err());
+    assert!(check_desktop_output(recovery, false).is_err());
+
+    for serial in [b"".as_slice(), failed.as_slice()] {
+        assert!(check_desktop_output(serial, true).is_err());
+        assert!(check_desktop_output(serial, false).is_err());
+    }
+}
+
 // ====== ordinary_options_and_cr4 ======
 
 #[test]

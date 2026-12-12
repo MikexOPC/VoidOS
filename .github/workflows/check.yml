@@ -97,6 +97,9 @@ jobs:
           meson test -C kernel/build/meson-qemu-runner --print-errorlogs
           ./kernel/build/meson-qemu-runner/qemu_runner.exe --image kernel/build/meson-kernel/kernel.elf --ordinary-shell --smp 4 --boots 1
 
+      - name: Boot ordinary without the desktop
+        run: ./kernel/build/meson-qemu-runner/qemu_runner.exe --image kernel/build/meson-kernel/kernel.elf --ordinary-no-ui --smp 4 --boots 1
+
       - name: Evidence
         if: always()
         uses: actions/upload-artifact@v5
