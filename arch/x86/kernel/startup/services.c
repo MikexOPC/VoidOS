@@ -10,10 +10,9 @@
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/mm/window/access.h"
 #include "integrity/integrity.h"
-#include "manager/lifecycle/lifecycle.h"
-#include "kernel/vfs/vfs.h"
-#include "kernel/net/net.h"
+#include "kernel/startup/services.h"
 #include "kernel/security/random.h"
+#include "kernel/vfs/vfs.h"
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
 #include "arch/x86/kernel/cpu/percpu/percpu.h"
 #include "kernel/diagnostics/log.h"
@@ -24,64 +23,31 @@
 #endif
 #include "arch/x86/kernel/process/process.h"
 
-// ====== integrity_check_heap_private ======
+// ====== startup_arch_check_heap ======
 
-static uint32_t integrity_check_heap_private(void *ctx, uint32_t *err_out)
-{
+uint32_t startup_arch_check_heap(void *ctx, uint32_t *err_out) {
     (void)ctx;
     KERNEL_HEAP *h = kernel_heap();
     if (!h) {
-        if (err_out) *err_out = 1U;
+        if (err_out) {
+            *err_out = 1U;
+        }
         return INTEGRITY_STATE_FAILED;
     }
     KERNEL_HEAP_STATS st = kernel_heap_stats(h);
     if (st.Rejected > 0ULL) {
-        if (err_out) *err_out = 2U;
+        if (err_out) {
+            *err_out = 2U;
+        }
         return INTEGRITY_STATE_DEGRADED;
     }
     if (h->Pages > 0U && st.FreePages * 10ULL < (uint64_t)h->Pages) {
-        if (err_out) *err_out = 3U;
+        if (err_out) {
+            *err_out = 3U;
+        }
         return INTEGRITY_STATE_DEGRADED;
     }
     return INTEGRITY_STATE_OK;
-}
-
-// ====== integrity_check_vfs_private ======
-
-static uint32_t integrity_check_vfs_private(void *ctx, uint32_t *err_out)
-{
-    (void)ctx;
-    KERNEL_VFS *vfs = kernel_vfs();
-    if (!vfs || vfs->MountCount == 0U) {
-        if (err_out) *err_out = 1U;
-        return INTEGRITY_STATE_FAILED;
-    }
-    return INTEGRITY_STATE_OK;
-}
-
-// ====== integrity_check_net_private ======
-
-static uint32_t integrity_check_net_private(void *ctx, uint32_t *err_out)
-{
-    (void)ctx;
-    KERNEL_NET_INFO info = {0};
-    if (!kernel_net_info(&info) || !info.Present)
-        return INTEGRITY_STATE_OK;
-    if (!info.LinkUp) {
-        if (err_out) *err_out = 1U;
-        return INTEGRITY_STATE_DEGRADED;
-    }
-    return INTEGRITY_STATE_OK;
-}
-
-// ====== integrity_recover_net_private ======
-
-static int integrity_recover_net_private(void *ctx)
-{
-    (void)ctx;
-    kernel_net_poll();
-    KERNEL_NET_INFO info = {0};
-    return (kernel_net_info(&info) && (!info.Present || info.LinkUp)) ? 1 : 0;
 }
 
 // ====== integrity_check_smp_private ======
@@ -90,7 +56,9 @@ static uint32_t integrity_check_smp_private(void *ctx, uint32_t *err_out)
 {
     (void)ctx;
     if (x86_percpu_online_count() == 0U) {
-        if (err_out) *err_out = 1U;
+        if (err_out) {
+            *err_out = 1U;
+        }
         return INTEGRITY_STATE_FAILED;
     }
     return INTEGRITY_STATE_OK;
@@ -103,7 +71,9 @@ static uint32_t integrity_check_bridge_private(void *ctx, uint32_t *err_out)
 {
     (void)ctx;
     if (!x86_shell_bridge_healthy()) {
-        if (err_out) *err_out = 1U;
+        if (err_out) {
+            *err_out = 1U;
+        }
         return INTEGRITY_STATE_FAILED;
     }
     return INTEGRITY_STATE_OK;
@@ -118,12 +88,11 @@ static int integrity_recover_bridge_private(void *ctx)
 }
 #endif
 
-// ====== x86_kernel_image_protect_ro_private ======
+// ====== startup_arch_protect_ro ======
 
 // Intel SDM Vol. 3A §4.5 (4-level paging): clear PTE.R/W (bit 1) on kernel data pages; CR0.WP=1 enforces RO in Ring 0.
 // Intel SDM Vol. 3A §4.10.4.2: invlpg + paging generation bump via x86_invalidate_page for SMP coherence.
-static int x86_kernel_image_protect_ro_private(const void *base, uint64_t bytes)
-{
+int startup_arch_protect_ro(const void *base, uint64_t bytes) {
     uint64_t addr = (uint64_t)(uintptr_t)base;
     if (!addr
         || (addr & 4095ULL) != 0ULL
@@ -160,38 +129,20 @@ static int x86_kernel_image_protect_ro_private(const void *base, uint64_t bytes)
     return 1;
 }
 
-// ====== integrity_boot_setup_private ======
+// ====== startup_arch_register_checks ======
 
-static int integrity_boot_setup_private(void)
-{
-    uint64_t canary = 0ULL;
-    if (integrity_init() != INTEGRITY_OK)
+int startup_arch_register_checks(void) {
+    if (integrity_register("smp", INTEGRITY_PHASE_BACKGROUND,
+            integrity_check_smp_private, NULL, NULL, NULL) != INTEGRITY_OK) {
         return 0;
-    if (!kernel_random_u64(&canary) || canary == 0ULL)
-        return 0;
-    if (integrity_set_canary(canary) != INTEGRITY_OK)
-        return 0;
-    if (integrity_register("heap", INTEGRITY_PHASE_ESSENTIAL | INTEGRITY_PHASE_BACKGROUND,
-            integrity_check_heap_private, NULL, NULL, NULL) != INTEGRITY_OK ||
-        integrity_register("vfs", INTEGRITY_PHASE_ESSENTIAL,
-            integrity_check_vfs_private, NULL, NULL, NULL) != INTEGRITY_OK ||
-        integrity_register("net", INTEGRITY_PHASE_BACKGROUND,
-            integrity_check_net_private, integrity_recover_net_private, NULL, NULL) != INTEGRITY_OK ||
-        integrity_register("smp", INTEGRITY_PHASE_BACKGROUND,
-            integrity_check_smp_private, NULL, NULL, NULL) != INTEGRITY_OK)
-        return 0;
+    }
 #ifdef KERNEL_USER_PROCESS
     if (integrity_register("bridge", INTEGRITY_PHASE_BACKGROUND,
-            integrity_check_bridge_private, integrity_recover_bridge_private, NULL, NULL) != INTEGRITY_OK)
+            integrity_check_bridge_private, integrity_recover_bridge_private, NULL, NULL) != INTEGRITY_OK) {
         return 0;
+    }
 #endif
-    integrity_set_protect_ro(x86_kernel_image_protect_ro_private);
-    integrity_seal();
-    if (!integrity_is_ro_protected())
-        return 0;
-    if (!integrity_run_boot_checks(x86_gui_uptime_now_ms()))
-        return 0;
-    return kernel_log(0, "KERNEL_INTEGRITY_BOOT_OK");
+    return 1;
 }
 
 typedef struct {
@@ -202,11 +153,9 @@ typedef struct {
 
 static LIFECYCLE_BOOT_CTX g_lc_ctx;
 
-// ====== lc_clock_ms_private ======
+// ====== startup_arch_clock_ms ======
 
-static uint64_t lc_clock_ms_private(void *ctx)
-{
-    (void)ctx;
+uint64_t startup_arch_clock_ms(void) {
     return x86_gui_uptime_now_ms();
 }
 
@@ -368,7 +317,7 @@ static int lc_start_security_private(void *ctx)
         kernel_log(3, "SECURITY_AUDIT_FAILED");
         return 0;
     }
-    if (!integrity_boot_setup_private()) {
+    if (!kernel_startup_integrity()) {
         kernel_log(3, "INTEGRITY_BOOT_FAILED");
         return 0;
     }
@@ -392,21 +341,14 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         return 0;
     }
 
-    const LIFECYCLE_BOOT_HANDOFF *handoff = NULL;
-    uint64_t canary = 0ULL;
-    if (env->Context->Info.Lifecycle.Magic != 0U) {
-        handoff = &env->Context->Info.Lifecycle;
-    }
-
-    if (lifecycle_init(handoff) != LIFECYCLE_OK)
-        return 0;
-    if (!kernel_random_u64(&canary) || canary == 0ULL ||
-        lifecycle_set_canary(canary) != LIFECYCLE_OK)
-        return 0;
-
     g_lc_ctx.Env = env;
     g_lc_ctx.Clock = clock;
     g_lc_ctx.Directory = directory;
+
+    const LIFECYCLE_BOOT_HANDOFF *handoff = NULL;
+    if (env->Context->Info.Lifecycle.Magic != 0U) {
+        handoff = &env->Context->Info.Lifecycle;
+    }
 
     const LIFECYCLE_NODE_DESC nodes[] = {
         { 1U,  LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
@@ -426,19 +368,7 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         { 40U, 30U, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
           "security", lc_start_security_private, NULL, &g_lc_ctx },
     };
-    for (uint32_t i = 0U; i < (uint32_t)(sizeof(nodes) / sizeof(nodes[0])); ++i) {
-        if (lifecycle_register(&nodes[i]) != LIFECYCLE_OK)
-            return 0;
-    }
-    lifecycle_set_protect_ro(x86_kernel_image_protect_ro_private);
-    if (lifecycle_seal() != LIFECYCLE_OK
-        || !lifecycle_is_ro_protected()
-    ) {
-        return 0;
-    }
-    if (lifecycle_run_startup(lc_clock_ms_private, NULL) != LIFECYCLE_OK)
-        return 0;
-    return kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK");
+    return kernel_startup_services(handoff, nodes, sizeof(nodes) / sizeof(nodes[0]));
 }
 
 // ====== x86_startup_userspace ======
@@ -521,42 +451,11 @@ int x86_startup_userspace(const X86_WATCHDOG_ENV *env) {
     return 1;
 }
 
-// ====== x86_services_poll ======
+// ====== startup_arch_poll ======
 
-void x86_services_poll(void) {
+void startup_arch_poll(void) {
 #ifdef KERNEL_USER_PROCESS
     x86_shell_bridge_dispatch();
 #endif
     (void)x86_xhci_poll();
-    kernel_net_try_poll();
-    integrity_poll_background(x86_gui_uptime_now_ms());
-}
-
-// ====== x86_services_sync ======
-
-int x86_services_sync(void) {
-    KERNEL_VFS *vfs = kernel_vfs();
-    int sync_status = vfs ? kernel_vfs_sync(vfs) : KERNEL_STORAGE_OK;
-
-    if (sync_status != KERNEL_STORAGE_OK) {
-        kernel_log(3, "KERNEL_VFS_SYNC_FAILED");
-    }
-
-    return sync_status == KERNEL_STORAGE_OK;
-}
-
-// ====== x86_services_shutdown ======
-
-int x86_services_shutdown(int synced) {
-    if (lifecycle_run_shutdown(lc_clock_ms_private, NULL) != LIFECYCLE_OK) {
-        kernel_log(3, "KERNEL_LIFECYCLE_SHUTDOWN_FAILED");
-        return 0;
-    }
-
-    if (!synced) {
-        return 0;
-    }
-
-    (void)kernel_log(0, "KERNEL_LIFECYCLE_SHUTDOWN_OK");
-    return 1;
 }

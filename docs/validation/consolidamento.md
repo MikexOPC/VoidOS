@@ -1,5 +1,26 @@
 # Validazione del consolidamento
 
+## Coordinamento comune 4.2 (13 dicembre 2026)
+
+Meson ordinary, QEMU q35 TCG 4 vCPU, loader UEFI precompilato.
+ELF SHA-256 37F4D05114B37647E9E96632F674666267DD5DA4C103E11F4FE53743C9B4E080.
+Hash verificato su ciascuna ESP. Host 71/71 con ambiente e argomenti
+Meson, inclusi rollback e shutdown. Risultati sul diff combinato,
+con la modifica locale preesistente all'help della shell.
+
+- 3/3 ordinari (18f0e47c3274a274-9a1c), 15 cicli proc.
+- 1/1 senza GUI (18f0e48f202f0920-a940), 5 cicli proc.
+- 3/3 USB-only (18f0e494b82980ac-a160), Bridge e uscita.
+- Tutti e sette raggiungono Integrity, Manager, shell, shutdown e idle.
+- Due boot aggiuntivi su dischi temporanei in [storage](storage.md).
+  Su disco vuoto il primo tentativo si fermava nel driver VirtIO.
+  Dopo la correzione il VFS segnala il guasto e segue il panic SMP.
+  Il log non dimostra l'esito di ogni callback di rollback.
+
+Esclusa la serie USB 18f0e47b801e1bdc-3e00, interrotta dal runner
+per ricompilazione durante la prova. Nessuna prova fisica, CI remota
+o nuova campagna di stress prolungato per questa immagine.
+
 ## Separazione startup x86 (13 dicembre 2026)
 
 - Build Meson ordinary completata, loader UEFI precompilato. Kernel ELF

@@ -1,23 +1,19 @@
 # Stato di VoidOS
 
-## Aggiornamento del 13 dicembre 2026 - task 4.1
+## Aggiornamento del 13 dicembre 2026 - task 4.2
 
-Nell'immagine ordinary verificata in QEMU/OVMF q35 TCG con 4 vCPU,
-lo startup x86 possiede avvio e shutdown dei servizi, separato dal
-driver PS/2. Il percorso USB-only non crea task mouse PS/2 e conserva
-l'handler xHCI fino al drenaggio delle interruzioni. Le transazioni VFS
-in syscall non sospendono il proprio contesto mentre possiedono IoBusy;
-gli interrupt restano abilitati. Il worker storage usa il budget
-ordinario di 2 s.
+Il codice comune coordina avvio, polling e arresto dei servizi.
+x86 fornisce dispositivi, clock, protezione delle pagine e contesto.
+Il montaggio non sovrascrive piu il settore 1 o VERIFY.TXT per prova.
+Una root VirtIO non montabile ferma ancora il boot.
 
-Ultima immagine: 10/10 boot ordinari, 1/1 senza GUI, 3/3 USB-only,
-stress 30 minuti attivi + 30 minuti idle, 220 round IPC e 440 job AP,
-0 overruns e budget libero invariato. Le evidenze e i fallimenti
-precedenti sono in [validazione](validation/consolidamento.md).
+Immagine ordinary su QEMU/OVMF con 4 vCPU, 3/3 boot ordinari, 1/1
+senza GUI e 3/3 USB-only. Test host 71/71. Lo stress di 30+30 minuti
+riguarda la 4.1. Vedi [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, attese di I/O
 contabilizzate nel budget di esecuzione, limite noto D-008 sui file
 grandi (syscall e xHCI toccati, divisione rinviata alla task 6).
-Il prossimo passo e 4.2, coordinamento comune con backend x86.
+Il prossimo passo e 4.3, centralizzazione del ciclo di vita nel Manager.
 
 ## Immagine di produzione (3 dicembre 2026)
 

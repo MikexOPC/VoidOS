@@ -11,8 +11,8 @@
    la perdita di alimentazione su un disco di prova.
 4. **Parziale.** 4.1 fatta: regia estratta dal driver PS/2 nel backend
    x86, percorso USB-only corretto, 10 boot ordinari, fallback senza
-   GUI e stress 30+30 minuti superati. Restano 4.2-4.8
-   (coordinamento comune, registrazioni, dipendenze e recupero).
+   GUI e stress 30+30 minuti superati. 4.2 fatta, coordinamento comune
+   e backend x86 verificati. Restano 4.3-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -30,23 +30,23 @@ Partire da A, passare al coordinamento comune B, poi estendere Manager
 e distribuire le registrazioni per arrivare all'architettura ibrida E.
 Nessuna esecuzione parallela finche il percorso sequenziale non e solido.
 
-### Task 4.1 - integrazione x86
+### Task 4.2 - coordinamento comune
 
-Il dispatcher invoca startup dei servizi e startup userspace prima
-della sessione input. Il modulo arch/x86/kernel/startup/services.c
-possiede registrazione, callback, policy di protezione, polling dei
-servizi, sync e shutdown. Lo scheduler coordina l'arresto nell'ordine:
-preparazione input, flush VFS, drenaggio IRQ, shutdown Manager,
-rilascio dei task. Il contesto del dispatcher resta valido durante
-la sessione sincrona. Pesi, dipendenze e policy non cambiano.
+Il dispatcher avvia i servizi, poi lo userspace e la sessione input.
+Il backend x86 possiede i descrittori e il contesto delle callback.
+Il Manager copia i nodi durante la registrazione. Il contesto prende
+in prestito ambiente, clock e directory fino al termine della sessione.
+Il contratto in `kernel/startup/services.h` lega il backend al kernel
+in fase di link. Il boot iniziale usa ancora `kernel/startup/startup.h`.
+
+Il codice comune registra i nodi, verifica il sigillo di sola lettura
+e avvia il Manager. Integrity controlla heap, VFS e rete insieme
+ai controlli SMP e Bridge del backend. Il polling serve Bridge e USB
+prima della rete e di Integrity. Lo scheduler prepara lo stop input,
+sincronizza il VFS, drena gli IRQ, arresta il Manager e libera i task.
+Un errore di sync resta visibile anche se lo shutdown riesce.
 
 ### Alternative iniziali
-
-Il dispatcher HPET chiama oggi `x86_ps2_session_run`, che possiede anche
-il piano di startup. La sessione conserva la gestione dei dispositivi
-di input. Il responsabile del boot deve possedere il contesto dei servizi
-fino alla fine dello shutdown. Il Manager resta proprietario del piano
-sigillato e dello stato dei nodi. I driver mantengono le proprie risorse.
 
 - **A, integrazione x86.** Il dispatcher avvia i servizi prima di aprire
   la sessione input. Spostare registrazione, callback e controlli di

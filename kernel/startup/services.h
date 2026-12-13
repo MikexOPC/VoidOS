@@ -1,0 +1,19 @@
+#ifndef KERNEL_STARTUP_SERVICES_H
+#define KERNEL_STARTUP_SERVICES_H
+
+#include "manager/lifecycle/lifecycle.h"
+
+int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
+    const LIFECYCLE_NODE_DESC *nodes, uint32_t count);
+int kernel_startup_integrity(void);
+void kernel_services_poll(void);
+int kernel_services_sync(void);
+int kernel_services_shutdown(int synced);
+
+uint64_t startup_arch_clock_ms(void);
+int startup_arch_protect_ro(const void *base, uint64_t bytes);
+uint32_t startup_arch_check_heap(void *ctx, uint32_t *err_out);
+int startup_arch_register_checks(void);
+void startup_arch_poll(void);
+
+#endif

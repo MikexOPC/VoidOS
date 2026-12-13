@@ -23,7 +23,7 @@
 #endif
 #ifdef KERNEL_PS2_INPUT
 #include "arch/x86/kernel/drivers/input/ps2/runtime/session.h"
-#include "arch/x86/kernel/startup/services.h"
+#include "kernel/startup/services.h"
 #include "../irq/preempt.h"
 #endif
 
@@ -501,7 +501,7 @@ int x86_scheduler_dispatch_reply(const KERNEL_SCHEDULER_REPLY *task, const KERNE
 
 static int services_after_dispatch_private(void) {
     X86_PS2_SESSION *input = x86_ps2_session();
-    x86_services_poll();
+    kernel_services_poll();
 #ifdef KERNEL_AP_TASKS
     x86_remote_service();
 #endif
@@ -513,9 +513,9 @@ static int services_after_dispatch_private(void) {
         return 0;
     }
 
-    int synced = x86_services_sync();
+    int synced = kernel_services_sync();
     if (!x86_ps2_stop_irq() ||
-        !x86_services_shutdown(synced)
+        !kernel_services_shutdown(synced)
     ) {
         return 0;
     }
