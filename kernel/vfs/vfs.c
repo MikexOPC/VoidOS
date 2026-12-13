@@ -886,6 +886,15 @@ KERNEL_VFS *kernel_vfs(void)
     return (system_vfs.Self == (uintptr_t)&system_vfs && system_vfs.Ready) ? &system_vfs : NULL;
 }
 
+// ====== read_boot_file_private ======
+
+static int read_boot_file_private(const char *path, uint32_t *bytes) {
+    char buf[64];
+    int status = kernel_vfs_read_file(&system_vfs, path, 0U, buf, sizeof(buf), bytes);
+    return status == KERNEL_STORAGE_OK ||
+        status == KERNEL_STORAGE_ERR_NOT_FOUND;
+}
+
 // ====== kernel_vfs_system_start ======
 
 int kernel_vfs_system_start(
@@ -904,42 +913,33 @@ int kernel_vfs_system_start(
 
     uint32_t root_bytes = 0;
     uint32_t boot_bytes = 0;
-    char buf[64];
     int usb_used_as_root = 0;
     int nvme_used_as_root = 0;
 
     if (root_cache && kernel_block_cache_valid(root_cache)) {
-        if (kernel_vfs_mount_fat(&system_vfs, "/", root_cache) != KERNEL_STORAGE_OK)
+        if (kernel_vfs_mount_fat(&system_vfs, "/", root_cache) != KERNEL_STORAGE_OK) {
+            kernel_vfs_destroy(&system_vfs);
             return 0;
-        if (kernel_vfs_read_file(&system_vfs, "/HELLO.TXT", 0U, buf, sizeof(buf), &root_bytes) != KERNEL_STORAGE_OK ||
-            root_bytes != 21U || buf[0] != 'V' || buf[7] != 'F')
-            return 0;
-
-        uint32_t written = 0;
-        uint32_t verify_read = 0;
-        char verify_buf[32] = {0};
-        KERNEL_VFS_STAT st;
-        if (kernel_vfs_write_file(&system_vfs, "/VERIFY.TXT", 0U, "VoidOS FAT32 write ok", 21U, 1, 1, &written) != KERNEL_STORAGE_OK ||
-            written != 21U ||
-            kernel_vfs_sync(&system_vfs) != KERNEL_STORAGE_OK ||
-            kernel_block_cache_invalidate(root_cache) != KERNEL_STORAGE_OK ||
-            kernel_vfs_read_file(&system_vfs, "/VERIFY.TXT", 0U, verify_buf, sizeof(verify_buf), &verify_read) != KERNEL_STORAGE_OK ||
-            verify_read != 21U || verify_buf[13] != 'w' ||
-            kernel_vfs_unlink(&system_vfs, "/VERIFY.TXT") != KERNEL_STORAGE_OK ||
-            kernel_vfs_stat(&system_vfs, "/VERIFY.TXT", &st) != KERNEL_STORAGE_ERR_NOT_FOUND)
-            return 0;
-    } else if (nvme_cache && kernel_block_cache_valid(nvme_cache)) {
+        }
+    }
+    else if (nvme_cache && kernel_block_cache_valid(nvme_cache)) {
         if (kernel_vfs_mount_fat(&system_vfs, "/", nvme_cache) == KERNEL_STORAGE_OK) {
             nvme_used_as_root = 1;
-            (void)kernel_vfs_read_file(&system_vfs, "/HELLO.TXT", 0U, buf, sizeof(buf), &root_bytes);
             (void)kernel_log(0, "KERNEL_VFS_NVME_ROOT_MOUNTED");
         }
-    } else if (usb_cache && kernel_block_cache_valid(usb_cache)) {
+    }
+    else if (usb_cache && kernel_block_cache_valid(usb_cache)) {
         if (kernel_vfs_mount_fat(&system_vfs, "/", usb_cache) == KERNEL_STORAGE_OK) {
             usb_used_as_root = 1;
-            (void)kernel_vfs_read_file(&system_vfs, "/HELLO.TXT", 0U, buf, sizeof(buf), &root_bytes);
             (void)kernel_log(0, "KERNEL_VFS_USB_ROOT_MOUNTED");
         }
+    }
+
+    if (system_vfs.MountCount &&
+        !read_boot_file_private("/HELLO.TXT", &root_bytes)
+    ) {
+        kernel_vfs_destroy(&system_vfs);
+        return 0;
     }
 
     if (boot_cache && kernel_block_cache_valid(boot_cache)) {
@@ -948,14 +948,12 @@ int kernel_vfs_system_start(
             const char *check_path = (boot_prefix[1] == '\0')
                 ? "/EFI/BOOT/boot-check.txt"
                 : "/boot/EFI/BOOT/boot-check.txt";
-            int check_rc = kernel_vfs_read_file(&system_vfs, check_path, 0U, buf, sizeof(buf), &boot_bytes);
-            if (check_rc == KERNEL_STORAGE_OK) {
-                if (boot_bytes != 15U || buf[0] != 'O' || buf[1] != 'S')
-                    return 0;
-            } else if (root_cache && kernel_block_cache_valid(root_cache)) {
+            if (!read_boot_file_private(check_path, &boot_bytes)) {
+                kernel_vfs_destroy(&system_vfs);
                 return 0;
             }
-        } else {
+        }
+        else {
             (void)kernel_log(1, "KERNEL_VFS_BOOT_SKIPPED");
         }
     }
@@ -974,8 +972,17 @@ int kernel_vfs_system_start(
         }
     }
 
-    return kernel_text("KERNEL_VFS_MOUNTS: ") && kernel_number(system_vfs.MountCount) &&
-        kernel_text("\nKERNEL_VFS_ROOT_BYTES: ") && kernel_number(root_bytes) &&
-        kernel_text("\nKERNEL_VFS_BOOT_BYTES: ") && kernel_number(boot_bytes) &&
-        kernel_text("\n") && kernel_log(0, "KERNEL_VFS_READY");
+    if (!kernel_text("KERNEL_VFS_MOUNTS: ") ||
+        !kernel_number(system_vfs.MountCount) ||
+        !kernel_text("\nKERNEL_VFS_ROOT_BYTES: ") ||
+        !kernel_number(root_bytes) ||
+        !kernel_text("\nKERNEL_VFS_BOOT_BYTES: ") ||
+        !kernel_number(boot_bytes) ||
+        !kernel_text("\n") ||
+        !kernel_log(0, "KERNEL_VFS_READY")
+    ) {
+        kernel_vfs_destroy(&system_vfs);
+        return 0;
+    }
+    return 1;
 }

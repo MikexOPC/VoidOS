@@ -1,5 +1,19 @@
 # Validazione dell'Obiettivo 3 — Storage (22 novembre 2026)
 
+## Montaggio in produzione (13 dicembre 2026)
+
+Le prove di scrittura all'avvio descritte nel resoconto di novembre
+sono state rimosse. VirtIO legge il primo settore e il VFS verifica
+il formato. HELLO.TXT e boot-check.txt sono letture facoltative per
+il runner. La loro assenza e ammessa, un errore I/O interrompe l'avvio.
+
+Il test FAT32 su disco RAM ha riprodotto la perdita di VERIFY.TXT.
+Dopo la correzione conserva il file, verifica la pulizia dopo una
+firma errata e riprova il mount senza HELLO.TXT. In QEMU il disco
+VirtIO con VERIFY.TXT preesistente e settore 1 riconoscibile risulta
+identico byte per byte dopo l'avvio della shell. Un secondo disco
+vuoto resta intatto e provoca VFS_START_FAILED prima della shell.
+
 ## Errori di sincronizzazione (13 dicembre 2026)
 
 Il VFS prova il flush su tutti i mount attivi e restituisce il primo errore.

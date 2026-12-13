@@ -503,7 +503,32 @@ int main(void)
         kernel_vfs_set_clock(NULL);
         CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_OK);
     }
+    uint32_t saved = 0U;
+    CHECK(kernel_vfs_write_file(&vfs, "/HELLO.TXT", 0U, "VoidOS FAT32 disk ok\n",
+        21U, 1, 1, &saved) == KERNEL_STORAGE_OK && saved == 21U);
+    CHECK(kernel_vfs_write_file(&vfs, "/VERIFY.TXT", 0U, "keep", 4U, 1, 1,
+        &saved) == KERNEL_STORAGE_OK && saved == 4U);
+    CHECK(kernel_vfs_sync(&vfs) == KERNEL_STORAGE_OK);
     kernel_vfs_destroy(&vfs);
+    CHECK(kernel_block_cache_invalidate(&fat32_cache) == KERNEL_STORAGE_OK);
+
+    CHECK(kernel_vfs_system_start(&test_heap, &fat32_cache, NULL, NULL, NULL));
+    CHECK(kernel_vfs_read_file(kernel_vfs(), "/VERIFY.TXT", 0U, buf, sizeof(buf),
+        &read_bytes) == KERNEL_STORAGE_OK);
+    CHECK(read_bytes == 4U && !memcmp(buf, "keep", 4U));
+    CHECK(kernel_vfs_unlink(kernel_vfs(), "/HELLO.TXT") == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_sync(kernel_vfs()) == KERNEL_STORAGE_OK);
+    kernel_vfs_destroy(kernel_vfs());
+    CHECK(kernel_block_cache_invalidate(&fat32_cache) == KERNEL_STORAGE_OK);
+
+    uint8_t signature = fat32_disk.Storage[510];
+    fat32_disk.Storage[510] = 0U;
+    CHECK(!kernel_vfs_system_start(&test_heap, &fat32_cache, NULL, NULL, NULL));
+    CHECK(!kernel_vfs());
+    fat32_disk.Storage[510] = signature;
+    CHECK(kernel_block_cache_invalidate(&fat32_cache) == KERNEL_STORAGE_OK);
+    CHECK(kernel_vfs_system_start(&test_heap, &fat32_cache, NULL, NULL, NULL));
+    kernel_vfs_destroy(kernel_vfs());
     kernel_block_cache_destroy(&fat32_cache);
 
     KERNEL_HEAP_STATS hstats = kernel_heap_stats(&test_heap);

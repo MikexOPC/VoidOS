@@ -328,49 +328,14 @@ static int discover_pci_private(
     return found;
 }
 
-// ====== verify_io_private ======
+// ====== verify_read_private ======
 
-static int verify_io_private(KERNEL_BLOCK_CACHE *cache)
-{
-    uint8_t sector0[512];
-    uint8_t pattern[512];
-    uint8_t readback[512];
-
-    if (kernel_block_cache_read_sectors(cache, 0ULL, 1U, sector0) != KERNEL_STORAGE_OK)
+static int verify_read_private(KERNEL_BLOCK_CACHE *cache) {
+    uint8_t sector[512];
+    if (cache->Device->SectorBytes != sizeof(sector)) {
         return 0;
-    if (sector0[510] != 0x55U || sector0[511] != 0xAAU)
-        return 0;
-
-    if (!cache->Device->ReadOnly && cache->Device->TotalSectors >= 2ULL) {
-        if (kernel_block_cache_read_sectors(cache, 1ULL, 1U, readback) != KERNEL_STORAGE_OK)
-            return 0;
-
-        for (uint32_t i = 0; i < 512U; ++i)
-            pattern[i] = (uint8_t)((i * 37U + 0x5AU) & 0xFFU);
-
-        if (kernel_block_cache_write_sectors(cache, 1ULL, 1U, pattern) != KERNEL_STORAGE_OK ||
-            kernel_block_cache_flush(cache) != KERNEL_STORAGE_OK ||
-            kernel_block_cache_invalidate(cache) != KERNEL_STORAGE_OK)
-            return 0;
-
-        uint8_t check[512];
-        for (uint32_t i = 0; i < 512U; ++i)
-            check[i] = 0;
-
-        if (kernel_block_cache_read_sectors(cache, 1ULL, 1U, check) != KERNEL_STORAGE_OK)
-            return 0;
-
-        for (uint32_t i = 0; i < 512U; ++i) {
-            if (check[i] != pattern[i])
-                return 0;
-        }
-
-        // Restore original LBA 1 content so filesystem structures on disk remain untouched.
-        if (kernel_block_cache_write_sectors(cache, 1ULL, 1U, readback) != KERNEL_STORAGE_OK ||
-            kernel_block_cache_flush(cache) != KERNEL_STORAGE_OK)
-            return 0;
     }
-    return 1;
+    return kernel_block_cache_read_sectors(cache, 0ULL, 1U, sector) == KERNEL_STORAGE_OK;
 }
 
 // ====== enable_msix_private ======
@@ -595,7 +560,7 @@ int x86_virtio_blk_start(
         ) != KERNEL_STORAGE_OK)
         return 0;
 
-    if (!verify_io_private(&vblk_rt.Cache))
+    if (!verify_read_private(&vblk_rt.Cache))
         return 0;
 
     vblk_rt.Ready = 1U;
