@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WAIT_POLL: Duration = Duration::from_millis(1);
+pub const VBLK_TOTAL_SECTORS: usize = 32768;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -101,11 +102,10 @@ fn fat32_set_fat(vblk: &mut [u8], fat_sectors: usize, cluster: u32, value: u32) 
 // ====== build_vblk_fat32 ======
 
 fn build_vblk_fat32(image_dir: Option<&Path>, omit_ui: bool) -> Result<Vec<u8>, String> {
-    const TOTAL_SECTORS: usize = 32768;
     const RESERVED_SECTORS: usize = 4;
     const FAT_SECTORS: usize = 256;
     const DATA_START_SECTOR: usize = RESERVED_SECTORS + 2 * FAT_SECTORS; // 516
-    let mut vblk = vec![0u8; TOTAL_SECTORS * 512];
+    let mut vblk = vec![0u8; VBLK_TOTAL_SECTORS * 512];
     vblk[0] = 0xEB;
     vblk[1] = 0x58;
     vblk[2] = 0x90;
@@ -116,7 +116,7 @@ fn build_vblk_fat32(image_dir: Option<&Path>, omit_ui: bool) -> Result<Vec<u8>, 
     vblk[16] = 2;
     vblk[17..19].copy_from_slice(&0u16.to_le_bytes());
     vblk[21] = 0xF8;
-    vblk[32..36].copy_from_slice(&(TOTAL_SECTORS as u32).to_le_bytes());
+    vblk[32..36].copy_from_slice(&(VBLK_TOTAL_SECTORS as u32).to_le_bytes());
     vblk[36..40].copy_from_slice(&(FAT_SECTORS as u32).to_le_bytes());
     vblk[44..48].copy_from_slice(&2u32.to_le_bytes());
     vblk[48..50].copy_from_slice(&1u16.to_le_bytes());
@@ -193,7 +193,7 @@ fn build_vblk_fat32(image_dir: Option<&Path>, omit_ui: bool) -> Result<Vec<u8>, 
                 return Err(format!("Invalid user binary {}", file_name));
             }
             let clusters_needed = bytes.len().div_ceil(512) as u32;
-            let max_clusters = (TOTAL_SECTORS - DATA_START_SECTOR) as u32 + 2;
+            let max_clusters = (VBLK_TOTAL_SECTORS - DATA_START_SECTOR) as u32 + 2;
             if next_cluster + clusters_needed > max_clusters {
                 return Err(format!("VirtIO disk full packing {}", file_name));
             }
@@ -285,6 +285,10 @@ pub fn arguments(directory: &Path, paths: &Paths, plan: &Plan) -> Vec<String> {
     list.push(format!("if=none,id=vblk0,format=raw,file={}", posix(&directory.join("vblk.img"))));
     list.push("-device".to_string());
     list.push("virtio-blk-pci,drive=vblk0,disable-legacy=on".to_string());
+    if plan.machine == "q35,i8042=off" {
+        list.extend(["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"].map(String::from));
+    }
+
     list
 }
 

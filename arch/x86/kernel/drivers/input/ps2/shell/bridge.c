@@ -157,7 +157,7 @@ static void proc_spawn_private(void)
     KERNEL_PROCESS_BUDGET worker_budget = {
         64U,
         4U,
-        500U,
+        KERNEL_PROCESS_DEFAULT_CPU_BUDGET_MS,
         KERNEL_BUDGET_FLAG_SPAWN |
         KERNEL_BUDGET_FLAG_FS_WRITE |
         KERNEL_BUDGET_FLAG_CONSOLE
@@ -197,6 +197,9 @@ static void proc_step_private(void)
         for (uint32_t index = first; index < 5U; ++index) {
             uint32_t state = 0;
             if (!x86_process_step(proc_pids[index], 0, &state)) {
+                kernel_text("SHELL_PROC_STEP_FAILED: ");
+                kernel_number(index);
+                kernel_text("\n");
                 ok = 0;
                 break;
             }
@@ -221,23 +224,71 @@ static void proc_reap_private(void)
     int ok = proc_ready;
     for (uint32_t index = 0; index < proc_spawned; ++index) {
         KERNEL_PROCESS_INFO info = {0};
-        if (x86_process_query(proc_pids[index], &info) && info.State != KERNEL_PROC_ZOMBIE)
+        if (x86_process_query(proc_pids[index], &info) && info.State != KERNEL_PROC_ZOMBIE) {
+            kernel_text("SHELL_PROC_INCOMPLETE: ");
+            kernel_number(index);
+            kernel_text(" state ");
+            kernel_number(info.State);
+            kernel_text("\n");
             (void)x86_process_kill(proc_pids[index]);
+        }
         if (x86_process_reap(proc_pids[index], &info)) {
             ++reaped;
             if (index < 4U && info.ExitKind == KERNEL_PROC_EXIT_NORMAL && info.ExitCode == 0)
                 ++ipc_ok;
             if (index == 4U && info.ExitKind == KERNEL_PROC_EXIT_FAULT)
                 fault_vector = info.FaultVector;
+            if (index < 4U &&
+                (info.ExitKind != KERNEL_PROC_EXIT_NORMAL || info.ExitCode != 0)
+            ) {
+                kernel_text("SHELL_PROC_BAD_EXIT: ");
+                kernel_number(index);
+                kernel_text(" kind ");
+                kernel_number(info.ExitKind);
+                kernel_text(" code ");
+                kernel_number(info.ExitCode);
+                kernel_text("\n");
+            }
         } else {
             ok = 0;
         }
     }
-    ok = ok && proc_spawned == 5U && reaped == 5U && ipc_ok == 4U && fault_vector == 6ULL &&
+    int stats_ok = x86_process_stats(&after);
+    int budget_ok = kernel_physical_budget_matches(owner->Pool, proc_free_before);
+
+    ok = ok &&
+        proc_spawned == 5U &&
+        reaped == 5U &&
+        ipc_ok == 4U &&
+        fault_vector == 6ULL &&
         proc_peak.ActiveProcesses >= 6U &&
-        x86_process_stats(&after) && after.ActiveProcesses == 1U &&
-        after.ZombieProcesses == 0U && after.ChannelCount == (bridge_failed ? 0U : 1U) &&
-        kernel_physical_budget_matches(owner->Pool, proc_free_before);
+        stats_ok &&
+        after.ActiveProcesses == 1U &&
+        after.ZombieProcesses == 0U &&
+        after.ChannelCount == (bridge_failed ? 0U : 1U) &&
+        budget_ok;
+
+    if (!ok) {
+        kernel_text("SHELL_PROC_CLEANUP: spawned ");
+        kernel_number(proc_spawned);
+        kernel_text(" reaped ");
+        kernel_number(reaped);
+        kernel_text(" ipc ");
+        kernel_number(ipc_ok);
+        kernel_text(" fault ");
+        kernel_number(fault_vector);
+        kernel_text(" stats ");
+        kernel_number(stats_ok);
+        kernel_text(" active ");
+        kernel_number(after.ActiveProcesses);
+        kernel_text(" zombies ");
+        kernel_number(after.ZombieProcesses);
+        kernel_text(" channels ");
+        kernel_number(after.ChannelCount);
+        kernel_text(" budget ");
+        kernel_number(budget_ok);
+        kernel_text("\n");
+    }
     proc_result[0] = proc_spawned;
     proc_result[1] = proc_peak.ActiveProcesses;
     proc_result[2] = ipc_ok;
@@ -326,10 +377,26 @@ int kernel_shell_proc_run(uint64_t result[6])
             if (taken) break;
             (void)ap_wait_event_private(X86_TASK_WAIT, observed.epoch);
         }
-        if (taken != 1 || ap_out[0] != 1ULL || ap_out[1] != KERNEL_PROC_ZOMBIE)
+        if (!taken) {
+            kernel_panic("SHELL_PROC_AP_NOT_QUIET");
+        }
+
+        if (taken != 1 ||
+            ap_out[0] != 1ULL ||
+            ap_out[1] != KERNEL_PROC_ZOMBIE
+        ) {
+            kernel_text("SHELL_PROC_AP_FAILED: ");
+            kernel_number((uint64_t)taken);
+            kernel_text(" state ");
+            kernel_number(ap_out[1]);
+            kernel_text(" steps ");
+            kernel_number(ap_out[2]);
+            kernel_text("\n");
             proc_ready = 0;
-        else
+        }
+        else {
             ap_cpu = ap_out[0];
+        }
     }
 #endif
 

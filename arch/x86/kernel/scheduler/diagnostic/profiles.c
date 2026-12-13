@@ -58,10 +58,22 @@ static const X86_SCHEDULER_PROFILE profiles[] = {
 #endif
 };
 
+#if defined(KERNEL_PS2_INPUT) && defined(KERNEL_PS2_MOUSE)
+static const X86_SCHEDULER_PROFILE usb_input_profile = {
+    3, X86_DISPATCH_UNLIMITED, X86_DISPATCH_UNLIMITED, 1,
+    x86_ps2_task, x86_ps2_idle
+};
+#endif
+
 // ====== x86_scheduler_profile ======
 
 const X86_SCHEDULER_PROFILE *x86_scheduler_profile(uint32_t id)
 {
+#if defined(KERNEL_PS2_INPUT) && defined(KERNEL_PS2_MOUSE)
+    if (id == 5U && !x86_ps2_session()->HasPs2) {
+        return &usb_input_profile;
+    }
+#endif
     return id < sizeof(profiles) / sizeof(profiles[0]) ? &profiles[id] : NULL;
 }
 

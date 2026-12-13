@@ -23,6 +23,7 @@
 #endif
 #ifdef KERNEL_PS2_INPUT
 #include "arch/x86/kernel/drivers/input/ps2/runtime/session.h"
+#include "arch/x86/kernel/startup/services.h"
 #include "../irq/preempt.h"
 #endif
 
@@ -495,6 +496,34 @@ int x86_scheduler_dispatch_reply(const KERNEL_SCHEDULER_REPLY *task, const KERNE
     return 1;
 }
 
+#ifdef KERNEL_PS2_INPUT
+// ====== services_after_dispatch_private ======
+
+static int services_after_dispatch_private(void) {
+    X86_PS2_SESSION *input = x86_ps2_session();
+    x86_services_poll();
+#ifdef KERNEL_AP_TASKS
+    x86_remote_service();
+#endif
+    if (!input->Stop || input->Quiet) {
+        return 1;
+    }
+
+    if (!x86_ps2_stop_prepare()) {
+        return 0;
+    }
+
+    int synced = x86_services_sync();
+    if (!x86_ps2_stop_irq() ||
+        !x86_services_shutdown(synced)
+    ) {
+        return 0;
+    }
+
+    return x86_ps2_stop_tasks();
+}
+#endif
+
 // ====== x86_scheduler_dispatch_release ======
 
 int x86_scheduler_dispatch_release(void)
@@ -520,7 +549,7 @@ int x86_scheduler_dispatch_release(void)
     (void)reason;
 #endif
 #ifdef KERNEL_PS2_INPUT
-    if (x86_percpu_bsp() && irq_profile == 5 && x86_ps2_session()->Active && !x86_ps2_after_dispatch()) return 0;
+    if (x86_percpu_bsp() && irq_profile == 5 && x86_ps2_session()->Active && !services_after_dispatch_private()) return 0;
 #endif
     return 1;
 }

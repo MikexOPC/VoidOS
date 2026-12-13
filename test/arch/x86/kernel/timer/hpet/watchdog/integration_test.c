@@ -1,6 +1,7 @@
 #include "arch/x86/kernel/timer/hpet/watchdog/integration/kernel.h"
 #include "arch/x86/kernel/timer/lapic/timer.h"
 #include "kernel/diagnostics/log.h"
+#include "arch/x86/kernel/startup/services.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -17,7 +18,7 @@ static KERNEL_MADT_TOPOLOGY topology;
 static X86_LAPIC_MAPPING mapping;
 static X86_LAPIC_TIMER timer;
 static const X86_WATCHDOG_ENV *retained;
-static unsigned prepared, processes, sessions, closed, ready, failure;
+static unsigned prepared, processes, services, userspace, sessions, closed, ready, failure;
 
 // ====== require ======
 
@@ -99,6 +100,24 @@ int kernel_process_boot(X86_PAGE_WINDOW *pages, X86_LAPIC_TIMER *clock)
     return 1;
 }
 
+// ====== x86_startup_services ======
+
+int x86_startup_services(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
+    const KERNEL_ACPI_DIRECTORY *tables) {
+    require(env == retained && clock == &timer.Clock && tables == &directory);
+    require(processes == 1 && !services && !userspace && !sessions && !closed);
+    ++services;
+    return 1;
+}
+
+// ====== x86_startup_userspace ======
+
+int x86_startup_userspace(const X86_WATCHDOG_ENV *env) {
+    require(env == retained && services == 1 && !userspace && !sessions && !closed);
+    ++userspace;
+    return 1;
+}
+
 // ====== x86_ps2_session_run ======
 
 int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
@@ -106,7 +125,7 @@ int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
 {
     require(persistent == 1);
     require(env == retained && clock == &timer.Clock && tables == &directory);
-    require(processes == 1 && !closed);
+    require(processes == 1 && services == 1 && userspace == 1 && !closed);
     ++sessions;
     return 1;
 }
@@ -116,7 +135,7 @@ int x86_ps2_session_run(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
 int x86_timer_finish(void)
 {
     require(prepared == 1 && !closed && retained->Context == &boot);
-    require(processes == ready && sessions == ready);
+    require(processes == ready && services == ready && userspace == ready && sessions == ready);
     ++closed;
     return failure != 4;
 }
@@ -127,6 +146,8 @@ static void reset(unsigned injected_failure, unsigned timer_ready)
 {
     prepared = 0;
     processes = 0;
+    services = 0;
+    userspace = 0;
     sessions = 0;
     closed = 0;
     retained = NULL;

@@ -781,7 +781,9 @@ int x86_xhci_start(
     };
 
     if (!kernel_xhci_init(&xhci_rt.Driver, &transport)) {
-        x86_xhci_stop();
+        if (!x86_xhci_stop()) {
+            return 0;
+        }
         return kernel_log(2, "KERNEL_XHCI_INIT_FAILED");
     }
 
@@ -953,10 +955,69 @@ int x86_xhci_pop_shell_scalar(uint32_t *scalar_out)
     return got;
 }
 
+// ====== disable_message_private ======
+
+static int disable_message_private(uint32_t capability, uint32_t enable) {
+    if (!capability) {
+        return 1;
+    }
+
+    uint32_t ctrl = 0U;
+    // PCIe Base 4.0 sections 7.7.1.2 and 7.7.2.2: capability + 02h,
+    // MSI Enable bit 0 RW, MSI-X Enable bit 15 RW; preserve all other bits.
+    if (!xhci_rt.EcamRangeBase ||
+        !ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
+            xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, capability + 2U, 2U, 0, &ctrl)
+    ) {
+        return 0;
+    }
+
+    ctrl &= ~enable;
+    return ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
+            xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, capability + 2U, 2U, 1, &ctrl) &&
+        ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
+            xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, capability + 2U, 2U, 0, &ctrl) &&
+        !(ctrl & enable);
+}
+
+// ====== drain_messages_private ======
+
+static int drain_messages_private(void) {
+    if (ks_irq_state() || !xhci_rt.Clock.Ready || !xhci_rt.LapicMapping) {
+        return 0;
+    }
+
+    uint32_t start = x86_pm_read((unsigned short)xhci_rt.Clock.Port) & xhci_rt.Clock.Mask;
+    uint32_t quiet_since = start;
+    uint64_t last = ks_atomic_load_acquire(&xhci_rt.IrqSeq);
+    _Alignas(8) volatile BOOT_U32 counts[2] = {0, 0};
+    int drained = 0;
+
+    for (uint32_t attempt = 0U; attempt < 100000U; ++attempt) {
+        (void)x86_irq_wait(counts, 1U, 128U);
+        uint32_t now = x86_pm_read((unsigned short)xhci_rt.Clock.Port) & xhci_rt.Clock.Mask;
+        uint64_t current = ks_atomic_load_acquire(&xhci_rt.IrqSeq);
+
+        if (current != last || !x86_lapic_idle(xhci_rt.LapicMapping)) {
+            quiet_since = now;
+            last = current;
+        }
+        else if (((now - quiet_since) & xhci_rt.Clock.Mask) >= X86_PM_CLOCK_HZ / 500U) {
+            drained = 1;
+            break;
+        }
+
+        if (((now - start) & xhci_rt.Clock.Mask) >= X86_PM_CLOCK_HZ / 5U) {
+            break;
+        }
+    }
+
+    return drained;
+}
+
 // ====== x86_xhci_stop ======
 
-void x86_xhci_stop(void)
-{
+int x86_xhci_stop(void) {
     if (xhci_rt.Self == (uintptr_t)&xhci_rt && xhci_rt.Ready) {
         (void)kernel_text("KERNEL_XHCI_STATS_IRQS: ");
         (void)kernel_number(ks_atomic_load_acquire(&xhci_rt.IrqSeq));
@@ -965,32 +1026,32 @@ void x86_xhci_stop(void)
         (void)kernel_text("\nKERNEL_XHCI_STATS_MOUSE: ");
         (void)kernel_number(xhci_rt.MouseEvents);
         (void)kernel_text("\n");
-        kernel_xhci_stop(&xhci_rt.Driver);
+
+        if (!kernel_xhci_stop(&xhci_rt.Driver)) {
+            return 0;
+        }
+
         xhci_rt.Ready = 0U;
     }
+
     if (xhci_rt.IrqEnabled) {
-        if (xhci_rt.MsixCapOffset && xhci_rt.EcamRangeBase) {
-            uint32_t ctrl = 0;
-            if (ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
-                    xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, xhci_rt.MsixCapOffset + 2U, 2U, 0, &ctrl)) {
-                ctrl &= ~0x8000U;
-                (void)ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
-                    xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, xhci_rt.MsixCapOffset + 2U, 2U, 1, &ctrl);
-            }
+        uint64_t saved_if = ks_irq_save();
+        if (!disable_message_private(xhci_rt.MsixCapOffset, 0x8000U) ||
+            !disable_message_private(xhci_rt.MsiCapOffset, 0x0001U) ||
+            !drain_messages_private() ||
+            !xhci_rt.IrqToken.Id ||
+            !x86_irq_registry() ||
+            !x86_irq_registry_unbind(x86_irq_registry(), &xhci_rt.IrqToken)
+        ) {
+            ks_irq_restore(saved_if);
+            return 0;
         }
-        if (xhci_rt.MsiCapOffset && xhci_rt.EcamRangeBase) {
-            uint32_t ctrl = 0;
-            if (ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
-                    xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, xhci_rt.MsiCapOffset + 2U, 2U, 0, &ctrl)) {
-                ctrl &= ~0x0001U;
-                (void)ecam_rw_private(xhci_rt.Window, xhci_rt.UcCacheBits, xhci_rt.EcamRangeBase,
-                    xhci_rt.Bus, xhci_rt.Device, xhci_rt.Function, xhci_rt.MsiCapOffset + 2U, 2U, 1, &ctrl);
-            }
-        }
-        if (xhci_rt.IrqToken.Id && x86_irq_registry())
-            (void)x86_irq_registry_unbind(x86_irq_registry(), &xhci_rt.IrqToken);
+
         xhci_rt.IrqEnabled = 0U;
+        ks_irq_restore(saved_if);
     }
+
+    return 1;
 }
 
 // ====== x86_xhci_ready ======

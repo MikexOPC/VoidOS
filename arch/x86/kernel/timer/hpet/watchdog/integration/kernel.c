@@ -7,6 +7,7 @@
 #endif
 #ifdef KERNEL_PS2_INPUT
 #include "arch/x86/kernel/drivers/input/ps2/runtime/session.h"
+#include "arch/x86/kernel/startup/services.h"
 #endif
 
 // ====== x86_watchdog_kernel_prepare ======
@@ -48,10 +49,19 @@ void x86_watchdog_kernel_dispatch(const X86_WATCHDOG_KERNEL_RUNTIME *runtime)
 #else
     const int persistent = 0;
 #endif
-    if (x86_timer_ready() &&
-        !x86_ps2_session_run(&runtime->Environment,&x86_timer_owner()->Clock,runtime->Directory,persistent)
-    )
-    kernel_panic("PS2_INPUT_FAILED");
+    if (x86_timer_ready()) {
+        if (!x86_startup_services(&runtime->Environment, &x86_timer_owner()->Clock, runtime->Directory)) {
+            kernel_panic("LIFECYCLE_BOOT_FAILED");
+        }
+
+        if (!x86_startup_userspace(&runtime->Environment)) {
+            kernel_panic("USERSPACE_BOOT_FAILED");
+        }
+
+        if (!x86_ps2_session_run(&runtime->Environment, &x86_timer_owner()->Clock, runtime->Directory, persistent)) {
+            kernel_panic("PS2_INPUT_FAILED");
+        }
+    }
 #endif
 }
 

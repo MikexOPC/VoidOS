@@ -9,7 +9,10 @@
 3. **Fatta per gli errori I/O simulati.** Flush di tutti i volumi, primo
    errore propagato, lettura dopo rimontaggio FAT32. Rimane da provare
    la perdita di alimentazione su un disco di prova.
-4. **Non fatta.** Estrarre la regia del boot dal driver di input.
+4. **Parziale.** 4.1 fatta: regia estratta dal driver PS/2 nel backend
+   x86, percorso USB-only corretto, 10 boot ordinari, fallback senza
+   GUI e stress 30+30 minuti superati. Restano 4.2-4.8
+   (coordinamento comune, registrazioni, dipendenze e recupero).
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -21,7 +24,23 @@
 9. **Non fatta.** CI, dieci boot consecutivi sulla stessa immagine,
    stress di almeno 30 minuti e prova separata su PC fisico.
 
-### Decisione aperta per la task 4
+### Percorso approvato per la task 4
+
+Partire da A, passare al coordinamento comune B, poi estendere Manager
+e distribuire le registrazioni per arrivare all'architettura ibrida E.
+Nessuna esecuzione parallela finche il percorso sequenziale non e solido.
+
+### Task 4.1 - integrazione x86
+
+Il dispatcher invoca startup dei servizi e startup userspace prima
+della sessione input. Il modulo arch/x86/kernel/startup/services.c
+possiede registrazione, callback, policy di protezione, polling dei
+servizi, sync e shutdown. Lo scheduler coordina l'arresto nell'ordine:
+preparazione input, flush VFS, drenaggio IRQ, shutdown Manager,
+rilascio dei task. Il contesto del dispatcher resta valido durante
+la sessione sincrona. Pesi, dipendenze e policy non cambiano.
+
+### Alternative iniziali
 
 Il dispatcher HPET chiama oggi `x86_ps2_session_run`, che possiede anche
 il piano di startup. La sessione conserva la gestione dei dispositivi

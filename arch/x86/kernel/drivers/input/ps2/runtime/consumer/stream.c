@@ -22,6 +22,10 @@
 static BOOT_U64 pop_private(void)
 {
     X86_PS2_SESSION *owner = x86_ps2_session();
+    if (!owner->HasPs2) {
+        return KERNEL_PAYLOAD_EMPTY;
+    }
+
     BOOT_U64 value = kernel_scheduler_payload_pop(4,(BOOT_U64)owner,owner->Binding,0,x86_scheduler_generation());
     if (value != KERNEL_PAYLOAD_EMPTY && (BOOT_U32)value != KERNEL_PAYLOAD_LOSS &&
         (value & ~255ULL) != KERNEL_PAYLOAD_DATA) kernel_scheduler_fail_stop();
@@ -171,7 +175,7 @@ void x86_ps2_consume(void)
         }
         uint64_t saved_if = kernel_preempt_section_enter();
         BOOT_U64 value = pop_private(), decoded;
-        int verdict = x86_ps2_fault_poll(owner);
+        int verdict = owner->HasPs2 ? x86_ps2_fault_poll(owner) : 0;
         if (verdict && !x86_ps2_fault_discard(owner)) kernel_scheduler_fail_stop();
         if (!verdict && value == KERNEL_PAYLOAD_EMPTY && !x86_xhci_has_shell_scalar() &&
             !(owner->Stop && owner->Quiet)) owner->Ready = 0;

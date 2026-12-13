@@ -146,6 +146,9 @@ static void test_hid_mouse_decode(void)
 // ====== Fake xHCI Controller for Hotplug Lifecycle Test ======
 
 typedef struct {
+    uint32_t  RejectStop;
+    uint32_t  HoldRunning;
+    uint32_t  Iman;
     uint32_t  UsbCmd;
     uint32_t  UsbSts;
     uint32_t  PortSc;
@@ -194,6 +197,10 @@ static int fake_read32(void *ctx, uint32_t offset, uint32_t *val)
     if (offset == XHCI_CAP_RTSOFF) { *val = 0x1000U; return 1; }
     if (offset == 0x20U + XHCI_OP_USBCMD) { *val = f->UsbCmd; return 1; }
     if (offset == 0x20U + XHCI_OP_USBSTS) { *val = f->UsbSts; return 1; }
+    if (offset == 0x1000U + XHCI_RT_IR0_BASE + XHCI_IR_IMAN) {
+        *val = f->Iman;
+        return 1;
+    }
     if (offset == 0x20U + XHCI_OP_PORTSC_BASE) { *val = f->PortSc; return 1; }
     *val = 0U;
     return 1;
@@ -203,13 +210,20 @@ static int fake_write32(void *ctx, uint32_t offset, uint32_t val)
 {
     FAKE_XHCI *f = (FAKE_XHCI *)ctx;
     if (offset == 0x20U + XHCI_OP_USBCMD) {
+        if (f->RejectStop && !(val & XHCI_CMD_RS)) {
+            return 0;
+        }
         if (val & XHCI_CMD_HCRST) {
             f->UsbCmd = 0U;
             f->UsbSts = XHCI_STS_HCH;
             return 1;
         }
         f->UsbCmd = val;
-        f->UsbSts = (val & XHCI_CMD_RS) ? 0U : XHCI_STS_HCH;
+        f->UsbSts = (f->HoldRunning || (val & XHCI_CMD_RS)) ? 0U : XHCI_STS_HCH;
+        return 1;
+    }
+    if (offset == 0x1000U + XHCI_RT_IR0_BASE + XHCI_IR_IMAN) {
+        f->Iman = (f->Iman & XHCI_IMAN_IP & ~val) | (val & XHCI_IMAN_IE);
         return 1;
     }
     if (offset == 0x20U + XHCI_OP_PORTSC_BASE) {
@@ -344,8 +358,23 @@ static void test_hotplug_lifecycle(void)
     assert(fake.Keys.Count == 1U);
     assert(fake.Keys.Scalars[0] == 'z');
 
-    kernel_xhci_stop(&dev);
+    fake.RejectStop = 1U;
+    assert(!kernel_xhci_stop(&dev));
+    assert(dev.Ready == 1U);
+
+    fake.RejectStop = 0U;
+    fake.HoldRunning = 1U;
+    assert(!kernel_xhci_stop(&dev));
+    assert(dev.Ready == 1U);
+
+    fake.HoldRunning = 0U;
+    fake.Iman = XHCI_IMAN_IP | XHCI_IMAN_IE;
+    assert(kernel_xhci_stop(&dev));
+    assert(fake.Iman == 0U);
     assert(dev.Ready == 0U);
+    assert((fake.UsbCmd & (XHCI_CMD_RS | XHCI_CMD_INTE)) == 0U);
+    assert(fake.UsbSts & XHCI_STS_HCH);
+    assert(kernel_xhci_stop(&dev));
 }
 
 // ====== test_parse_msc_descriptor ======
@@ -511,7 +540,7 @@ static void test_msc_bot_read_write(void)
     // Out-of-range LBA must be rejected.
     assert(kernel_xhci_msc_read_sectors(&dev, 16ULL, 1U, buf) == 0);
 
-    kernel_xhci_stop(&dev);
+    assert(kernel_xhci_stop(&dev));
 }
 
 // ====== test_parse_hub_descriptor ======

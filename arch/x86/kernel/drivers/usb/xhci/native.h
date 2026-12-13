@@ -15,7 +15,7 @@ int x86_xhci_start(
 uint32_t x86_xhci_poll(void);
 int x86_xhci_has_shell_scalar(void);
 int x86_xhci_pop_shell_scalar(uint32_t *scalar_out);
-void x86_xhci_stop(void);
+int x86_xhci_stop(void);
 int x86_xhci_ready(void);
 KERNEL_BLOCK_CACHE *x86_xhci_msc_cache(void);
 KERNEL_BLOCK_CACHE *x86_xhci_msc_cache_at(uint32_t index);

@@ -1193,15 +1193,36 @@ uint32_t kernel_xhci_poll_events(KERNEL_XHCI_DEVICE *dev)
 
 // ====== kernel_xhci_stop ======
 
-void kernel_xhci_stop(KERNEL_XHCI_DEVICE *dev)
-{
-    if (!dev || !dev->Ready)
-        return;
+int kernel_xhci_stop(KERNEL_XHCI_DEVICE *dev) {
+    if (!dev) {
+        return 0;
+    }
+    if (!dev->Ready) {
+        return 1;
+    }
+
     const KERNEL_XHCI_TRANSPORT *t = &dev->Transport;
+    uint32_t command = 0U;
+    uint32_t iman = 0U;
+    uint32_t iman_offset = dev->RtsOff + XHCI_RT_IR0_BASE + XHCI_IR_IMAN;
+
+    // xHCI 1.2 sections 5.4.1, 5.4.2, 5.5.2.1:
+    // USBCMD.R/S[0], INTE[2] RW; USBSTS.HCH[0] RO; IMAN.IP[0] RW1C, IE[1] RW.
+    if (!t->Read32(t->Context, dev->CapLength + XHCI_OP_USBCMD, &command) ||
+        !t->Write32(t->Context, dev->CapLength + XHCI_OP_USBCMD,
+            command & ~(XHCI_CMD_RS | XHCI_CMD_INTE)) ||
+        !wait_op_bits_private(dev, XHCI_OP_USBSTS, XHCI_STS_HCH, XHCI_STS_HCH, 200U) ||
+        !wait_op_bits_private(dev, XHCI_OP_USBCMD, XHCI_CMD_RS | XHCI_CMD_INTE, 0U, 200U) ||
+        !t->Read32(t->Context, iman_offset, &iman) ||
+        !t->Write32(t->Context, iman_offset, (iman & ~XHCI_IMAN_IE) | XHCI_IMAN_IP) ||
+        !t->Read32(t->Context, iman_offset, &iman) ||
+        (iman & XHCI_IMAN_IE)
+    ) {
+        return 0;
+    }
+
     dev->Ready = 0U;
-    (void)t->Write32(t->Context, dev->CapLength + XHCI_OP_USBCMD, 0U);
-    (void)t->Write32(t->Context, dev->RtsOff + XHCI_RT_IR0_BASE + XHCI_IR_IMAN, XHCI_IMAN_IP);
-    (void)wait_op_bits_private(dev, XHCI_OP_USBSTS, XHCI_STS_HCH, XHCI_STS_HCH, 200U);
+    return 1;
 }
 
 // ====== kernel_xhci_wait_transfer ======

@@ -291,7 +291,7 @@ void kernel_xhci_decode_hid_report_pointer(const XHCI_HID_REPORT_LAYOUT *layout,
 
 int kernel_xhci_init(KERNEL_XHCI_DEVICE *dev, const KERNEL_XHCI_TRANSPORT *transport);
 uint32_t kernel_xhci_poll_events(KERNEL_XHCI_DEVICE *dev);
-void kernel_xhci_stop(KERNEL_XHCI_DEVICE *dev);
+int kernel_xhci_stop(KERNEL_XHCI_DEVICE *dev);
 
 // Shared internal primitives used by msc.c and hub.c
 void kernel_xhci_delay_ms(KERNEL_XHCI_DEVICE *dev, uint32_t ms);

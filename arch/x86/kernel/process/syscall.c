@@ -261,7 +261,9 @@ static BOOT_U64 sys_open(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path_
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
     uint32_t fd = 0;
+    ++cpu->SyscallNoSuspend;
     int status = kernel_vfs_open_bounded(vfs, cpu->Pid, path, (uint32_t)flags, max_open, &fd);
+    --cpu->SyscallNoSuspend;
     if (status == KERNEL_STORAGE_ERR_NOMEM)
         return RESULT_QUOTA;
     if (status != KERNEL_STORAGE_OK)
@@ -292,7 +294,10 @@ static BOOT_U64 sys_read(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_ptr, BO
     } else {
         KERNEL_VFS *vfs = kernel_vfs();
         if (!vfs) return RESULT_UNKNOWN;
-        if (kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)want, &bytes_read) != KERNEL_STORAGE_OK)
+        ++cpu->SyscallNoSuspend;
+        int status = kernel_vfs_read(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)want, &bytes_read);
+        --cpu->SyscallNoSuspend;
+        if (status != KERNEL_STORAGE_OK)
             return RESULT_UNKNOWN;
     }
     if (bytes_read && copy_checked(cpu, (void *)buf_ptr, data, buf_ptr, bytes_read, 1))
@@ -327,7 +332,10 @@ static BOOT_U64 sys_write_file(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 buf_p
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs) return RESULT_UNKNOWN;
     if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
-    if (kernel_vfs_write(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)chunk, &written) != KERNEL_STORAGE_OK)
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_write(vfs, cpu->Pid, (uint32_t)fd, data, (uint32_t)chunk, &written);
+    --cpu->SyscallNoSuspend;
+    if (status != KERNEL_STORAGE_OK)
         return RESULT_UNKNOWN;
     return (BOOT_U64)written;
 }
@@ -344,7 +352,10 @@ static BOOT_U64 sys_close(X86_PROCESS_CPU *cpu, BOOT_U64 fd)
     }
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs) return RESULT_UNKNOWN;
-    return kernel_vfs_close(vfs, cpu->Pid, (uint32_t)fd) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_close(vfs, cpu->Pid, (uint32_t)fd);
+    --cpu->SyscallNoSuspend;
+    return status == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
 // ====== sys_unlink ======
@@ -357,7 +368,10 @@ static BOOT_U64 sys_unlink(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 pat
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
-    return kernel_vfs_unlink(vfs, path) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_unlink(vfs, path);
+    --cpu->SyscallNoSuspend;
+    return status == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
 // ====== sys_mkdir ======
@@ -370,7 +384,10 @@ static BOOT_U64 sys_mkdir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
-    return kernel_vfs_mkdir(vfs, path) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_mkdir(vfs, path);
+    --cpu->SyscallNoSuspend;
+    return status == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
 // ====== sys_rmdir ======
@@ -383,7 +400,10 @@ static BOOT_U64 sys_rmdir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 path
     char path[KERNEL_VFS_PATH_CAPACITY] = {0};
     BOOT_U64 err = copy_user_path_private(cpu, path_ptr, path_len, path);
     if (err) return err;
-    return kernel_vfs_rmdir(vfs, path) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_rmdir(vfs, path);
+    --cpu->SyscallNoSuspend;
+    return status == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
 // ====== sys_rename ======
@@ -410,7 +430,10 @@ static BOOT_U64 sys_rename(X86_PROCESS_CPU *cpu, BOOT_U64 args_ptr)
     if (err) return err;
     err = copy_user_path_private(cpu, args.NewPtr, args.NewLen, new_path);
     if (err) return err;
-    return kernel_vfs_rename(vfs, old_path, new_path) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_rename(vfs, old_path, new_path);
+    --cpu->SyscallNoSuspend;
+    return status == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
 }
 
 // ====== sys_spawn ======
@@ -538,7 +561,9 @@ static BOOT_U64 sys_list_dir(X86_PROCESS_CPU *cpu, BOOT_U64 path_ptr, BOOT_U64 p
     uint32_t total = 0U;
     for (uint32_t idx = 0U; idx < 256U; ++idx) {
         KERNEL_VFS_STAT st = {0};
+        ++cpu->SyscallNoSuspend;
         int r = kernel_vfs_readdir(vfs, path, idx, &st);
+        --cpu->SyscallNoSuspend;
         if (r == KERNEL_STORAGE_ERR_NOT_FOUND)
             break;
         if (r != KERNEL_STORAGE_OK)
@@ -575,7 +600,19 @@ static BOOT_U64 sys_sync(X86_PROCESS_CPU *cpu)
     KERNEL_VFS *vfs = kernel_vfs();
     if (!vfs || !cpu->Pid) return RESULT_UNKNOWN;
     if (!syscall_has_cap_private(cpu, KERNEL_BUDGET_FLAG_FS_WRITE)) return RESULT_QUOTA;
-    return kernel_vfs_sync(vfs) == KERNEL_STORAGE_OK ? 0ULL : RESULT_UNKNOWN;
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_sync(vfs);
+    --cpu->SyscallNoSuspend;
+    if (status != KERNEL_STORAGE_OK) {
+        kernel_text("SYS_SYNC_ERROR: pid ");
+        kernel_number(cpu->Pid);
+        kernel_text(" status ");
+        kernel_number((BOOT_U64)(int64_t)status);
+        kernel_text("\n");
+        return RESULT_UNKNOWN;
+    }
+
+    return 0ULL;
 }
 
 // ====== sys_console_read ======
@@ -1027,7 +1064,10 @@ static BOOT_U64 sys_stat(
         return err;
     }
     KERNEL_VFS_STAT st = {0};
-    if (kernel_vfs_stat(vfs, path, &st) != KERNEL_STORAGE_OK) {
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_stat(vfs, path, &st);
+    --cpu->SyscallNoSuspend;
+    if (status != KERNEL_STORAGE_OK) {
         return RESULT_UNKNOWN;
     }
     X86_STAT out = {0};
@@ -1052,7 +1092,10 @@ static BOOT_U64 sys_lseek(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 offset_raw
         return RESULT_UNKNOWN;
     }
     uint64_t pos = 0ULL;
-    if (kernel_vfs_lseek(vfs, owner, (uint32_t)fd, (int64_t)offset_raw, (uint32_t)whence, &pos) != KERNEL_STORAGE_OK) {
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_lseek(vfs, owner, (uint32_t)fd, (int64_t)offset_raw, (uint32_t)whence, &pos);
+    --cpu->SyscallNoSuspend;
+    if (status != KERNEL_STORAGE_OK) {
         return RESULT_UNKNOWN;
     }
     return (BOOT_U64)pos;
@@ -1081,9 +1124,14 @@ static BOOT_U64 sys_fstat(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 stat_ptr) 
     } else {
         KERNEL_VFS *vfs = kernel_vfs();
         KERNEL_VFS_STAT st = {0};
-        if (!vfs
-            || kernel_vfs_fstat(vfs, owner, (uint32_t)fd, &st) != KERNEL_STORAGE_OK
-        ) {
+        if (!vfs) {
+            return RESULT_UNKNOWN;
+        }
+
+        ++cpu->SyscallNoSuspend;
+        int status = kernel_vfs_fstat(vfs, owner, (uint32_t)fd, &st);
+        --cpu->SyscallNoSuspend;
+        if (status != KERNEL_STORAGE_OK) {
             return RESULT_UNKNOWN;
         }
         out.Size = st.Size;
@@ -1118,7 +1166,9 @@ static BOOT_U64 sys_dup(X86_PROCESS_CPU *cpu, BOOT_U64 old_fd, BOOT_U64 target_f
         }
     }
     uint32_t new_fd = 0U;
+    ++cpu->SyscallNoSuspend;
     int rc = kernel_vfs_dup(vfs, owner, (uint32_t)old_fd, max_open, &new_fd);
+    --cpu->SyscallNoSuspend;
     if (rc == KERNEL_STORAGE_ERR_NOMEM) {
         return RESULT_QUOTA;
     }
@@ -1156,9 +1206,14 @@ static BOOT_U64 sys_fcntl(X86_PROCESS_CPU *cpu, BOOT_U64 fd, BOOT_U64 cmd, BOOT_
     }
     KERNEL_VFS *vfs = kernel_vfs();
     uint32_t res = 0U;
-    if (!vfs
-        || kernel_vfs_fcntl(vfs, owner, (uint32_t)fd, (uint32_t)cmd, (uint32_t)arg, &res) != KERNEL_STORAGE_OK
-    ) {
+    if (!vfs) {
+        return RESULT_UNKNOWN;
+    }
+
+    ++cpu->SyscallNoSuspend;
+    int status = kernel_vfs_fcntl(vfs, owner, (uint32_t)fd, (uint32_t)cmd, (uint32_t)arg, &res);
+    --cpu->SyscallNoSuspend;
+    if (status != KERNEL_STORAGE_OK) {
         return RESULT_UNKNOWN;
     }
     return (BOOT_U64)res;

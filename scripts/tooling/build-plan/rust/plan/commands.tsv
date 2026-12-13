@@ -228,6 +228,7 @@ ordinary	c	kernel/drivers/input/ps2/controller/discovery.c
 ordinary	c	kernel/drivers/input/ps2/mouse/protocol.c
 ordinary	c	arch/x86/kernel/drivers/input/ps2/runtime/route.c
 ordinary	c	arch/x86/kernel/drivers/input/ps2/runtime/interrupt.c
+ordinary	c	arch/x86/kernel/startup/services.c
 ordinary	c	arch/x86/kernel/drivers/input/ps2/runtime/session.c
 ordinary	c	arch/x86/kernel/drivers/input/ps2/runtime/task.c
 ordinary	c	kernel/console/line/line.c

@@ -524,8 +524,16 @@ int x86_console_finish(X86_PS2_SESSION *session)
 {
     X86_CONSOLE *self = console_private(session);
 #ifdef KERNEL_PS2_MOUSE
-    if (!session || !session->Mouse.Done || session->Mouse.Token.Id || session->Mouse.RouteOwned ||
-        session->Mouse.Decoder.State || session->Mouse.Buttons) return 0;
+    if (!session ||
+        (session->HasPs2 &&
+            (!session->Mouse.Done ||
+            session->Mouse.Token.Id ||
+            session->Mouse.RouteOwned ||
+            session->Mouse.Decoder.State ||
+            session->Mouse.Buttons))
+    ) {
+        return 0;
+    }
 #endif
     if (!self || !self->Source || session != self->Source || session->Active || !session->Quiet ||
         !session->WorkerDone || !session->ConsumerDone || !session->ShellDone || session->Error || session->Losses)

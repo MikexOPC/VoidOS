@@ -849,8 +849,10 @@ int kernel_vfs_read_file(
 int kernel_vfs_sync(KERNEL_VFS *vfs)
 {
     VFS_ACCESS access;
-    if (!enter_private(vfs, &access))
+    if (!enter_private(vfs, &access)) {
+        kernel_log(2, "VFS_SYNC_ACQUIRE_FAILED");
         return KERNEL_STORAGE_ERR_ARG;
+    }
 
     int first_error = KERNEL_STORAGE_OK;
 
@@ -860,10 +862,16 @@ int kernel_vfs_sync(KERNEL_VFS *vfs)
         }
 
         int status = kernel_block_cache_flush(vfs->Mounts[i].Cache);
-        if (status != KERNEL_STORAGE_OK &&
-            first_error == KERNEL_STORAGE_OK
-        ) {
-            first_error = status;
+        if (status != KERNEL_STORAGE_OK) {
+            kernel_text("VFS_SYNC_ERROR: mount ");
+            kernel_number(i);
+            kernel_text(" status ");
+            kernel_number((uint64_t)(int64_t)status);
+            kernel_text("\n");
+
+            if (first_error == KERNEL_STORAGE_OK) {
+                first_error = status;
+            }
         }
     }
 

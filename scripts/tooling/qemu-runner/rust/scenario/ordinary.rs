@@ -1,7 +1,7 @@
 use crate::evidence::results::{Value, object};
 use crate::evidence::trace;
 use crate::evidence::serial::SerialLog;
-use crate::vm::machine::{Limits, Paths, Plan, Vm};
+use crate::vm::machine::{Limits, Paths, Plan, Vm, VBLK_TOTAL_SECTORS};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -122,7 +122,7 @@ fn ordinary_boot(vm: &mut Vm, plan: &Plan) -> Result<Value, String> {
         return Err("Hardware entropy, CSPRNG, stack canary, KPTI, or W^X/guard audit failed".to_string());
     }
     if !log.before("KERNEL_VIRTIO_BLK_READY", SHELL_READY) ||
-        log.number("KERNEL_VIRTIO_BLK_SECTORS", 0)? != 2048 {
+        log.number("KERNEL_VIRTIO_BLK_SECTORS", 0)? != VBLK_TOTAL_SECTORS as u64 {
         return Err("VirtIO-blk block device did not start".to_string());
     }
     if !log.before("KERNEL_AHCI_READY", SHELL_READY) ||
@@ -273,12 +273,15 @@ fn ap_dispatchers(vm: &mut Vm, cpus: u32) -> Result<Value, String> {
         let address = base.checked_add(stride * u64::from(cpu)).ok_or("AP storage overflow")?;
         let words = read_memory(vm,address,(stride / 8) as usize)?;
         let completed = words[74] >> 32;
-        let expected_cpu = log.numbers("SHELL_AP_CPU").iter().filter(|owner| **owner == u64::from(cpu)).count() as u64;
+        let expected_cpu = log.numbers("SHELL_AP_CPU").into_iter()
+            .chain(log.numbers("SHELL_PROC_AP_CPU"))
+            .filter(|owner| **owner == u64::from(cpu))
+            .count() as u64;
         let count_ok = if has_batch { completed >= expected_cpu } else { completed == expected_cpu };
         let expected_owner_word = (u64::from(u32::MAX) << 32) | 1;
         if words[78] != 0 || words[80] != expected_owner_word || words[81] != 0 ||
             words[82] != address || words[83] == 0 || words[85] != 1 || !count_ok {
-            return Err(format!("AP {cpu} lost its permanent dispatcher or job ownership"));
+            return Err(format!("AP {cpu} lost its permanent dispatcher or job ownership: completed {completed}, expected {expected_cpu}"));
         }
         total_completed += completed;
         minimum_idle = minimum_idle.min(words[84]);
@@ -461,6 +464,24 @@ pub fn check_desktop_output(serial: &[u8], recovery: bool) -> Result<(), String>
     Ok(())
 }
 
+// ====== proc_round ======
+
+fn proc_round(vm: &mut Vm, plan: &Plan, round: usize) -> Result<(), String> {
+    shell_type(vm, "proc")?;
+    let proc_log = vm.wait("SHELL_PROC_OK", round + 1, Some("OK"))?;
+    let expected_ap_cpu = if plan.smp > 1 { 1 } else { 0 };
+    if proc_log.number("SHELL_PROC_SPAWNED", round)? != 5
+        || proc_log.number("SHELL_PROC_PEAK_ACTIVE", round)? != 6
+        || proc_log.number("SHELL_PROC_IPC_OK", round)? != 4
+        || proc_log.number("SHELL_PROC_FAULT_VECTOR", round)? != 6
+        || proc_log.number("SHELL_PROC_REAPED", round)? != 5
+        || proc_log.number("SHELL_PROC_AP_CPU", round)? != expected_ap_cpu
+    {
+        return Err("Unexpected multi-process IPC/fault counts".to_string());
+    }
+    Ok(())
+}
+
 // ====== shell_boot ======
 
 fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
@@ -493,18 +514,10 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
         shell_type(vm, "bridge status")?;
         vm.wait(marker, count, None)?;
     }
+    let proc_rounds = if enabled && !fault { 5usize } else { 0 };
     if enabled && !fault {
-        shell_type(vm, "proc")?;
-        let proc_log = vm.wait("SHELL_PROC_OK", 1, Some("OK"))?;
-        let expected_ap_cpu = if plan.smp > 1 { 1 } else { 0 };
-        if proc_log.number("SHELL_PROC_SPAWNED", 0)? != 5
-            || proc_log.number("SHELL_PROC_PEAK_ACTIVE", 0)? != 6
-            || proc_log.number("SHELL_PROC_IPC_OK", 0)? != 4
-            || proc_log.number("SHELL_PROC_FAULT_VECTOR", 0)? != 6
-            || proc_log.number("SHELL_PROC_REAPED", 0)? != 5
-            || proc_log.number("SHELL_PROC_AP_CPU", 0)? != expected_ap_cpu
-        {
-            return Err("Unexpected multi-process IPC/fault counts".to_string());
+        for round in 0..proc_rounds {
+            proc_round(vm, plan, round)?;
         }
         shell_type(vm, "bridge status")?;
         vm.wait(marker, 3, None)?;
@@ -564,7 +577,7 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
     shell_type(vm, "status")?;
     shell_type(vm, "exit")?;
     let log = vm.wait("KERNEL_READY", 1, Some("OK"))?;
-    let proc_cmds = if enabled && !fault { 7 } else { 0 };
+    let proc_cmds = if enabled && !fault { 6 + proc_rounds as u64 } else { 0 };
     if !log.failures().is_empty() || log.number("SHELL_COMMAND_COUNT", 0)? != 4 + proc_cmds + jobs ||
         !log.text.contains("SHELL_STATUS: BSP PS2, kernel tasks") ||
         !log.before("SHELL_EXIT_REQUEST", "KERNEL_PS2_INPUT_CLEANUP_OK") ||
@@ -576,7 +589,7 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
         return Err("Missing collected stacks, mouse or console cleanup".to_string());
     }
     let sums: Vec<u64> = expected_counts.iter().map(|count| count * (count + 1) / 2).collect();
-    let proc_ap_jobs = if enabled && !fault && remote { 1 } else { 0 };
+    let proc_ap_jobs = if remote { proc_rounds as u64 } else { 0 };
     if remote && (log.numbers("SHELL_AP_CPU") != expected_cpus ||
         log.numbers("SHELL_AP_COUNT") != expected_counts ||
         log.numbers("SHELL_AP_SUM") != sums || log.number("KERNEL_AP_TASK_JOBS", 0)? != jobs + proc_ap_jobs ||
@@ -585,11 +598,13 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
     }
     let trace_bytes = vm.trace_bytes()?;
     let expected = if enabled {
-        vec![
+        let mut faults = vec![
             ("06".to_string(), "0000".to_string()),
             ("0d".to_string(), "0000".to_string()),
-            ("06".to_string(), "0000".to_string()),
-        ]
+        ];
+        faults.extend((0..if fault { 1 } else { proc_rounds })
+            .map(|_| ("06".to_string(), "0000".to_string())));
+        faults
     } else if fault {
         vec![("06".to_string(), "0000".to_string())]
     } else {
@@ -615,16 +630,46 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
 
 // ====== no_ps2_boot ======
 
-// Machine without a PS/2 controller: no shell, the process still ran and the BSP stays idle
-// with interrupts enabled instead of stopping.
 fn no_ps2_boot(vm: &mut Vm, plan: &Plan) -> Result<Value, String> {
-    let log = vm.wait("KERNEL_DISPATCHER_READY", 1, Some("OK"))?;
+    let ready = vm.wait("KERNEL_USB_INPUT_READY", 1, Some("OK"))?;
+    if !ready.has("KERNEL_XHCI_HID_KEYBOARD") ||
+        !ready.before("KERNEL_LIFECYCLE_BOOT_OK", "KERNEL_USB_INPUT_READY") {
+        return Err("USB keyboard or service startup missing".to_string());
+    }
+
+    vm.wait("SHELL_TASK2_READY", 1, Some("INFO"))?;
     let enabled = expected_protection(plan.cpu) & (SMEP | SMAP) == SMEP | SMAP;
+
+    for command in ["bridge status", "exit"] {
+        for key in command.chars() {
+            let key = if key == ' ' { "spc".to_string() } else { key.to_string() };
+            vm.command(&format!("sendkey {key} 80"));
+            std::thread::sleep(Duration::from_millis(250));
+        }
+
+        vm.command("sendkey ret 80");
+        if command == "bridge status" {
+            let marker = if enabled { "SHELL_BRIDGE_STATUS_OK" } else { "SHELL_BRIDGE_UNAVAILABLE" };
+            vm.wait(marker, 1, None)?;
+        }
+    }
+
+    vm.wait("KERNEL_READY", 1, Some("OK"))?;
+    let log = vm.wait("KERNEL_DISPATCHER_READY", 1, Some("OK"))?;
     if !log.failures().is_empty() || log.terminal() {
         return Err(format!("Unexpected kernel failure {:?}", log.failures()));
     }
-    if !log.before("KERNEL_PS2_INPUT_ABSENT", "KERNEL_READY") || log.has(SHELL_READY) {
-        return Err("The image did not report the missing PS/2 controller".to_string());
+    if !log.before("KERNEL_PS2_INPUT_ABSENT", "KERNEL_READY") ||
+        log.has(SHELL_READY) ||
+        !log.before("SHELL_EXIT_REQUEST", "KERNEL_LIFECYCLE_SHUTDOWN_OK") ||
+        !log.before("KERNEL_LIFECYCLE_SHUTDOWN_OK", "KERNEL_READY") ||
+        log.number("KERNEL_XHCI_STATS_KEYS", 0)? < 18 ||
+        log.number("SHELL_COMMAND_COUNT", 0)? != 2 ||
+        log.number("PS2_BYTES", 0)? != 0 ||
+        !log.has("KERNEL_INPUT_TASKS_COLLECTED") ||
+        !log.has("KERNEL_SCHEDULER_CLEANUP_OK") ||
+        log.has("KERNEL_PS2_MOUSE_CLEANUP_OK") {
+        return Err("USB-only input or session cleanup failed".to_string());
     }
     if enabled && !log.before("KERNEL_PROCESS_OK", "KERNEL_READY") {
         return Err("The first process did not run".to_string());
@@ -639,7 +684,7 @@ fn no_ps2_boot(vm: &mut Vm, plan: &Plan) -> Result<Value, String> {
         return Err("Hardware entropy, CSPRNG, stack canary, KPTI, or W^X/guard audit failed without PS/2".to_string());
     }
     if !log.before("KERNEL_VIRTIO_BLK_READY", "KERNEL_READY") ||
-        log.number("KERNEL_VIRTIO_BLK_SECTORS", 0)? != 2048 {
+        log.number("KERNEL_VIRTIO_BLK_SECTORS", 0)? != VBLK_TOTAL_SECTORS as u64 {
         return Err("VirtIO-blk block device did not start without PS/2".to_string());
     }
     if !log.before("KERNEL_AHCI_READY", "KERNEL_READY") ||
@@ -689,6 +734,7 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
     let preemptive = log.has("KERNEL_AP_PREEMPT_READY");
     let migrating = log.has("KERNEL_AP_MIGRATION_READY");
     let mut rounds = 0usize;
+    let mut proc_rounds = 0usize;
     while Instant::now() < deadline {
         shell_type(vm, "bridge status")?;
         rounds += 1;
@@ -712,19 +758,22 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
                 return Err(format!("Invalid AP job after {rounds} rounds"));
             }
         }
+        proc_round(vm, plan, proc_rounds)?;
+        proc_rounds += 1;
         std::thread::sleep(SOAK_PAUSE);
     }
     shell_type(vm, "exit")?;
     let log = vm.wait("KERNEL_READY", 1, Some("OK"))?;
     let commands = log.number("SHELL_COMMAND_COUNT", 0)?;
-    if !log.failures().is_empty() || commands != rounds as u64 * if plan.smp > 1 { 2 } else { 1 } + 1 ||
-        (plan.smp > 1 && log.number("KERNEL_AP_TASK_JOBS",0)? != rounds as u64) ||
+    if !log.failures().is_empty() || commands != rounds as u64 * (if plan.smp > 1 { 2 } else { 1 }) + proc_rounds as u64 + 1 ||
+        (plan.smp > 1 && log.number("KERNEL_AP_TASK_JOBS",0)? != (rounds + proc_rounds) as u64) ||
         !log.before("SHELL_EXIT_REQUEST", "KERNEL_PS2_INPUT_CLEANUP_OK") ||
         !log.before("KERNEL_PS2_INPUT_CLEANUP_OK", "KERNEL_READY") || log.has("KERNEL_IDLE") {
         return Err(format!("The long session did not close cleanly: {commands} commands, {rounds} rounds"));
     }
     let bytes = vm.trace_bytes()?;
-    let expected = vec![("06".to_string(), "0000".to_string()), ("0d".to_string(), "0000".to_string())];
+    let mut expected = vec![("06".to_string(), "0000".to_string()), ("0d".to_string(), "0000".to_string())];
+    expected.extend((0..proc_rounds).map(|_| ("06".to_string(), "0000".to_string())));
     if trace::user_faults(&bytes) != expected || trace::triple_fault(&bytes) {
         return Err("Unexpected fault during the long session".to_string());
     }
@@ -753,6 +802,7 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
         ("Minutes", Value::Number(u64::from(minutes))),
         ("IdleMinutes", Value::Number(u64::from(minutes))),
         ("Rounds", Value::Number(rounds as u64)),
+        ("ProcessRounds", Value::Number(proc_rounds as u64)),
         ("Preemption", preemption),
         ("Dispatcher", dispatcher),
         ("IrqOwnership", ownership),

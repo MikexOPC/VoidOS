@@ -1,5 +1,71 @@
 # Validazione del consolidamento
 
+## Separazione startup x86 (13 dicembre 2026)
+
+- Build Meson ordinary completata, loader UEFI precompilato. Kernel ELF
+  SHA-256 DC1C4D74346A4EE8CC4DB896EAE2C7389734CAD2AC93B9AC5D26C5FBC6E2D5F7.
+- Host: 71/71 target eseguiti direttamente con gli argomenti e l'ambiente
+  Meson. Runner 25/25 unitari, 8/8 con VM simulata. xHCI host ripetuto
+  con errore di scrittura, timeout HCH, disabilitazione e rilettura IMAN.
+- Regressione riprodotta sulla baseline: task input senza PS/2 accede
+  alla coda PS/2 non aperta e riserva un task mouse senza controller.
+  Rimossi l'accesso alla coda e la riserva, e condizionato il controllo
+  mouse in chiusura alla presenza del controller.
+- Traccia QEMU del secondo difetto: IRQ 46h consegnato dopo shutdown,
+  BSP fermo con codice 4b495251554e0004. xHCI verifica halt e disabilita
+  le sorgenti, conferma MSI/MSI-X e mantiene la sottoscrizione durante
+  drenaggio. Finestra software di quiete di 2 ms, timeout 200 ms.
+- QEMU 4 vCPU USB-only: 10/10 boot. Tastiera xHCI, bridge status,
+  exit, cleanup dei task, registry IRQ, idle e budget pagine verificati.
+  Non iniettato direttamente un guasto PCI durante il boot.
+- Riferimenti: xHCI 1.2, sezioni 5.4.1, 5.4.2, 5.5.2.1; PCIe Base 4.0,
+  sezioni 7.7.1.2 e 7.7.2.2. La finestra di quiete e una scelta
+  software verificata su QEMU, non una garanzia di latenza PCIe fisica.
+- Campagna ordinaria iniziale 3/10, interrotta da SHELL_PROC_FAILED
+  al quarto boot. Causa non determinata: il comando aveva completato
+  una sola stampa client IPC. Nessun panic registrato.
+- Con diagnostica aggiuntiva, kernel SHA-256
+  1C3DC1A1B0FCA6B66147AC18F5C6AB5661D4624BE94E1861A40592435FF74148:
+  10/10 boot con un proc per sessione, 3/3 e 10/10 boot con cinque
+  proc per sessione (65 esecuzioni), nessuna riproduzione del guasto.
+- Il percorso di errore rifiuta il reap se non ha acquisito il risultato
+  dell'AP. Aggiunta diagnostica del cleanup e prova proc a ogni round
+  dello stress. La nuova immagine ha SHA-256
+  B39A40045588670D32556F15E78FD06AE779E67E60CFEC70FD28A28B31116455.
+  Test unitari runner 25/25. Prova breve 1+1 minuti, 8 proc,
+  8 bridge, 16 job AP, 0 overruns, pagine libere costanti.
+- Stress interrotto al ciclo 58: entrambi i client terminati
+  normalmente con codice 24 (sync_fs fallita), cleanup corretto.
+  Una seconda campagna con diagnostica VFS si interrompe al ciclo 89
+  per ExitKind 4 (budget) del secondo client. Nessun errore sync
+  registrato in quella campagna.
+- VFS: in syscall, mantenere valida la transazione IoBusy fino al
+  rilascio. Inibire la sospensione del contesto solo durante le
+  singole chiamate VFS, senza disabilitare gli IRQ; il costo I/O
+  resta contabilizzato nel budget. Il worker storage usa il budget
+  ordinario 2000 ms (prima 500 ms). Gli errori di flush restano
+  propagati e diagnosticati per mount. La causa del primo errore
+  sync resta da confermare con la nuova campagna.
+- Kernel SHA-256 FA22008108FA14B359BB2ECF485363CF871175DCB7D3BAA34662285F032DD134.
+  Host finali 71/71 target, runner 25/25 unitari e 8/8 con VM
+  simulata. Boot ordinario 1/1 con cinque proc prima della campagna
+  finale sullo stesso ELF e loader UEFI precompilato:
+  10/10 ordinary-shell, cinque proc per boot; 1/1 ordinary-no-ui;
+  3/3 ordinary-no-ps2 con tastiera USB.
+- Stress 30 minuti attivi + 30 minuti idle: 1/1, 220 proc (1100
+  processi creati e recuperati, 880 scambi IPC riusciti), 220 bridge,
+  440 job AP completati, 74 migrazioni, 0 overruns. Budget pagine
+  libero costante 11491 in idle, 233600 cicli idle, 218523 tick timer.
+  23112 byte PS/2 generati e ricevuti, picco FIFO 5.
+- Evidenze QEMU: 18f0ccb58f3bf428-28c0 (stress),
+  18f0d002d8055a78-3a7c (10 boot), 18f0d04e03fef7b0-5d20
+  (senza GUI), 18f0d0549c5b6fec-7dbc (USB-only).
+- Nessuna riproduzione dei due errori IPC/storage sulla nuova
+  immagine. Il codice di errore originario del dispositivo nel caso
+  sync non fu registrato; la causalita specifica non e dimostrata.
+  Hardware fisico, perdita di alimentazione e verifica della CI remota
+  non eseguiti.
+
 Versione completa precedente in `docs/status.md`, `docs/review/verified-state.md`, `docs/review/status-2026-10-22.md`, `docs/handoff/codex-status.md`, `docs/handoff/k4-remaining.md`, `docs/design/k1-higher-half.md`, `docs/design/project-direction.md` e `docs/design/k6-design.md` (build), al commit `efecb8b`.
 
 La validazione di chiusura dell'immagine unica è aperta. I conteggi
