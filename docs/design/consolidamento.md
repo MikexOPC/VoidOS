@@ -12,7 +12,8 @@
 4. **Parziale.** 4.1 fatta: regia estratta dal driver PS/2 nel backend
    x86, percorso USB-only corretto, 10 boot ordinari, fallback senza
    GUI e stress 30+30 minuti superati. 4.2 fatta, coordinamento comune
-   e backend x86 verificati. Restano 4.3-4.8.
+   e backend x86 verificati. 4.3 fatta, ciclo di vita
+   nel Manager. Restano 4.4-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -39,12 +40,27 @@ in prestito ambiente, clock e directory fino al termine della sessione.
 Il contratto in `kernel/startup/services.h` lega il backend al kernel
 in fase di link. Il boot iniziale usa ancora `kernel/startup/startup.h`.
 
-Il codice comune registra i nodi, verifica il sigillo di sola lettura
-e avvia il Manager. Integrity controlla heap, VFS e rete insieme
+Il codice comune passa al Manager nodi, canary, clock e funzione
+di protezione. Integrity controlla heap, VFS e rete insieme
 ai controlli SMP e Bridge del backend. Il polling serve Bridge e USB
 prima della rete e di Integrity. Lo scheduler prepara lo stop input,
 sincronizza il VFS, drena gli IRQ, arresta il Manager e libera i task.
 Un errore di sync resta visibile anche se lo shutdown riesce.
+
+### Task 4.3 - ciclo di vita dei servizi
+
+Il BSP chiama `lifecycle_boot` una volta. Il Manager registra i nodi,
+costruisce il piano, protegge la pagina e avvia i servizi in ordine.
+Se la protezione fallisce, il piano resta bloccato e inutilizzabile.
+Durante avvio e arresto le callback non possono aprire una seconda
+transizione. Ripetere lo start a regime o lo stop a chiusura conclusa
+non ripete le callback. Dopo lo stop non si riavvia il piano.
+
+Se un nodo essenziale fallisce o il suo padre non parte, il Manager
+arresta i nodi avviati in ordine inverso. Un errore di stop prevale
+sull'errore iniziale e resta consultabile. La fase ha un solo scrittore.
+La protezione dalle chiamate annidate non sincronizza CPU concorrenti.
+Il limite di 32 nodi resta legato alla pagina protetta del piano.
 
 ### Alternative iniziali
 

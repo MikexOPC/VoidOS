@@ -1,19 +1,19 @@
 # Stato di VoidOS
 
-## Aggiornamento del 13 dicembre 2026 - task 4.2
+## Aggiornamento del 13 dicembre 2026 - task 4.3
 
-Il codice comune coordina avvio, polling e arresto dei servizi.
+Il Manager gestisce il piano, avvio, rollback e arresto dei servizi.
 x86 fornisce dispositivi, clock, protezione delle pagine e contesto.
 Il montaggio non sovrascrive piu il settore 1 o VERIFY.TXT per prova.
 Una root VirtIO non montabile ferma ancora il boot.
 
 Immagine ordinary su QEMU/OVMF con 4 vCPU, 3/3 boot ordinari, 1/1
-senza GUI e 3/3 USB-only. Test host 71/71. Lo stress di 30+30 minuti
+senza GUI e 1/1 USB-only. Test host 74/74. Lo stress di 30+30 minuti
 riguarda la 4.1. Vedi [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, attese di I/O
 contabilizzate nel budget di esecuzione, limite noto D-008 sui file
 grandi (syscall e xHCI toccati, divisione rinviata alla task 6).
-Il prossimo passo e 4.3, centralizzazione del ciclo di vita nel Manager.
+Il prossimo passo e 4.4, registrazione dei servizi dai sottosistemi.
 
 ## Immagine di produzione (3 dicembre 2026)
 

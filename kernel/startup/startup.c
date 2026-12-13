@@ -94,30 +94,31 @@ static uint64_t startup_clock_private(void *ctx) {
 int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
     const LIFECYCLE_NODE_DESC *nodes, uint32_t count) {
     uint64_t canary = 0ULL;
-    if (!nodes ||
-        !count ||
-        lifecycle_init(handoff) != LIFECYCLE_OK ||
-        !kernel_random_u64(&canary) ||
-        !canary ||
-        lifecycle_set_canary(canary) != LIFECYCLE_OK
-    ) {
+    if (!kernel_random_u64(&canary)) {
         return 0;
     }
 
-    for (uint32_t i = 0U; i < count; ++i) {
-        if (lifecycle_register(&nodes[i]) != LIFECYCLE_OK) {
-            return 0;
+    const LIFECYCLE_BOOT boot = {
+        .Handoff = handoff,
+        .Nodes = nodes,
+        .Count = count,
+        .Canary = canary,
+        .Protect = startup_arch_protect_ro,
+        .Clock = startup_clock_private,
+        .ClockContext = NULL
+    };
+    int result = lifecycle_boot(&boot);
+    if (result != LIFECYCLE_OK) {
+        if (result == LIFECYCLE_ERR_STOP_FAILED) {
+            kernel_log(3, "KERNEL_LIFECYCLE_ROLLBACK_FAILED");
         }
-    }
-
-    lifecycle_set_protect_ro(startup_arch_protect_ro);
-    if (lifecycle_seal() != LIFECYCLE_OK ||
-        !lifecycle_is_ro_protected() ||
-        lifecycle_run_startup(startup_clock_private, NULL) != LIFECYCLE_OK
-    ) {
         return 0;
     }
-    return kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK");
+    if (!kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK")) {
+        (void)kernel_services_shutdown(kernel_services_sync());
+        return 0;
+    }
+    return 1;
 }
 
 // ====== kernel_services_poll ======

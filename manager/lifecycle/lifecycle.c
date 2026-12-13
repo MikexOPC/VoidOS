@@ -62,10 +62,20 @@ typedef union {
 
 _Static_assert(sizeof(LIFECYCLE_POLICY_STORE) <= 4096, "LIFECYCLE_POLICY_STORE must fit in one 4 KiB RO page");
 
+typedef enum {
+    LC_CONFIGURING,
+    LC_SEALING,
+    LC_SEAL_FAILED,
+    LC_READY,
+    LC_STARTING,
+    LC_RUNNING,
+    LC_STOPPING,
+    LC_STOP_FAILED,
+    LC_STOPPED
+} LIFECYCLE_PHASE;
+
 typedef struct {
-    int                     StartupDone;
-    int                     ShutdownDone;
-    int                     ShutdownFailed;
+    LIFECYCLE_PHASE         Phase;
     uint32_t                RoProtected;
     uint32_t                TotalStartMs;
     uint32_t                TotalStopMs;
@@ -282,6 +292,11 @@ int lifecycle_seal(void)
         return LIFECYCLE_ERR_CORRUPT;
     }
     if (g_lifecycle_policy.Sealed) {
+        if (g_lifecycle_rt.Phase == LC_SEALING ||
+            g_lifecycle_rt.Phase == LC_SEAL_FAILED
+        ) {
+            return LIFECYCLE_ERR_INVALID;
+        }
         return LIFECYCLE_OK;
     }
     if (g_lifecycle_policy.NodeCount == 0U) {
@@ -322,99 +337,27 @@ int lifecycle_seal(void)
     }
 
     g_lifecycle_policy.PlannedCount = s_count;
+    g_lifecycle_rt.Phase = LC_SEALING;
     g_lifecycle_policy.Sealed = 1;
     if (g_lifecycle_protect_ro) {
         if (!g_lifecycle_protect_ro(&g_lifecycle_policy_page, sizeof(g_lifecycle_policy_page))) {
+            g_lifecycle_rt.Phase = LC_SEAL_FAILED;
             return LIFECYCLE_ERR_INVALID;
         }
         g_lifecycle_rt.RoProtected = 1U;
     }
+    g_lifecycle_rt.Phase = LC_READY;
     return LIFECYCLE_OK;
 }
 
-// ====== lifecycle_run_startup ======
+// ====== stop_started_private ======
 
-int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
-{
+static int stop_started_private(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
     if (!store_intact_private()) {
         return LIFECYCLE_ERR_CORRUPT;
     }
-    if (!g_lifecycle_policy.Sealed) {
-        return LIFECYCLE_ERR_NOT_SEALED;
-    }
-    if (g_lifecycle_rt.ShutdownFailed) {
-        return LIFECYCLE_ERR_STOP_FAILED;
-    }
 
-    if (g_lifecycle_rt.ShutdownDone) {
-        return LIFECYCLE_ERR_INVALID;
-    }
-
-    if (g_lifecycle_rt.StartupDone) {
-        return LIFECYCLE_OK;
-    }
-
-    uint64_t total_t0 = read_clock_private(clock_ms, clock_ctx);
-    for (uint32_t step = 0; step < g_lifecycle_policy.PlannedCount; ++step) {
-        uint32_t idx = g_lifecycle_policy.StartupOrder[step];
-        const LIFECYCLE_POLICY_NODE *pn = &g_lifecycle_policy.Nodes[idx];
-        LIFECYCLE_RUNTIME_NODE *rn = &g_lifecycle_rt.Nodes[idx];
-        if (pn->Spec.ParentId != LIFECYCLE_PARENT_NONE) {
-            int parent_started = 0;
-            for (uint32_t p = 0; p < g_lifecycle_policy.NodeCount; ++p) {
-                if (g_lifecycle_policy.Nodes[p].Spec.Id == pn->Spec.ParentId) {
-                    parent_started = (g_lifecycle_rt.Nodes[p].State == LIFECYCLE_STATE_STARTED);
-                    break;
-                }
-            }
-            if (!parent_started) {
-                rn->State = LIFECYCLE_STATE_SKIPPED;
-                continue;
-            }
-        }
-        uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
-        int ok = pn->StartFn ? pn->StartFn(pn->Context) : 1;
-        uint64_t t1 = read_clock_private(clock_ms, clock_ctx);
-        rn->StartMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
-
-        if (!ok) {
-            rn->State = LIFECYCLE_STATE_FAILED;
-            if ((pn->Spec.Flags & LIFECYCLE_FLAG_ESSENTIAL) != 0U) {
-                uint64_t total_t1 = read_clock_private(clock_ms, clock_ctx);
-                g_lifecycle_rt.TotalStartMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
-
-                int result = lifecycle_run_shutdown(clock_ms, clock_ctx);
-                return result == LIFECYCLE_OK ? LIFECYCLE_ERR_START_FAILED : result;
-            }
-        } else {
-            rn->State = LIFECYCLE_STATE_STARTED;
-        }
-    }
-
-    uint64_t total_t1 = read_clock_private(clock_ms, clock_ctx);
-    g_lifecycle_rt.TotalStartMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
-    g_lifecycle_rt.StartupDone = 1;
-    return LIFECYCLE_OK;
-}
-
-// ====== lifecycle_run_shutdown ======
-
-int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
-{
-    if (!store_intact_private()) {
-        return LIFECYCLE_ERR_CORRUPT;
-    }
-    if (!g_lifecycle_policy.Sealed) {
-        return LIFECYCLE_ERR_NOT_SEALED;
-    }
-    if (g_lifecycle_rt.ShutdownFailed) {
-        return LIFECYCLE_ERR_STOP_FAILED;
-    }
-
-    if (g_lifecycle_rt.ShutdownDone) {
-        return LIFECYCLE_OK;
-    }
-
+    g_lifecycle_rt.Phase = LC_STOPPING;
     int any_stop_failed = 0;
     uint64_t total_t0 = read_clock_private(clock_ms, clock_ctx);
     for (uint32_t step = 0; step < g_lifecycle_policy.PlannedCount; ++step) {
@@ -439,12 +382,142 @@ int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx)
     uint64_t total_t1 = read_clock_private(clock_ms, clock_ctx);
     g_lifecycle_rt.TotalStopMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
     if (any_stop_failed) {
-        g_lifecycle_rt.ShutdownFailed = 1;
+        g_lifecycle_rt.Phase = LC_STOP_FAILED;
         return LIFECYCLE_ERR_STOP_FAILED;
     }
 
-    g_lifecycle_rt.ShutdownDone = 1;
+    g_lifecycle_rt.Phase = LC_STOPPED;
     return LIFECYCLE_OK;
+}
+
+// ====== rollback_private ======
+
+static int rollback_private(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx, uint64_t start) {
+    uint64_t end = read_clock_private(clock_ms, clock_ctx);
+    g_lifecycle_rt.TotalStartMs = end >= start ? (uint32_t)(end - start) : 0U;
+
+    int result = stop_started_private(clock_ms, clock_ctx);
+    return result == LIFECYCLE_OK ? LIFECYCLE_ERR_START_FAILED : result;
+}
+
+// ====== lifecycle_run_startup ======
+
+int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
+    if (!store_intact_private()) {
+        return LIFECYCLE_ERR_CORRUPT;
+    }
+    if (!g_lifecycle_policy.Sealed) {
+        return LIFECYCLE_ERR_NOT_SEALED;
+    }
+    if (g_lifecycle_rt.Phase == LC_STOP_FAILED) {
+        return LIFECYCLE_ERR_STOP_FAILED;
+    }
+    if (g_lifecycle_rt.Phase == LC_RUNNING) {
+        return LIFECYCLE_OK;
+    }
+    if (g_lifecycle_rt.Phase != LC_READY) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+
+    g_lifecycle_rt.Phase = LC_STARTING;
+    uint64_t total_t0 = read_clock_private(clock_ms, clock_ctx);
+    for (uint32_t step = 0; step < g_lifecycle_policy.PlannedCount; ++step) {
+        uint32_t idx = g_lifecycle_policy.StartupOrder[step];
+        const LIFECYCLE_POLICY_NODE *pn = &g_lifecycle_policy.Nodes[idx];
+        LIFECYCLE_RUNTIME_NODE *rn = &g_lifecycle_rt.Nodes[idx];
+        if (pn->Spec.ParentId != LIFECYCLE_PARENT_NONE) {
+            int parent_started = 0;
+            for (uint32_t p = 0; p < g_lifecycle_policy.NodeCount; ++p) {
+                if (g_lifecycle_policy.Nodes[p].Spec.Id == pn->Spec.ParentId) {
+                    parent_started = (g_lifecycle_rt.Nodes[p].State == LIFECYCLE_STATE_STARTED);
+                    break;
+                }
+            }
+            if (!parent_started) {
+                rn->State = LIFECYCLE_STATE_SKIPPED;
+                if (pn->Spec.Flags & LIFECYCLE_FLAG_ESSENTIAL) {
+                    return rollback_private(clock_ms, clock_ctx, total_t0);
+                }
+                continue;
+            }
+        }
+        uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
+        int ok = pn->StartFn ? pn->StartFn(pn->Context) : 1;
+        uint64_t t1 = read_clock_private(clock_ms, clock_ctx);
+        rn->StartMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
+
+        if (!ok) {
+            rn->State = LIFECYCLE_STATE_FAILED;
+            if ((pn->Spec.Flags & LIFECYCLE_FLAG_ESSENTIAL) != 0U) {
+                return rollback_private(clock_ms, clock_ctx, total_t0);
+            }
+        } else {
+            rn->State = LIFECYCLE_STATE_STARTED;
+        }
+    }
+
+    uint64_t total_t1 = read_clock_private(clock_ms, clock_ctx);
+    g_lifecycle_rt.TotalStartMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
+    g_lifecycle_rt.Phase = LC_RUNNING;
+    return LIFECYCLE_OK;
+}
+
+// ====== lifecycle_run_shutdown ======
+
+int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
+    if (!store_intact_private()) {
+        return LIFECYCLE_ERR_CORRUPT;
+    }
+    if (!g_lifecycle_policy.Sealed) {
+        return LIFECYCLE_ERR_NOT_SEALED;
+    }
+    if (g_lifecycle_rt.Phase == LC_STOP_FAILED) {
+        return LIFECYCLE_ERR_STOP_FAILED;
+    }
+    if (g_lifecycle_rt.Phase == LC_STOPPED) {
+        return LIFECYCLE_OK;
+    }
+    if (g_lifecycle_rt.Phase != LC_RUNNING) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+    return stop_started_private(clock_ms, clock_ctx);
+}
+
+// ====== lifecycle_boot ======
+
+int lifecycle_boot(const LIFECYCLE_BOOT *boot) {
+    if (!boot ||
+        !boot->Nodes ||
+        !boot->Count ||
+        boot->Count > LIFECYCLE_MAX_NODES ||
+        !boot->Canary ||
+        !boot->Protect
+    ) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+
+    int result = lifecycle_init(boot->Handoff);
+    if (result != LIFECYCLE_OK) {
+        return result;
+    }
+    result = lifecycle_set_canary(boot->Canary);
+    if (result != LIFECYCLE_OK) {
+        return result;
+    }
+
+    for (uint32_t i = 0U; i < boot->Count; ++i) {
+        result = lifecycle_register(&boot->Nodes[i]);
+        if (result != LIFECYCLE_OK) {
+            return result;
+        }
+    }
+
+    lifecycle_set_protect_ro(boot->Protect);
+    result = lifecycle_seal();
+    if (result != LIFECYCLE_OK) {
+        return result;
+    }
+    return lifecycle_run_startup(boot->Clock, boot->ClockContext);
 }
 
 // ====== lifecycle_query_node ======
@@ -505,7 +578,9 @@ int lifecycle_stats(LIFECYCLE_STATS *out)
     }
     out->TotalStartMs = g_lifecycle_rt.TotalStartMs;
     out->TotalStopMs = g_lifecycle_rt.TotalStopMs;
-    out->Sealed = (uint32_t)g_lifecycle_policy.Sealed;
-    out->ShutdownDone = (uint32_t)g_lifecycle_rt.ShutdownDone;
+    out->Sealed = g_lifecycle_policy.Sealed &&
+        g_lifecycle_rt.Phase != LC_SEALING &&
+        g_lifecycle_rt.Phase != LC_SEAL_FAILED;
+    out->ShutdownDone = g_lifecycle_rt.Phase == LC_STOPPED;
     return LIFECYCLE_OK;
 }

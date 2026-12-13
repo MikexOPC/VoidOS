@@ -1,5 +1,24 @@
 # Validazione del consolidamento
 
+## Manager 4.3 (13 dicembre 2026)
+
+Meson ordinary, QEMU q35 TCG 4 vCPU, loader UEFI precompilato.
+ELF SHA-256 F89B9EB91CF57A1EE8BE1193CC3980F34351BEAE1E7470E9C9FE143C6CB5DEF1.
+La modifica locale preesistente all'help della shell era presente.
+
+- Host 74/74. Prima della correzione fallivano il secondo sigillo dopo
+  protezione fallita, la dipendenza essenziale senza padre attivo e
+  lo stop annidato. Le callback host simulano i servizi e la protezione.
+- 3/3 ordinari (18f0e5fc70aee708-a44c), 1/1 senza GUI
+  (18f0e60e9c1fe0d8-6df4), 1/1 USB-only (18f0e613d59c5bac-7118).
+  Hash verificato su ogni ESP. Un avvio e un arresto per sessione,
+  idle raggiunto, 20 cicli proc tra ordinari e senza GUI.
+- Disco VirtIO vuoto (vfs-fail43-6bemecdw), VFS_START_FAILED seguito
+  da arresto SMP, disco ancora vuoto. Il log non prova ogni callback
+  di rollback. Ordine e gestione degli errori verificati sul Manager host.
+
+Nessuna prova fisica, CI remota o stress prolungato su questo ELF.
+
 ## Coordinamento comune 4.2 (13 dicembre 2026)
 
 Meson ordinary, QEMU q35 TCG 4 vCPU, loader UEFI precompilato.

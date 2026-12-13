@@ -104,6 +104,17 @@ int lifecycle_handoff_is_valid(const LIFECYCLE_BOOT_HANDOFF *in);
 
 typedef int (*LIFECYCLE_PROTECT_RO_FN)(const void *base, uint64_t bytes);
 
+typedef struct {
+    const LIFECYCLE_BOOT_HANDOFF  *Handoff;
+    const LIFECYCLE_NODE_DESC     *Nodes;
+    uint32_t                       Count;
+    uint64_t                       Canary;
+    LIFECYCLE_PROTECT_RO_FN        Protect;
+    LIFECYCLE_CLOCK_FN             Clock;
+    void                          *ClockContext;
+} LIFECYCLE_BOOT;
+
+int lifecycle_boot(const LIFECYCLE_BOOT *boot);
 int lifecycle_init(const LIFECYCLE_BOOT_HANDOFF *handoff);
 int lifecycle_set_canary(uint64_t canary);
 void lifecycle_set_protect_ro(LIFECYCLE_PROTECT_RO_FN fn);

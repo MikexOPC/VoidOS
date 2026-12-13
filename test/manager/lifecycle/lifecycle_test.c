@@ -175,10 +175,96 @@ static void test_stop_failure(int rollback) {
     check_private(trace.Count == count, "callbacks not repeated");
 }
 
+// ====== reject_protection_private ======
+
+static int reject_protection_private(const void *base, uint64_t bytes) {
+    (void)base;
+    (void)bytes;
+    return 0;
+}
+
+// ====== nested_transition_private ======
+
+static int nested_transition_private(void *ctx) {
+    TRACE_CTX *trace = ctx;
+    ++trace->Count;
+    if (trace->Count == 1U) {
+        check_private(lifecycle_run_shutdown(NULL, NULL) != LIFECYCLE_OK, "nested shutdown");
+        check_private(lifecycle_run_startup(NULL, NULL) != LIFECYCLE_OK, "nested startup");
+    }
+    return 1;
+}
+
+// ====== test_transitions ======
+
+static void test_transitions(const char *scenario) {
+    TRACE_CTX trace = {0};
+    NODE_BINDING parent = { 1U, 0U, &trace };
+    NODE_BINDING child = { 2U, 0U, &trace };
+    LIFECYCLE_NODE_DESC first = {
+        1U, LIFECYCLE_PARENT_NONE, 1U, 0U, 0U,
+        "parent", step_start_private, step_stop_private, &parent
+    };
+    LIFECYCLE_NODE_DESC second = {
+        2U, 1U, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+        "child", step_start_private, step_stop_private, &child
+    };
+
+    if (!strcmp(scenario, "seal")) {
+        LIFECYCLE_BOOT boot = {
+            .Nodes = &first,
+            .Count = 1U,
+            .Canary = 0xCAFEBABE12345678ULL,
+            .Protect = reject_protection_private
+        };
+        LIFECYCLE_STATS stats = {0};
+        check_private(lifecycle_boot(&boot) != LIFECYCLE_OK, "protection failed");
+        check_private(lifecycle_seal() != LIFECYCLE_OK, "failed seal retained");
+        check_private(lifecycle_run_startup(NULL, NULL) != LIFECYCLE_OK, "unprotected plan");
+        check_private(lifecycle_stats(&stats) == LIFECYCLE_OK && !stats.Sealed, "seal status");
+        check_private(!trace.Count, "no callback");
+        return;
+    }
+
+    check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "init");
+    if (!strcmp(scenario, "reentry")) {
+        first.StartFn = nested_transition_private;
+        first.StopFn = nested_transition_private;
+        first.Context = &trace;
+    }
+    check_private(lifecycle_register(&first) == LIFECYCLE_OK, "parent");
+    if (!strcmp(scenario, "parent")) {
+        trace.FailId = 1U;
+        check_private(lifecycle_register(&second) == LIFECYCLE_OK, "child");
+        check_private(lifecycle_seal() == LIFECYCLE_OK, "seal");
+        check_private(lifecycle_run_startup(NULL, NULL) == LIFECYCLE_ERR_START_FAILED, "missing parent");
+        check_private(trace.Count == 1U, "child skipped");
+        check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_OK, "rollback complete");
+        check_private(lifecycle_run_startup(NULL, NULL) != LIFECYCLE_OK, "restart refused");
+        return;
+    }
+
+    check_private(lifecycle_seal() == LIFECYCLE_OK, "seal");
+    check_private(lifecycle_run_startup(NULL, NULL) == LIFECYCLE_OK, "startup");
+    check_private(lifecycle_run_startup(NULL, NULL) == LIFECYCLE_OK, "repeat startup");
+    check_private(trace.Count == 1U, "started once");
+    trace.Count = 0U;
+    check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_OK, "shutdown");
+    check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_OK, "repeat shutdown");
+    check_private(trace.Count == 1U, "stopped once");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "seal") ||
+            !strcmp(argv[1], "parent") ||
+            !strcmp(argv[1], "reentry")
+        ) {
+            test_transitions(argv[1]);
+            return 0;
+        }
         int rollback = strcmp(argv[1], "rollback") == 0;
         check_private(rollback || strcmp(argv[1], "shutdown") == 0, "scenario");
         test_stop_failure(rollback);
