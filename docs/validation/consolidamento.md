@@ -1,5 +1,52 @@
 # Validazione del consolidamento
 
+## Registrazione dei servizi 4.4 (13 dicembre 2026, parziale)
+
+Stress 1+1 minuti fallito (18f0e72020bdb1f0-96c0). Nove job nativi,
+zero migrazioni. I job hanno usato CPU diverse, ma il runner richiede
+una migrazione dello stesso job. Nove cicli proc completati, nessun
+overrun e 11491 pagine libere in tutti i 44 campioni idle. Il test
+girava in parallelo alla seconda serie di boot. Causa non determinata.
+
+Diagnosi SMP, 4 vCPU TCG, stesso loader, runner e nove ELF utente.
+Prove separate di 5 minuti attivi e 5 idle, criteri invariati.
+
+| Immagine | Campagna | Cicli proc | Job auto migrati | Migrazioni | Esito |
+|---|---|---:|---:|---:|---|
+| 4.3 | 18f0e88b326c8c5c-a958 | 41 | 6/13 | 9 | PASS |
+| 4.4 | 18f0e7fab4efa1f0-9ef8 | 40 | 6/13 | 8 | PASS |
+
+Le due prove lunghe hanno usato tutte le CPU per le migrazioni, con zero overrun
+e 11491 pagine libere in ogni campione idle. Le maschere delle CPU
+visitate concordano con i contatori di migrazione.
+
+Ripetizione isolata 4.4 con durata originale 1+1 minuti
+(18f0e91c77a855bc-3498), PASS. Nove round, tre job auto, due
+migrazioni sul terzo job auto, 11491 pagine libere e zero overrun.
+
+Il runner sceglie auto ogni terzo round. Con 4 vCPU gli altri due
+round vincolano il task alle CPU 1 e 0. Solo 3 job su 9 nella prova
+breve erano migrabili. Il dispatcher puo riprendere lo stesso task
+sulla stessa CPU dopo un tick. Il contatore aumenta solo al cambio
+di CPU dello stesso task. Sequenze consecutive senza migrazioni
+fra i soli job auto arrivano a 5 sulla 4.3, a 3 sulla 4.4 e a 7
+nella campagna storica 4.1 (18f0ccb58f3bf428-28c0).
+Il campione breve non garantisce di esercitare la migrazione.
+Nessuna regressione dimostrata, effetto della VM concorrente ignoto.
+
+ELF ordinary CD8B10697D3EFDCFFAC8ABE02156B601DA46F9C324DCE06164BBD8B805111316.
+QEMU q35 TCG 4 vCPU, loader UEFI precompilato, modifica locale all'help
+della shell presente. Nessuna prova fisica o CI remota.
+
+- Host 75/75. Registro con ordine invertito, contesto, ID assente,
+  duplicato, voce nulla e spazio insufficiente. Otto descrittori
+  verificati nel segmento di sola lettura dell'ELF.
+- Boot ordinari 3/3 e 5/5, senza GUI 1/1, USB-only 1/1. Hash su ogni
+  ESP, avvio e arresto singoli, idle raggiunto. Totale 45 cicli proc.
+- Intel IOMMU emulata fino alla shell. DMAR tronca rifiutata prima
+  di VirtIO-blk. Il primo comando per DMAR non ha avviato QEMU,
+  ripetuto con il percorso relativo della tabella. RMRR non provate.
+
 ## Manager 4.3 (13 dicembre 2026)
 
 Meson ordinary, QEMU q35 TCG 4 vCPU, loader UEFI precompilato.

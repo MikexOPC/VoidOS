@@ -483,6 +483,58 @@ int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
     return stop_started_private(clock_ms, clock_ctx);
 }
 
+// ====== lifecycle_collect ======
+
+int lifecycle_collect(const LIFECYCLE_NODE_DESC *const *entries, uint32_t count,
+    const uint32_t *required, uint32_t required_count, LIFECYCLE_NODE_DESC *nodes,
+    uint32_t capacity, void *context) {
+    if (!entries ||
+        !nodes ||
+        !count ||
+        count > capacity ||
+        count > LIFECYCLE_MAX_NODES ||
+        required_count > count ||
+        (required_count && !required)
+    ) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+
+    for (uint32_t i = 0U; i < count; ++i) {
+        const LIFECYCLE_NODE_DESC *entry = entries[i];
+        if (!entry ||
+            !entry->StartFn ||
+            !entry->Name ||
+            !entry->Name[0]
+        ) {
+            return LIFECYCLE_ERR_INVALID;
+        }
+
+        uint32_t pos = i;
+        while (pos && nodes[pos - 1U].Id > entry->Id) {
+            nodes[pos] = nodes[pos - 1U];
+            --pos;
+        }
+        if (pos && nodes[pos - 1U].Id == entry->Id) {
+            return LIFECYCLE_ERR_INVALID;
+        }
+        nodes[pos] = *entry;
+        if (!nodes[pos].Context) {
+            nodes[pos].Context = context;
+        }
+    }
+
+    for (uint32_t i = 0U; i < required_count; ++i) {
+        uint32_t pos = 0U;
+        while (pos < count && nodes[pos].Id != required[i]) {
+            ++pos;
+        }
+        if (pos == count) {
+            return LIFECYCLE_ERR_PLAN;
+        }
+    }
+    return LIFECYCLE_OK;
+}
+
 // ====== lifecycle_boot ======
 
 int lifecycle_boot(const LIFECYCLE_BOOT *boot) {

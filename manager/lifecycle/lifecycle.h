@@ -114,6 +114,9 @@ typedef struct {
     void                          *ClockContext;
 } LIFECYCLE_BOOT;
 
+int lifecycle_collect(const LIFECYCLE_NODE_DESC *const *entries, uint32_t count,
+    const uint32_t *required, uint32_t required_count, LIFECYCLE_NODE_DESC *nodes,
+    uint32_t capacity, void *context);
 int lifecycle_boot(const LIFECYCLE_BOOT *boot);
 int lifecycle_init(const LIFECYCLE_BOOT_HANDOFF *handoff);
 int lifecycle_set_canary(uint64_t canary);

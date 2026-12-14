@@ -1,19 +1,23 @@
 # Stato di VoidOS
 
-## Aggiornamento del 13 dicembre 2026 - task 4.3
+## Aggiornamento del 13 dicembre 2026 - task 4.4
 
-Il Manager gestisce il piano, avvio, rollback e arresto dei servizi.
+Il Manager raccoglie gli otto servizi dichiarati dai sottosistemi.
+Il backend verifica gli ID richiesti prima dell'avvio sequenziale.
 x86 fornisce dispositivi, clock, protezione delle pagine e contesto.
-Il montaggio non sovrascrive piu il settore 1 o VERIFY.TXT per prova.
+La mancanza di IOMMU permette il boot. DMAR riconosciuta ma invalida,
+RMRR non supportate o inizializzazione VT-d fallita fermano il boot.
 Una root VirtIO non montabile ferma ancora il boot.
 
-Immagine ordinary su QEMU/OVMF con 4 vCPU, 3/3 boot ordinari, 1/1
-senza GUI e 1/1 USB-only. Test host 74/74. Lo stress di 30+30 minuti
+Immagine ordinary su QEMU/OVMF con 4 vCPU, 8/8 boot ordinari, 1/1
+senza GUI e 1/1 USB-only. Test host 75/75. Lo stress di 30+30 minuti
 riguarda la 4.1. Vedi [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, attese di I/O
 contabilizzate nel budget di esecuzione, limite noto D-008 sui file
 grandi (syscall e xHCI toccati, divisione rinviata alla task 6).
-Il prossimo passo e 4.4, registrazione dei servizi dai sottosistemi.
+4.4 parziale. Stress isolato 5+5 minuti superato su 4.3 e 4.4.
+Il test 1+1 minuti ha dato esiti diversi sullo stesso ELF. Solo tre
+job migrabili. Stabilizzare la prova SMP prima della 4.5.
 
 ## Immagine di produzione (3 dicembre 2026)
 

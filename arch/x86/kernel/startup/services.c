@@ -1,17 +1,10 @@
 #include "services.h"
-#include "arch/x86/kernel/drivers/storage/virtio_blk/native.h"
-#include "arch/x86/kernel/drivers/net/virtio_net/native.h"
-#include "arch/x86/kernel/drivers/net/e1000/native.h"
-#include "arch/x86/kernel/drivers/memory/iommu/intel/manager/manager.h"
-#include "arch/x86/kernel/drivers/storage/ahci/native.h"
-#include "arch/x86/kernel/drivers/storage/nvme/native.h"
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/kernel/process/gui.h"
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/mm/window/access.h"
 #include "integrity/integrity.h"
 #include "kernel/startup/services.h"
-#include "kernel/security/random.h"
 #include "kernel/vfs/vfs.h"
 #include "arch/x86/kernel/drivers/usb/xhci/native.h"
 #include "arch/x86/kernel/cpu/percpu/percpu.h"
@@ -145,11 +138,11 @@ int startup_arch_register_checks(void) {
     return 1;
 }
 
-typedef struct {
-    const X86_WATCHDOG_ENV       *Env;
-    const X86_PM_CLOCK           *Clock;
-    const KERNEL_ACPI_DIRECTORY  *Directory;
-} LIFECYCLE_BOOT_CTX;
+#pragma section(".rdata$vos$a", read)
+#pragma section(".rdata$vos$z", read)
+
+__declspec(allocate(".rdata$vos$a")) const LIFECYCLE_NODE_DESC *const services_begin = NULL;
+__declspec(allocate(".rdata$vos$z")) const LIFECYCLE_NODE_DESC *const services_end = NULL;
 
 static LIFECYCLE_BOOT_CTX g_lc_ctx;
 
@@ -157,171 +150,6 @@ static LIFECYCLE_BOOT_CTX g_lc_ctx;
 
 uint64_t startup_arch_clock_ms(void) {
     return x86_gui_uptime_now_ms();
-}
-
-// ====== lc_start_iommu_private ======
-
-static int lc_start_iommu_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_iommu_start(b->Env, b->Directory, b->Clock))
-        kernel_log(2, "IOMMU_START_FAILED");
-    return 1;
-}
-
-// ====== lc_start_virtio_blk_private ======
-
-static int lc_start_virtio_blk_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_virtio_blk_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "VIRTIO_BLK_START_FAILED");
-        return 0;
-    }
-    return 1;
-}
-
-// ====== lc_stop_virtio_blk_private ======
-
-static int lc_stop_virtio_blk_private(void *ctx)
-{
-    (void)ctx;
-    x86_virtio_blk_stop();
-    return 1;
-}
-
-// ====== lc_start_ahci_private ======
-
-static int lc_start_ahci_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_ahci_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "AHCI_START_FAILED");
-        return 0;
-    }
-    return 1;
-}
-
-// ====== lc_stop_ahci_private ======
-
-static int lc_stop_ahci_private(void *ctx)
-{
-    (void)ctx;
-    x86_ahci_stop();
-    return 1;
-}
-
-// ====== lc_start_nvme_private ======
-
-static int lc_start_nvme_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_nvme_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "NVME_START_FAILED");
-        return 0;
-    }
-    return 1;
-}
-
-// ====== lc_stop_nvme_private ======
-
-static int lc_stop_nvme_private(void *ctx)
-{
-    (void)ctx;
-    x86_nvme_stop();
-    return 1;
-}
-
-// ====== lc_start_xhci_private ======
-
-static int lc_start_xhci_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_xhci_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "XHCI_START_FAILED");
-        return 0;
-    }
-    return 1;
-}
-
-// ====== lc_stop_xhci_private ======
-
-static int lc_stop_xhci_private(void *ctx)
-{
-    (void)ctx;
-    return x86_xhci_stop();
-}
-
-// ====== lc_start_vfs_private ======
-
-static int lc_start_vfs_private(void *ctx)
-{
-    (void)ctx;
-    kernel_vfs_set_clock(x86_rtc_fat_timestamp);
-    if (!kernel_vfs_system_start(kernel_heap(), x86_virtio_blk_cache(), x86_ahci_cache(),
-            x86_xhci_msc_cache(), x86_nvme_cache())) {
-        kernel_log(3, "VFS_START_FAILED");
-        return 0;
-    }
-    for (uint32_t usb_idx = 1U; usb_idx < XHCI_MAX_MSC_DEVICES; ++usb_idx) {
-        KERNEL_BLOCK_CACHE *extra_usb = x86_xhci_msc_cache_at(usb_idx);
-        const char *extra_prefix = x86_xhci_msc_mount_at(usb_idx);
-        if (extra_usb && extra_prefix &&
-            kernel_vfs_mount_fat(kernel_vfs(), extra_prefix, extra_usb) == KERNEL_STORAGE_OK) {
-            (void)kernel_text("KERNEL_VFS_USB_EXTRA_MOUNTED: ");
-            (void)kernel_text(extra_prefix);
-            (void)kernel_text("\n");
-        }
-    }
-    return 1;
-}
-
-// ====== lc_start_net_private ======
-
-static int lc_start_net_private(void *ctx)
-{
-    LIFECYCLE_BOOT_CTX *b = (LIFECYCLE_BOOT_CTX *)ctx;
-    if (!x86_virtio_net_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "VIRTIO_NET_START_FAILED");
-        return 0;
-    }
-    if (!x86_virtio_net_device() && !x86_e1000_start(b->Env, b->Directory, b->Clock)) {
-        kernel_log(3, "E1000_START_FAILED");
-        return 0;
-    }
-    return 1;
-}
-
-// ====== lc_stop_net_private ======
-
-static int lc_stop_net_private(void *ctx)
-{
-    (void)ctx;
-    x86_virtio_net_stop();
-    x86_e1000_stop();
-    return 1;
-}
-
-// ====== lc_start_security_private ======
-
-static int lc_start_security_private(void *ctx)
-{
-    (void)ctx;
-#ifdef KERNEL_USER_PROCESS
-    int user_allowed = x86_user_mode_allowed();
-#else
-    int user_allowed = 0;
-#endif
-    if (!kernel_security_audit_wx_and_guards(user_allowed) ||
-        !kernel_security_audit_speculative()) {
-        kernel_log(3, "SECURITY_AUDIT_FAILED");
-        return 0;
-    }
-    if (!kernel_startup_integrity()) {
-        kernel_log(3, "INTEGRITY_BOOT_FAILED");
-        return 0;
-    }
-    return 1;
 }
 
 // ====== x86_startup_services ======
@@ -350,25 +178,29 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         handoff = &env->Context->Info.Lifecycle;
     }
 
-    const LIFECYCLE_NODE_DESC nodes[] = {
-        { 1U,  LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-          "iommu", lc_start_iommu_private, NULL, &g_lc_ctx },
-        { 20U, 1U, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-          "virtio_blk", lc_start_virtio_blk_private, lc_stop_virtio_blk_private, &g_lc_ctx },
-        { 21U, 1U, 2U, 1U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
-          "ahci", lc_start_ahci_private, lc_stop_ahci_private, &g_lc_ctx },
-        { 22U, 1U, 2U, 2U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
-          "nvme", lc_start_nvme_private, lc_stop_nvme_private, &g_lc_ctx },
-        { 23U, 1U, 2U, 3U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
-          "xhci", lc_start_xhci_private, lc_stop_xhci_private, &g_lc_ctx },
-        { 30U, 20U, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-          "vfs", lc_start_vfs_private, NULL, &g_lc_ctx },
-        { 31U, 1U, 3U, 1U, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK,
-          "net", lc_start_net_private, lc_stop_net_private, &g_lc_ctx },
-        { 40U, 30U, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-          "security", lc_start_security_private, NULL, &g_lc_ctx },
+    LIFECYCLE_NODE_DESC nodes[LIFECYCLE_MAX_NODES];
+    uintptr_t begin = (uintptr_t)&services_begin + sizeof(services_begin);
+    uintptr_t end = (uintptr_t)&services_end;
+    if (end <= begin ||
+        (end - begin) % sizeof(services_begin) ||
+        (end - begin) / sizeof(services_begin) > LIFECYCLE_MAX_NODES
+    ) {
+        return 0;
+    }
+
+    static const uint32_t required[] = {
+        SERVICE_IOMMU, SERVICE_VIRTIO_BLK, SERVICE_AHCI, SERVICE_NVME,
+        SERVICE_XHCI, SERVICE_VFS, SERVICE_NET, SERVICE_SECURITY
     };
-    return kernel_startup_services(handoff, nodes, sizeof(nodes) / sizeof(nodes[0]));
+    uint32_t count = (uint32_t)((end - begin) / sizeof(services_begin));
+    if (lifecycle_collect((const LIFECYCLE_NODE_DESC *const *)begin, count,
+            required, sizeof(required) / sizeof(required[0]), nodes,
+            LIFECYCLE_MAX_NODES, &g_lc_ctx) != LIFECYCLE_OK
+    ) {
+        kernel_log(3, "KERNEL_SERVICE_REGISTRY_INVALID");
+        return 0;
+    }
+    return kernel_startup_services(handoff, nodes, count);
 }
 
 // ====== x86_startup_userspace ======

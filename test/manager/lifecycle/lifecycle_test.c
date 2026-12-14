@@ -254,10 +254,59 @@ static void test_transitions(const char *scenario) {
     check_private(trace.Count == 1U, "stopped once");
 }
 
+// ====== test_registry ======
+
+static void test_registry(void) {
+    TRACE_CTX trace = {0};
+    NODE_BINDING parent = { 1U, 0U, &trace };
+    NODE_BINDING child = { 2U, 0U, &trace };
+    const LIFECYCLE_NODE_DESC first = {
+        1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+        "parent", step_start_private, step_stop_private, NULL
+    };
+    LIFECYCLE_NODE_DESC second = {
+        2U, 1U, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+        "child", step_start_private, step_stop_private, &child
+    };
+    const LIFECYCLE_NODE_DESC *entries[] = { &second, &first };
+    const uint32_t required[] = { 1U, 2U };
+    LIFECYCLE_NODE_DESC nodes[2];
+
+    check_private(lifecycle_collect(entries, 2U, required, 2U, nodes, 1U, &parent)
+        == LIFECYCLE_ERR_INVALID, "short output");
+    second.Id = 1U;
+    check_private(lifecycle_collect(entries, 2U, required, 2U, nodes, 2U, &parent)
+        == LIFECYCLE_ERR_INVALID, "duplicate service");
+    second.Id = 3U;
+    check_private(lifecycle_collect(entries, 2U, required, 2U, nodes, 2U, &parent)
+        == LIFECYCLE_ERR_PLAN, "missing service");
+    second.Id = 2U;
+    entries[0] = NULL;
+    check_private(lifecycle_collect(entries, 2U, required, 2U, nodes, 2U, &parent)
+        == LIFECYCLE_ERR_INVALID, "empty entry");
+    entries[0] = &second;
+
+    check_private(lifecycle_collect(entries, 2U, required, 2U, nodes, 2U, &parent)
+        == LIFECYCLE_OK, "collect");
+    check_private(nodes[0].Id == 1U && nodes[1].Id == 2U, "stable order");
+    check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "init registry");
+    check_private(lifecycle_register(&nodes[0]) == LIFECYCLE_OK, "register parent");
+    check_private(lifecycle_register(&nodes[1]) == LIFECYCLE_OK, "register child");
+    check_private(lifecycle_seal() == LIFECYCLE_OK, "seal registry");
+    check_private(lifecycle_run_startup(NULL, NULL) == LIFECYCLE_OK, "start registry");
+    check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_OK, "stop registry");
+    check_private(trace.Count == 4U && trace.Log[0] == 1U && trace.Log[1] == 2U &&
+        trace.Log[2] == 1002U && trace.Log[3] == 1001U, "registry callbacks");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "registry")) {
+            test_registry();
+            return 0;
+        }
         if (!strcmp(argv[1], "seal") ||
             !strcmp(argv[1], "parent") ||
             !strcmp(argv[1], "reentry")

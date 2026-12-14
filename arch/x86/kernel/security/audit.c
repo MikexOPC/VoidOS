@@ -3,6 +3,11 @@
 #include "arch/x86/kernel/descriptors/stacks.h"
 #include "kernel/diagnostics/log.h"
 #include <intrin.h>
+#ifdef KERNEL_PS2_INPUT
+#include "arch/x86/kernel/startup/services.h"
+#include "arch/x86/kernel/descriptors/protection.h"
+#include "kernel/startup/services.h"
+#endif
 
 // Intel SDM Vol. 2A, Table 3-8: CPUID.(EAX=07H, ECX=0H):EDX speculative mitigation flags.
 #define X86_CPUID7_EDX_IBRS_IBPB  (1U << 26)
@@ -259,3 +264,32 @@ int kernel_security_audit_speculative(void)
         kernel_text("\n") &&
         kernel_log(0, "KERNEL_SPEC_AUDIT_OK");
 }
+
+#ifdef KERNEL_PS2_INPUT
+// ====== lc_start_security_private ======
+
+static int lc_start_security_private(void *ctx) {
+    (void)ctx;
+#ifdef KERNEL_USER_PROCESS
+    int user_allowed = x86_user_mode_allowed();
+#else
+    int user_allowed = 0;
+#endif
+    if (!kernel_security_audit_wx_and_guards(user_allowed) ||
+        !kernel_security_audit_speculative()
+    ) {
+        kernel_log(3, "SECURITY_AUDIT_FAILED");
+        return 0;
+    }
+    if (!kernel_startup_integrity()) {
+        kernel_log(3, "INTEGRITY_BOOT_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+X86_SERVICE(security_service) = {
+    SERVICE_SECURITY, SERVICE_VFS, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    "security", lc_start_security_private, NULL, NULL
+};
+#endif

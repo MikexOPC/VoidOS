@@ -1,3 +1,5 @@
+#include "arch/x86/kernel/startup/services.h"
+#include "arch/x86/kernel/drivers/net/e1000/native.h"
 #include "native.h"
 #include <intrin.h>
 #include "arch/x86/configs/layout.h"
@@ -568,3 +570,32 @@ KERNEL_NET_DEVICE *x86_virtio_net_device(void)
 {
     return vnet_rt.Ready ? &vnet_rt.Driver.NetDevice : NULL;
 }
+
+// ====== lc_start_net_private ======
+
+static int lc_start_net_private(void *ctx) {
+    const LIFECYCLE_BOOT_CTX *boot = ctx;
+    if (!x86_virtio_net_start(boot->Env, boot->Directory, boot->Clock)) {
+        kernel_log(3, "VIRTIO_NET_START_FAILED");
+        return 0;
+    }
+    if (!x86_virtio_net_device() && !x86_e1000_start(boot->Env, boot->Directory, boot->Clock)) {
+        kernel_log(3, "E1000_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+// ====== lc_stop_net_private ======
+
+static int lc_stop_net_private(void *ctx) {
+    (void)ctx;
+    x86_virtio_net_stop();
+    x86_e1000_stop();
+    return 1;
+}
+
+X86_SERVICE(net_service) = {
+    SERVICE_NET, SERVICE_IOMMU, 3U, 1U, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK,
+    "net", lc_start_net_private, lc_stop_net_private, NULL
+};

@@ -1,3 +1,4 @@
+#include "arch/x86/kernel/startup/services.h"
 #include "manager.h"
 #include <intrin.h>
 #include "arch/x86/kernel/interrupts/apic/probe.h"
@@ -215,12 +216,19 @@ int x86_iommu_start(
 
     X86_VTD_DMAR_SUMMARY dmar = {0};
     int found = find_dmar_acpi_private(env, directory, &dmar);
-    if (found == 0 || dmar.DrhdCount == 0U)
+    if (found < 0) {
+        kernel_log(3, "KERNEL_IOMMU_DMAR_INVALID");
+        return 0;
+    }
+    if (found == 0 ||
+        dmar.DrhdCount == 0U
+    ) {
         return kernel_log(1, "KERNEL_IOMMU_ABSENT");
-    if (found < 0)
-        return kernel_log(2, "KERNEL_IOMMU_DMAR_INVALID");
-    if (dmar.RmrrCount > 0U)
-        return kernel_log(2, "KERNEL_IOMMU_RMRR_REFUSED");
+    }
+    if (dmar.RmrrCount > 0U) {
+        kernel_log(3, "KERNEL_IOMMU_RMRR_REFUSED");
+        return 0;
+    }
 
     iommu_rt.Window = env->Window;
     iommu_rt.Clock = *clock;
@@ -245,8 +253,10 @@ int x86_iommu_start(
         clock_hz
     };
 
-    if (!x86_vtd_manager_init(&iommu_rt.Manager, dmar.DrhdBase, &ops))
-        return kernel_log(2, "KERNEL_IOMMU_INIT_FAILED");
+    if (!x86_vtd_manager_init(&iommu_rt.Manager, dmar.DrhdBase, &ops)) {
+        kernel_log(3, "KERNEL_IOMMU_INIT_FAILED");
+        return 0;
+    }
 
     iommu_rt.Active = 1U;
     return kernel_text("KERNEL_IOMMU_DRHD: ") && kernel_number(dmar.DrhdBase) &&
@@ -307,3 +317,19 @@ uint32_t x86_iommu_fault_status(void)
         return 0U;
     return x86_vtd_manager_fault_status(&iommu_rt.Manager);
 }
+
+// ====== lc_start_iommu_private ======
+
+static int lc_start_iommu_private(void *ctx) {
+    const LIFECYCLE_BOOT_CTX *boot = ctx;
+    if (!x86_iommu_start(boot->Env, boot->Directory, boot->Clock)) {
+        kernel_log(3, "IOMMU_START_FAILED");
+        return 0;
+    }
+    return 1;
+}
+
+X86_SERVICE(iommu_service) = {
+    SERVICE_IOMMU, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    "iommu", lc_start_iommu_private, NULL, NULL
+};

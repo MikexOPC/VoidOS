@@ -13,7 +13,8 @@
    x86, percorso USB-only corretto, 10 boot ordinari, fallback senza
    GUI e stress 30+30 minuti superati. 4.2 fatta, coordinamento comune
    e backend x86 verificati. 4.3 fatta, ciclo di vita
-   nel Manager. Restano 4.4-4.8.
+   nel Manager. 4.4 parziale, prova SMP breve instabile.
+   Restano 4.5-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -61,6 +62,25 @@ arresta i nodi avviati in ordine inverso. Un errore di stop prevale
 sull'errore iniziale e resta consultabile. La fase ha un solo scrittore.
 La protezione dalle chiamate annidate non sincronizza CPU concorrenti.
 Il limite di 32 nodi resta legato alla pagina protetta del piano.
+
+### Task 4.4 - registrazione dai sottosistemi
+
+Ogni servizio dichiara con `X86_SERVICE` un descrittore costante e
+un puntatore in `.rdata$vos$m`. Il linker COFF ordina i puntatori fra
+due estremi in `.rdata$vos$a` e `.rdata$vos$z`. La conversione in ELF
+li lascia nel segmento di sola lettura. Il formato resta interno a x86.
+
+Storage riunisce i dispositivi che forniscono cache al VFS, compreso
+xHCI. La rete conserva il fallback da VirtIO a E1000. IOMMU e audit
+dichiarano i loro servizi nei moduli di avvio. Il backend conserva gli
+ID richiesti dalla produzione. La presenza del descrittore e distinta
+dalla disponibilita del dispositivo o dalla selezione del profilo.
+
+Il Manager raccoglie i descrittori per ID, rifiuta duplicati e voci
+mancanti, assegna il contesto comune dove manca quello del servizio.
+Il planner decide l'ordine con i pesi e le dipendenze esistenti.
+La copia temporanea sullo stack del BSP vive fino a `lifecycle_boot`.
+Il Manager copia i dati prima di avviare le callback.
 
 ### Alternative iniziali
 
