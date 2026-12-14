@@ -1,26 +1,26 @@
 # Stato di VoidOS
 
-## Aggiornamento del 14 dicembre 2026 - task 4.5
+## Aggiornamento del 14 dicembre 2026 - task 4.6
 
-Il Manager usa un grafo DAG con dipendenze `REQUIRED`, `OPTIONAL` e
-`ANY_OF` (`vfs` dipende da `ANY_OF` su `virtio_blk/ahci/nvme/xhci`,
-`security` dipende da `REQUIRED(vfs)` + `OPTIONAL(net)`). Il vecchio
-limite di 32 nodi legato alla pagina statica da 4 KiB è rimosso: il piano
-sigillato viene allocato dinamicamente a pagine da 4 KiB sull'heap kernel
-e protetto in sola lettura (`PTE.R/W=0`) con autorizzazione esplicita
-nell'inventario paging (`x86_heap_authorize_ro`). Il planner Rust `no_std`
-esegue ordinamento topologico deterministico (Kahn) con priorità per pesi
-e sottopesi dopo la correttezza delle dipendenze.
+Il Manager distingue servizi `STARTED`, `DEGRADED` (dispositivo opzionale
+assente), `FAILED`, `SKIPPED` e `RECOVERING`, con policy di recovery
+finito (`LIFECYCLE_FLAG_RECOVERABLE`, `MaxRetries <= 3`, cleanup `StopFn`
+prima di ogni nuovo tentativo e cooldown `RetryCooldownMs` via `clock_ms`).
+I singoli controller storage (`virtio_blk`, `ahci`, `nvme`, `xhci`) sono
+provider non-essenziali singolarmente; `vfs` (`ESSENTIAL`) richiede almeno
+un provider `STARTED` via `ANY_OF`, e il profilo `SAFE` mantiene attivi i
+provider `REQUIRED`/`ANY_OF` dei nodi `ESSENTIAL` escludendo `net`
+(`OPTIONAL`). `Integrity` monitora `lifecycle_stats()` senza bloccare il
+boot su hardware opzionale assente.
 
-Task 4.5 **fatta** su immagine ordinary (`C39DD8A6...`, QEMU/OVMF TCG
-4 vCPU): host 78/78 (inclusi `lifecycle_dag`, `lifecycle_oom` e
-`lifecycle_dynamic` a 48 nodi), `layout-check` 1084 file, 3/3 boot
-ordinari, 1/1 senza GUI, 1/1 USB-only, 1/1 stress 1+1 min (36 migrazioni,
-0 overrun, 11488 pagine libere costanti, audit paging RO verde). Vedi
-[validazione](validation/consolidamento.md).
+Task 4.6 **fatta** su immagine ordinary (`D6CC8AA1...`, QEMU/OVMF TCG
+4 vCPU): host 80/80 (inclusi `lifecycle_degraded` e `lifecycle_recovery`),
+`layout-check` 1084 file, 3/3 boot ordinari, 1/1 senza GUI, 1/1 USB-only,
+1/1 stress 1+1 min (18 migrazioni, 0 overrun, 11488 pagine libere
+costanti). Vedi [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, supporto RMRR assente, attese
 di I/O contabilizzate nel budget di esecuzione, limite noto D-008 sui file
-grandi (divisione rinviata alla task 6). Prossimo passo: task 4.6.
+grandi (divisione rinviata alla task 6). Prossimo passo: task 4.7.
 
 ## Immagine di produzione (3 dicembre 2026)
 

@@ -48,12 +48,16 @@ typedef struct {
     LIFECYCLE_STEP_FN    StartFn;
     LIFECYCLE_STEP_FN    StopFn;
     void                *Context;
+    uint32_t             MaxRetries;
+    uint32_t             RetryCooldownMs;
 } LIFECYCLE_POLICY_NODE;
 
 typedef struct {
     uint32_t  State;
     uint32_t  StartMs;
     uint32_t  StopMs;
+    uint32_t  RetryCount;
+    uint64_t  LastAttemptMs;
 } LIFECYCLE_RUNTIME_NODE;
 
 typedef struct {
@@ -103,6 +107,7 @@ typedef struct {
 typedef struct {
     LIFECYCLE_PHASE          Phase;
     uint32_t                 RoProtected;
+    uint32_t                 RecoveriesRun;
     uint32_t                 TotalStartMs;
     uint32_t                 TotalStopMs;
     LIFECYCLE_POLICY_HEADER *Policy;
@@ -458,7 +463,9 @@ int lifecycle_register(const LIFECYCLE_NODE_DESC *desc) {
         desc->Weight == 0U ||
         desc->Id == LIFECYCLE_PARENT_NONE ||
         (desc->Flags & ~LIFECYCLE_FLAGS_MASK) != 0U ||
-        (desc->DepCount > 0U && !desc->Deps)
+        (desc->DepCount > 0U && !desc->Deps) ||
+        desc->MaxRetries > LIFECYCLE_MAX_RETRIES ||
+        (desc->MaxRetries > 0U && (desc->Flags & LIFECYCLE_FLAG_RECOVERABLE) == 0U)
     ) {
         return LIFECYCLE_ERR_INVALID;
     }
@@ -499,6 +506,8 @@ int lifecycle_register(const LIFECYCLE_NODE_DESC *desc) {
     pn->StartFn = desc->StartFn;
     pn->StopFn = desc->StopFn;
     pn->Context = desc->Context;
+    pn->MaxRetries = desc->MaxRetries;
+    pn->RetryCooldownMs = desc->RetryCooldownMs;
 
     for (uint32_t d = 0U; d < desc->DepCount; ++d) {
         LIFECYCLE_RUST_EDGE *edge = &g_stage.Edges[g_stage.EdgeCount + d];
@@ -698,7 +707,9 @@ static int stop_started_private(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
         uint32_t idx = shutdown_order[step];
         const LIFECYCLE_POLICY_NODE *pn = &nodes[idx];
         LIFECYCLE_RUNTIME_NODE *rn = &g_rt.Nodes[idx];
-        if (rn->State != LIFECYCLE_STATE_STARTED) {
+        if (rn->State != LIFECYCLE_STATE_STARTED &&
+            rn->State != LIFECYCLE_STATE_DEGRADED
+        ) {
             continue;
         }
         uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
@@ -780,6 +791,15 @@ static int deps_satisfied_private(const LIFECYCLE_POLICY_HEADER *h, const LIFECY
     return 1;
 }
 
+// ====== step_to_state_private ======
+
+static uint32_t step_to_state_private(int rc) {
+    if (rc == LIFECYCLE_STEP_DEGRADED) {
+        return LIFECYCLE_STATE_DEGRADED;
+    }
+    return rc == LIFECYCLE_STEP_OK ? LIFECYCLE_STATE_STARTED : LIFECYCLE_STATE_FAILED;
+}
+
 // ====== lifecycle_run_startup ======
 
 int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
@@ -817,17 +837,34 @@ int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
             continue;
         }
         uint64_t t0 = read_clock_private(clock_ms, clock_ctx);
-        int ok = pn->StartFn ? pn->StartFn(pn->Context) : 1;
+        int rc = pn->StartFn ? pn->StartFn(pn->Context) : LIFECYCLE_STEP_OK;
+        uint32_t state = step_to_state_private(rc);
+
+        while (state == LIFECYCLE_STATE_FAILED &&
+               (pn->Spec.Flags & LIFECYCLE_FLAG_RECOVERABLE) != 0U &&
+               rn->RetryCount < pn->MaxRetries
+        ) {
+            rn->State = LIFECYCLE_STATE_RECOVERING;
+            rn->RetryCount++;
+            rn->LastAttemptMs = read_clock_private(clock_ms, clock_ctx);
+            g_rt.RecoveriesRun++;
+            int clean = pn->StopFn ? pn->StopFn(pn->Context) : 1;
+            if (!clean) {
+                state = LIFECYCLE_STATE_FAILED;
+                break;
+            }
+            rc = pn->StartFn ? pn->StartFn(pn->Context) : LIFECYCLE_STEP_OK;
+            state = step_to_state_private(rc);
+        }
+
         uint64_t t1 = read_clock_private(clock_ms, clock_ctx);
         rn->StartMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
+        rn->State = state;
 
-        if (!ok) {
-            rn->State = LIFECYCLE_STATE_FAILED;
-            if ((pn->Spec.Flags & LIFECYCLE_FLAG_ESSENTIAL) != 0U) {
-                return rollback_private(clock_ms, clock_ctx, total_t0);
-            }
-        } else {
-            rn->State = LIFECYCLE_STATE_STARTED;
+        if (state == LIFECYCLE_STATE_FAILED &&
+            (pn->Spec.Flags & LIFECYCLE_FLAG_ESSENTIAL) != 0U
+        ) {
+            return rollback_private(clock_ms, clock_ctx, total_t0);
         }
     }
 
@@ -835,6 +872,75 @@ int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
     g_rt.TotalStartMs = (total_t1 >= total_t0) ? (uint32_t)(total_t1 - total_t0) : 0U;
     g_rt.Phase = LC_RUNNING;
     return LIFECYCLE_OK;
+}
+
+// ====== lifecycle_recover_node ======
+
+int lifecycle_recover_node(uint32_t id, LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx) {
+    if (!policy_intact_private()) {
+        return LIFECYCLE_ERR_CORRUPT;
+    }
+    if (!is_sealed_private()) {
+        return LIFECYCLE_ERR_NOT_SEALED;
+    }
+    if (g_rt.Phase != LC_RUNNING) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+
+    const LIFECYCLE_POLICY_HEADER *h = g_rt.Policy;
+    const LIFECYCLE_POLICY_NODE *nodes = policy_nodes_private(h);
+    uint32_t idx = h->NodeCount;
+    for (uint32_t i = 0U; i < h->NodeCount; ++i) {
+        if (nodes[i].Spec.Id == id) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx >= h->NodeCount) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+
+    const LIFECYCLE_POLICY_NODE *pn = &nodes[idx];
+    LIFECYCLE_RUNTIME_NODE *rn = &g_rt.Nodes[idx];
+    if ((pn->Spec.Flags & LIFECYCLE_FLAG_RECOVERABLE) == 0U ||
+        pn->MaxRetries == 0U
+    ) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+    if (rn->State != LIFECYCLE_STATE_FAILED &&
+        rn->State != LIFECYCLE_STATE_DEGRADED
+    ) {
+        return LIFECYCLE_ERR_INVALID;
+    }
+    if (rn->RetryCount >= pn->MaxRetries) {
+        return LIFECYCLE_ERR_EXHAUSTED;
+    }
+
+    uint64_t now = read_clock_private(clock_ms, clock_ctx);
+    if (rn->RetryCount > 0U &&
+        pn->RetryCooldownMs > 0U &&
+        (now < rn->LastAttemptMs || now - rn->LastAttemptMs < (uint64_t)pn->RetryCooldownMs)
+    ) {
+        return LIFECYCLE_ERR_COOLDOWN;
+    }
+
+    g_rt.Phase = LC_STARTING;
+    rn->State = LIFECYCLE_STATE_RECOVERING;
+    rn->RetryCount++;
+    rn->LastAttemptMs = now;
+    g_rt.RecoveriesRun++;
+
+    int clean = pn->StopFn ? pn->StopFn(pn->Context) : 1;
+    if (!clean) {
+        rn->State = LIFECYCLE_STATE_FAILED;
+        g_rt.Phase = LC_RUNNING;
+        return LIFECYCLE_ERR_STOP_FAILED;
+    }
+
+    int rc = pn->StartFn ? pn->StartFn(pn->Context) : LIFECYCLE_STEP_OK;
+    rn->State = step_to_state_private(rc);
+    g_rt.Phase = LC_RUNNING;
+    return rn->State == LIFECYCLE_STATE_FAILED ? LIFECYCLE_ERR_START_FAILED : LIFECYCLE_OK;
 }
 
 // ====== lifecycle_run_shutdown ======
@@ -977,6 +1083,7 @@ int lifecycle_query_node(uint32_t index, LIFECYCLE_NODE_STATUS *out) {
         out->State = rn->State;
         out->StartMs = rn->StartMs;
         out->StopMs = rn->StopMs;
+        out->RetryCount = rn->RetryCount;
         copy_name_private(out->Name, pn->Name);
         return LIFECYCLE_OK;
     }
@@ -993,6 +1100,7 @@ int lifecycle_query_node(uint32_t index, LIFECYCLE_NODE_STATUS *out) {
     out->State = LIFECYCLE_STATE_IDLE;
     out->StartMs = 0U;
     out->StopMs = 0U;
+    out->RetryCount = 0U;
     copy_name_private(out->Name, pn->Name);
     return LIFECYCLE_OK;
 }
@@ -1013,8 +1121,11 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
         out->RegisteredNodes = g_stage.NodeCount;
         out->PlannedNodes = 0U;
         out->StartedNodes = 0U;
+        out->DegradedNodes = 0U;
         out->FailedNodes = 0U;
+        out->SkippedNodes = 0U;
         out->StoppedNodes = 0U;
+        out->RecoveriesRun = 0U;
         out->TotalStartMs = 0U;
         out->TotalStopMs = 0U;
         out->Sealed = 0U;
@@ -1028,14 +1139,23 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
     out->RegisteredNodes = h->NodeCount;
     out->PlannedNodes = h->PlannedCount;
     out->StartedNodes = 0U;
+    out->DegradedNodes = 0U;
     out->FailedNodes = 0U;
+    out->SkippedNodes = 0U;
     out->StoppedNodes = 0U;
+    out->RecoveriesRun = g_rt.RecoveriesRun;
     for (uint32_t i = 0U; i < h->NodeCount; ++i) {
         if (g_rt.Nodes[i].State == LIFECYCLE_STATE_STARTED) {
             out->StartedNodes++;
         }
+        else if (g_rt.Nodes[i].State == LIFECYCLE_STATE_DEGRADED) {
+            out->DegradedNodes++;
+        }
         else if (g_rt.Nodes[i].State == LIFECYCLE_STATE_FAILED) {
             out->FailedNodes++;
+        }
+        else if (g_rt.Nodes[i].State == LIFECYCLE_STATE_SKIPPED) {
+            out->SkippedNodes++;
         }
         else if (g_rt.Nodes[i].State == LIFECYCLE_STATE_STOPPED) {
             out->StoppedNodes++;

@@ -1,5 +1,28 @@
 # Validazione del consolidamento
 
+## Avvio degradato e recovery 4.6 (14 dicembre 2026, fatta)
+
+Immagine ordinary ELF SHA-256
+`D6CC8AA1726D4A9CA936281C6101272CA069CEEF32130C7D93379DE7EA599DD4`,
+loader UEFI SHA-256
+`8C6F042EB72A6454E9C225E338E0854A8A26FD22F2ED923BB2E250B22BE53102`.
+QEMU q35 TCG con OVMF, 4 vCPU.
+
+- Host 80/80 PASS: aggiunti `lifecycle_degraded` (provider `ANY_OF`
+  degradato/fallito con skip di `vfs` e rollback in ordine inverso anche
+  dei nodi degradati) e `lifecycle_recovery` (retry in startup con
+  cleanup `StopFn`, `lifecycle_recover_node` a runtime con cooldown,
+  tetto `MaxRetries` e verifica statistiche), più test Rust chiusura
+  `SAFE` sui provider `ANY_OF` in `planner.rs`.
+- `layout-check.ps1` PASS (1084 file).
+- QEMU 4 vCPU: `verify-46-shell4` 3/3 PASS, `verify-46-noui` 1/1 PASS,
+  `verify-46-nops2` 1/1 PASS, `verify-46-soak1` 1/1 PASS (8 round, 18
+  migrazioni su tutte e 4 le CPU `0b1111`, vincolati `[2, 2, 1, 1]`,
+  0 overrun, 11488 pagine libere costanti, singolo avvio/arresto).
+- Limiti rimasti: nessuna prova su hardware fisico, CI remota o stress
+  prolungato 30+30 min su questa immagine; `storage/startup.c` raggruppa
+  ancora i descrittori storage+VFS.
+
 ## Dipendenze multiple e allocazione dinamica 4.5 (14 dicembre 2026, fatta)
 
 Immagine ordinary ELF SHA-256

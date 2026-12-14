@@ -577,13 +577,16 @@ static int lc_start_net_private(void *ctx) {
     const LIFECYCLE_BOOT_CTX *boot = ctx;
     if (!x86_virtio_net_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "VIRTIO_NET_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
     if (!x86_virtio_net_device() && !x86_e1000_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "E1000_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
-    return 1;
+    if (!x86_virtio_net_device() && !x86_e1000_device()) {
+        return LIFECYCLE_STEP_DEGRADED;
+    }
+    return LIFECYCLE_STEP_OK;
 }
 
 // ====== lc_stop_net_private ======
@@ -596,6 +599,7 @@ static int lc_stop_net_private(void *ctx) {
 }
 
 X86_SERVICE(net_service) = {
-    SERVICE_NET, SERVICE_IOMMU, 3U, 1U, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK,
-    "net", lc_start_net_private, lc_stop_net_private, NULL
+    SERVICE_NET, SERVICE_IOMMU, 3U, 1U,
+    LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK | LIFECYCLE_FLAG_RECOVERABLE,
+    "net", lc_start_net_private, lc_stop_net_private, NULL, NULL, 0U, 1U, 5000U
 };

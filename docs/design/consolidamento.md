@@ -16,7 +16,9 @@
    nel Manager. 4.4 e 4.4.1 fatte: autoregistrazione COFF e validazione
    SMP stabilizzata nel runner. 4.5 fatta: grafo DAG con dipendenze
    `REQUIRED`/`OPTIONAL`/`ANY_OF`, allocazione dinamica a pagine RO
-   autorizzate sull'heap kernel (rimosso limite 32 nodi). Restano 4.6-4.8.
+   autorizzate sull'heap kernel. 4.6 fatta: avvio degradato, stati
+   `DEGRADED`/`RECOVERING`, recovery finito con cleanup/cooldown e
+   chiusura `SAFE` sui provider `ANY_OF`. Restano 4.7-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -102,6 +104,22 @@ le pagine della policy e le registra con `x86_heap_authorize_ro` affinché
 l'inventario paging verifichi `P=1, R/W=0, NX=1` sulle sole pagine
 autorizzate. `vfs` dichiara `ANY_OF(virtio_blk, ahci, nvme, xhci)`;
 `security` dichiara `REQUIRED(vfs)` + `OPTIONAL(net)`.
+
+### Task 4.6 - avvio degradato e recovery
+
+`StartFn` supporta tre esiti retrocompatibili (`LIFECYCLE_STEP_FAILED=0`,
+`OK=1`, `DEGRADED=2`) mappati su `STARTED`, `DEGRADED` e `FAILED`. Solo
+`STARTED` soddisfa dipendenze `REQUIRED`/`ANY_OF`; in shutdown e rollback
+vengono fermati sia i nodi `STARTED` sia quelli `DEGRADED`. I controller
+storage (`virtio_blk`, `ahci`, `nvme`, `xhci`) non sono essenziali
+singolarmente, mentre `vfs` resta `ESSENTIAL`: in `SAFE` il planner
+mantiene attivi i provider `REQUIRED`/`ANY_OF` dei nodi `ESSENTIAL`
+escludendo `net` (`OPTIONAL`). Il recovery (`LIFECYCLE_FLAG_RECOVERABLE`,
+`MaxRetries <= 3`, `RetryCooldownMs`) esegue sempre `StopFn` prima di
+riprovare `StartFn`, si arresta se il cleanup fallisce e traccia lo stato
+solo in memoria RW (`g_rt.Nodes`) senza alterare le pagine RO della
+policy. `Integrity` registra un check `lifecycle` che segnala `DEGRADED`
+su `FailedNodes > 0`.
 
 ### Alternative iniziali
 

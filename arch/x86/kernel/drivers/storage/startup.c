@@ -14,9 +14,9 @@ static int lc_start_virtio_blk_private(void *ctx) {
     const LIFECYCLE_BOOT_CTX *boot = ctx;
     if (!x86_virtio_blk_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "VIRTIO_BLK_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
-    return 1;
+    return x86_virtio_blk_cache() ? LIFECYCLE_STEP_OK : LIFECYCLE_STEP_DEGRADED;
 }
 
 // ====== lc_stop_virtio_blk_private ======
@@ -28,7 +28,7 @@ static int lc_stop_virtio_blk_private(void *ctx) {
 }
 
 X86_SERVICE(virtio_blk_service) = {
-    SERVICE_VIRTIO_BLK, SERVICE_IOMMU, 2U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    SERVICE_VIRTIO_BLK, SERVICE_IOMMU, 2U, 0U, 0U,
     "virtio_blk", lc_start_virtio_blk_private, lc_stop_virtio_blk_private, NULL
 };
 
@@ -38,9 +38,9 @@ static int lc_start_ahci_private(void *ctx) {
     const LIFECYCLE_BOOT_CTX *boot = ctx;
     if (!x86_ahci_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "AHCI_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
-    return 1;
+    return x86_ahci_cache() ? LIFECYCLE_STEP_OK : LIFECYCLE_STEP_DEGRADED;
 }
 
 // ====== lc_stop_ahci_private ======
@@ -52,7 +52,7 @@ static int lc_stop_ahci_private(void *ctx) {
 }
 
 X86_SERVICE(ahci_service) = {
-    SERVICE_AHCI, SERVICE_IOMMU, 2U, 1U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+    SERVICE_AHCI, SERVICE_IOMMU, 2U, 1U, LIFECYCLE_FLAG_PARALLEL,
     "ahci", lc_start_ahci_private, lc_stop_ahci_private, NULL
 };
 
@@ -62,9 +62,9 @@ static int lc_start_nvme_private(void *ctx) {
     const LIFECYCLE_BOOT_CTX *boot = ctx;
     if (!x86_nvme_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "NVME_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
-    return 1;
+    return x86_nvme_cache() ? LIFECYCLE_STEP_OK : LIFECYCLE_STEP_DEGRADED;
 }
 
 // ====== lc_stop_nvme_private ======
@@ -76,7 +76,7 @@ static int lc_stop_nvme_private(void *ctx) {
 }
 
 X86_SERVICE(nvme_service) = {
-    SERVICE_NVME, SERVICE_IOMMU, 2U, 2U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+    SERVICE_NVME, SERVICE_IOMMU, 2U, 2U, LIFECYCLE_FLAG_PARALLEL,
     "nvme", lc_start_nvme_private, lc_stop_nvme_private, NULL
 };
 
@@ -86,9 +86,9 @@ static int lc_start_xhci_private(void *ctx) {
     const LIFECYCLE_BOOT_CTX *boot = ctx;
     if (!x86_xhci_start(boot->Env, boot->Directory, boot->Clock)) {
         kernel_log(3, "XHCI_START_FAILED");
-        return 0;
+        return LIFECYCLE_STEP_FAILED;
     }
-    return 1;
+    return x86_xhci_ready() ? LIFECYCLE_STEP_OK : LIFECYCLE_STEP_DEGRADED;
 }
 
 // ====== lc_stop_xhci_private ======
@@ -99,7 +99,7 @@ static int lc_stop_xhci_private(void *ctx) {
 }
 
 X86_SERVICE(xhci_service) = {
-    SERVICE_XHCI, SERVICE_IOMMU, 2U, 3U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL,
+    SERVICE_XHCI, SERVICE_IOMMU, 2U, 3U, LIFECYCLE_FLAG_PARALLEL,
     "xhci", lc_start_xhci_private, lc_stop_xhci_private, NULL
 };
 

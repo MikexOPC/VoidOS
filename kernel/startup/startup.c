@@ -49,6 +49,28 @@ static int integrity_recover_net_private(void *ctx) {
     return kernel_net_info(&info) && (!info.Present || info.LinkUp);
 }
 
+// ====== integrity_check_lifecycle_private ======
+
+static uint32_t integrity_check_lifecycle_private(void *ctx, uint32_t *err_out) {
+    (void)ctx;
+    LIFECYCLE_STATS st = {0};
+    if (lifecycle_stats(&st) != LIFECYCLE_OK ||
+        !st.Sealed
+    ) {
+        if (err_out) {
+            *err_out = 1U;
+        }
+        return INTEGRITY_STATE_FAILED;
+    }
+    if (st.FailedNodes > 0U) {
+        if (err_out) {
+            *err_out = st.FailedNodes;
+        }
+        return INTEGRITY_STATE_DEGRADED;
+    }
+    return INTEGRITY_STATE_OK;
+}
+
 // ====== kernel_startup_integrity ======
 
 int kernel_startup_integrity(void) {
@@ -67,6 +89,8 @@ int kernel_startup_integrity(void) {
             integrity_check_vfs_private, NULL, NULL, NULL) != INTEGRITY_OK ||
         integrity_register("net", INTEGRITY_PHASE_BACKGROUND,
             integrity_check_net_private, integrity_recover_net_private, NULL, NULL) != INTEGRITY_OK ||
+        integrity_register("lifecycle", INTEGRITY_PHASE_BACKGROUND,
+            integrity_check_lifecycle_private, NULL, NULL, NULL) != INTEGRITY_OK ||
         !startup_arch_register_checks()
     ) {
         return 0;
@@ -116,6 +140,12 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
             kernel_log(3, "KERNEL_LIFECYCLE_ROLLBACK_FAILED");
         }
         return 0;
+    }
+    LIFECYCLE_STATS st = {0};
+    if (lifecycle_stats(&st) == LIFECYCLE_OK &&
+        st.FailedNodes > 0U
+    ) {
+        (void)kernel_log(1, "KERNEL_LIFECYCLE_BOOT_DEGRADED");
     }
     if (!kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK")) {
         (void)kernel_services_shutdown(kernel_services_sync());

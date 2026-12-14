@@ -17,8 +17,12 @@ pub const LIFECYCLE_PROFILE_SAFE: u16 = 3;
 pub const LIFECYCLE_FLAG_ESSENTIAL: u32 = 1;
 pub const LIFECYCLE_FLAG_PARALLEL: u32 = 2;
 pub const LIFECYCLE_FLAG_DEFER_OK: u32 = 4;
+pub const LIFECYCLE_FLAG_RECOVERABLE: u32 = 8;
 pub const LIFECYCLE_FLAGS_MASK: u32 =
-    LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK;
+    LIFECYCLE_FLAG_ESSENTIAL
+    | LIFECYCLE_FLAG_PARALLEL
+    | LIFECYCLE_FLAG_DEFER_OK
+    | LIFECYCLE_FLAG_RECOVERABLE;
 
 pub const LIFECYCLE_DEP_REQUIRED: u32 = 1;
 pub const LIFECYCLE_DEP_OPTIONAL: u32 = 2;
@@ -465,6 +469,36 @@ pub extern "C" fn lifecycle_plan_build_dag(
         i += 1;
     }
 
+    // In SAFE mode, retain REQUIRED and ANY_OF providers needed by active essential nodes.
+    if profile == LIFECYCLE_PROFILE_SAFE {
+        let mut pull_changed = true;
+        while pull_changed {
+            pull_changed = false;
+            e_idx = 0;
+            while e_idx < resolved_count {
+                if let Some((from_idx, to_idx, kind)) = resolved_edge_get_private(edge_words, e_idx) {
+                    let from_active = (states.get(from_idx).copied().unwrap_or(0) & STATE_ACTIVE) != 0;
+                    let to_active = (states.get(to_idx).copied().unwrap_or(0) & STATE_ACTIVE) != 0;
+                    if from_active &&
+                        !to_active &&
+                        (kind == LIFECYCLE_DEP_REQUIRED || kind == LIFECYCLE_DEP_ANY_OF)
+                    {
+                        if let Some(spec_to) = specs.get(to_idx) {
+                            if spec_to.weight <= max_weight {
+                                if let Some(st) = states.get_mut(to_idx) {
+                                    *st |= STATE_ACTIVE;
+                                }
+                                active_count += 1;
+                                pull_changed = true;
+                            }
+                        }
+                    }
+                }
+                e_idx += 1;
+            }
+        }
+    }
+
     // 5. Fixed-point dependency satisfaction on active set (REQUIRED and ANY_OF).
     let mut changed = true;
     while changed {
@@ -727,15 +761,15 @@ mod tests {
         assert_eq!(startup, [0, 1, 2, 3, 4, 5, 6]);
         assert_eq!(shutdown, [6, 5, 4, 3, 2, 1, 0]);
 
-        // SAFE: filters non-essential 21 and 31; vfs still satisfied by 20; security ignores OPT 31.
+        // SAFE: pulls in non-essential ANY_OF provider 21 for essential vfs, while excluding OPTIONAL net (31).
         let rc_safe = lifecycle_plan_build_dag(
             specs.as_ptr(), 7, edges.as_ptr(), 5, LIFECYCLE_PROFILE_SAFE, 4,
             scratch.as_mut_ptr() as *mut u8, (scratch.len() * 4) as u32,
             startup.as_mut_ptr(), &mut s_len, shutdown.as_mut_ptr(), &mut d_len,
         );
         assert_eq!(rc_safe, LIFECYCLE_PLAN_OK);
-        assert_eq!(s_len, 5);
-        assert_eq!(&startup[..5], &[0, 1, 3, 5, 6]);
+        assert_eq!(s_len, 6);
+        assert_eq!(&startup[..6], &[0, 1, 2, 3, 5, 6]);
     }
 
     #[test]

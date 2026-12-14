@@ -860,7 +860,7 @@ lifecycle_host = executable(
 test('lifecycle_host', lifecycle_host, env: runtime)
 test('lifecycle_rollback', lifecycle_host, args: ['rollback'], env: runtime)
 test('lifecycle_shutdown', lifecycle_host, args: ['shutdown'], env: runtime)
-foreach scenario : ['seal', 'parent', 'reentry', 'registry', 'dag', 'oom', 'dynamic']
+foreach scenario : ['seal', 'parent', 'reentry', 'registry', 'dag', 'oom', 'dynamic', 'degraded', 'recovery']
     test('lifecycle_' + scenario, lifecycle_host, args: [scenario], env: runtime)
 endforeach
 

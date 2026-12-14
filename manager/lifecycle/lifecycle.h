@@ -22,7 +22,14 @@
 #define LIFECYCLE_FLAG_ESSENTIAL     1U
 #define LIFECYCLE_FLAG_PARALLEL      2U
 #define LIFECYCLE_FLAG_DEFER_OK      4U
-#define LIFECYCLE_FLAGS_MASK         (LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK)
+#define LIFECYCLE_FLAG_RECOVERABLE   8U
+#define LIFECYCLE_FLAGS_MASK         (LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK | LIFECYCLE_FLAG_RECOVERABLE)
+
+#define LIFECYCLE_MAX_RETRIES        3U
+
+#define LIFECYCLE_STEP_FAILED        0
+#define LIFECYCLE_STEP_OK            1
+#define LIFECYCLE_STEP_DEGRADED      2
 
 #define LIFECYCLE_DEP_REQUIRED       1U
 #define LIFECYCLE_DEP_OPTIONAL       2U
@@ -33,6 +40,8 @@
 #define LIFECYCLE_STATE_FAILED       2U
 #define LIFECYCLE_STATE_STOPPED      3U
 #define LIFECYCLE_STATE_SKIPPED      4U
+#define LIFECYCLE_STATE_DEGRADED     5U
+#define LIFECYCLE_STATE_RECOVERING   6U
 
 #define LIFECYCLE_OK                 0
 #define LIFECYCLE_ERR_INVALID        (-1)
@@ -44,6 +53,8 @@
 #define LIFECYCLE_ERR_START_FAILED   (-7)
 #define LIFECYCLE_ERR_STOP_FAILED    (-8)
 #define LIFECYCLE_ERR_NOMEM          (-9)
+#define LIFECYCLE_ERR_COOLDOWN       (-10)
+#define LIFECYCLE_ERR_EXHAUSTED      (-11)
 
 // ====== lifecycle ABI structs ======
 
@@ -83,6 +94,8 @@ typedef struct {
     void                 *Context;
     const LIFECYCLE_DEP  *Deps;
     uint32_t              DepCount;
+    uint32_t              MaxRetries;
+    uint32_t              RetryCooldownMs;
 } LIFECYCLE_NODE_DESC;
 
 typedef struct {
@@ -94,6 +107,7 @@ typedef struct {
     uint32_t  State;
     uint32_t  StartMs;
     uint32_t  StopMs;
+    uint32_t  RetryCount;
     char      Name[LIFECYCLE_NAME_BYTES];
 } LIFECYCLE_NODE_STATUS;
 
@@ -103,8 +117,11 @@ typedef struct {
     uint32_t  RegisteredNodes;
     uint32_t  PlannedNodes;
     uint32_t  StartedNodes;
+    uint32_t  DegradedNodes;
     uint32_t  FailedNodes;
+    uint32_t  SkippedNodes;
     uint32_t  StoppedNodes;
+    uint32_t  RecoveriesRun;
     uint32_t  TotalStartMs;
     uint32_t  TotalStopMs;
     uint32_t  Sealed;
@@ -146,6 +163,7 @@ int lifecycle_is_ro_protected(void);
 int lifecycle_register(const LIFECYCLE_NODE_DESC *desc);
 int lifecycle_seal(void);
 int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
+int lifecycle_recover_node(uint32_t id, LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_query_node(uint32_t index, LIFECYCLE_NODE_STATUS *out);
 int lifecycle_stats(LIFECYCLE_STATS *out);

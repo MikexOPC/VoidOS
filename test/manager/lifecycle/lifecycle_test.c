@@ -471,10 +471,139 @@ static void test_dynamic_over_32(void) {
     check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.StoppedNodes == 48U && st.ShutdownDone == 1U, "48 stopped");
 }
 
+typedef struct {
+    uint32_t  StartCalls;
+    uint32_t  StopCalls;
+    uint32_t  FailUntil;
+    int       ReturnDegraded;
+    int       StopFail;
+} RECOVERY_CTX;
+
+// ====== rec_start_private ======
+
+static int rec_start_private(void *ctx) {
+    RECOVERY_CTX *r = (RECOVERY_CTX *)ctx;
+    ++r->StartCalls;
+    if (r->StartCalls <= r->FailUntil) {
+        return LIFECYCLE_STEP_FAILED;
+    }
+    return r->ReturnDegraded ? LIFECYCLE_STEP_DEGRADED : LIFECYCLE_STEP_OK;
+}
+
+// ====== rec_stop_private ======
+
+static int rec_stop_private(void *ctx) {
+    RECOVERY_CTX *r = (RECOVERY_CTX *)ctx;
+    ++r->StopCalls;
+    return r->StopFail ? 0 : 1;
+}
+
+// ====== test_degraded_and_any_of_rollback ======
+
+static void test_degraded_and_any_of_rollback(void) {
+    HOST_ALLOC_CTX alloc = {0};
+    RECOVERY_CTX iommu = {0};
+    RECOVERY_CTX vblk = { .ReturnDegraded = 1 };
+    RECOVERY_CTX ahci = { .FailUntil = 1U };
+    RECOVERY_CTX vfs = {0};
+    const LIFECYCLE_DEP vfs_deps[] = {
+        { 20U, LIFECYCLE_DEP_ANY_OF },
+        { 21U, LIFECYCLE_DEP_ANY_OF }
+    };
+    const LIFECYCLE_NODE_DESC nodes[4] = {
+        { 1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "iommu", rec_start_private, rec_stop_private, &iommu, NULL, 0U, 0U, 0U },
+        { 20U, 1U, 2U, 0U, 0U,
+          "vblk", rec_start_private, rec_stop_private, &vblk, NULL, 0U, 0U, 0U },
+        { 21U, 1U, 2U, 1U, 0U,
+          "ahci", rec_start_private, rec_stop_private, &ahci, NULL, 0U, 0U, 0U },
+        { 30U, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "vfs", rec_start_private, rec_stop_private, &vfs, vfs_deps, 2U, 0U, 0U },
+    };
+
+    // vblk is DEGRADED (absent) and ahci FAILED -> no STARTED ANY_OF provider -> vfs skipped -> rollback stops vblk and iommu.
+    LIFECYCLE_BOOT boot = {
+        .Handoff = NULL,
+        .Nodes = nodes,
+        .Count = 4U,
+        .Canary = 0x2233445566778899ULL,
+        .Protect = accept_ro_private,
+        .Clock = NULL,
+        .ClockContext = NULL,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = host_free_pages_private,
+        .AllocContext = &alloc
+    };
+    check_private(lifecycle_boot(&boot) == LIFECYCLE_ERR_START_FAILED, "rollback when no any_of started");
+    check_private(vfs.StartCalls == 0U, "vfs not started");
+    check_private(vblk.StopCalls == 1U && iommu.StopCalls == 1U, "degraded and started nodes stopped in rollback");
+    LIFECYCLE_STATS st = {0};
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.SkippedNodes == 1U && st.FailedNodes == 1U, "degraded rollback stats");
+}
+
+// ====== test_recovery_policy ======
+
+static void test_recovery_policy(void) {
+    HOST_ALLOC_CTX alloc = {0};
+    TRACE_CTX clock = { .NowMs = 1000ULL };
+    RECOVERY_CTX core = {0};
+    RECOVERY_CTX flaky = { .FailUntil = 1U };
+    RECOVERY_CTX net = { .ReturnDegraded = 1 };
+
+    const LIFECYCLE_NODE_DESC nodes[3] = {
+        { 1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "core", rec_start_private, rec_stop_private, &core, NULL, 0U, 0U, 0U },
+        { 2U, 1U, 2U, 0U, LIFECYCLE_FLAG_RECOVERABLE,
+          "flaky", rec_start_private, rec_stop_private, &flaky, NULL, 0U, 2U, 100U },
+        { 3U, 1U, 3U, 0U, LIFECYCLE_FLAG_RECOVERABLE,
+          "net", rec_start_private, rec_stop_private, &net, NULL, 0U, 2U, 100U },
+    };
+
+    LIFECYCLE_BOOT boot = {
+        .Handoff = NULL,
+        .Nodes = nodes,
+        .Count = 3U,
+        .Canary = 0x33445566778899AAULL,
+        .Protect = accept_ro_private,
+        .Clock = fake_clock_private,
+        .ClockContext = &clock,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = host_free_pages_private,
+        .AllocContext = &alloc
+    };
+    check_private(lifecycle_boot(&boot) == LIFECYCLE_OK, "boot with startup retry");
+    check_private(flaky.StartCalls == 2U && flaky.StopCalls == 1U, "flaky cleaned up and recovered on retry");
+
+    // net started DEGRADED; recover once (still degraded), immediate second attempt hits cooldown, after cooldown succeeds.
+    check_private(lifecycle_recover_node(3U, fake_clock_private, &clock) == LIFECYCLE_OK, "first runtime recover");
+    check_private(net.StopCalls == 1U && net.StartCalls == 2U, "runtime recover ran stop then start");
+    check_private(lifecycle_recover_node(3U, fake_clock_private, &clock) == LIFECYCLE_ERR_COOLDOWN, "cooldown enforced");
+
+    clock.NowMs += 200ULL;
+    net.ReturnDegraded = 0;
+    check_private(lifecycle_recover_node(3U, fake_clock_private, &clock) == LIFECYCLE_OK, "recover after cooldown");
+    LIFECYCLE_NODE_STATUS ns = {0};
+    check_private(lifecycle_query_node(2U, &ns) == LIFECYCLE_OK &&
+        ns.State == LIFECYCLE_STATE_STARTED && ns.RetryCount == 2U, "net now started");
+    check_private(lifecycle_recover_node(3U, fake_clock_private, &clock) == LIFECYCLE_ERR_INVALID, "started node not recovered");
+
+    LIFECYCLE_STATS st = {0};
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.RecoveriesRun == 3U && st.DegradedNodes == 0U, "recovery stats");
+    check_private(lifecycle_run_shutdown(fake_clock_private, &clock) == LIFECYCLE_OK, "clean shutdown");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "degraded")) {
+            test_degraded_and_any_of_rollback();
+            return 0;
+        }
+        if (!strcmp(argv[1], "recovery")) {
+            test_recovery_policy();
+            return 0;
+        }
         if (!strcmp(argv[1], "dag")) {
             test_dag_and_any_of();
             return 0;
