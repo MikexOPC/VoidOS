@@ -1,5 +1,6 @@
 #include "services.h"
 #include "arch/x86/mm/heap/binding.h"
+#include "arch/x86/mm/paging/heap/authority.h"
 #include "arch/x86/kernel/process/gui.h"
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/mm/window/access.h"
@@ -87,11 +88,13 @@ static int integrity_recover_bridge_private(void *ctx)
 // Intel SDM Vol. 3A §4.10.4.2: invlpg + paging generation bump via x86_invalidate_page for SMP coherence.
 int startup_arch_protect_ro(const void *base, uint64_t bytes) {
     uint64_t addr = (uint64_t)(uintptr_t)base;
-    if (!addr
-        || (addr & 4095ULL) != 0ULL
-        || !bytes
-        || (bytes & 4095ULL) != 0ULL
-        || !X86_KERNEL_IMAGE_CONTAINS(addr, bytes)
+    int in_image = X86_KERNEL_IMAGE_CONTAINS(addr, bytes);
+    int in_heap = !in_image && x86_heap_contains(addr, bytes);
+    if (!addr ||
+        (addr & 4095ULL) != 0ULL ||
+        !bytes ||
+        (bytes & 4095ULL) != 0ULL ||
+        (!in_image && !in_heap)
     ) {
         return 0;
     }
@@ -108,8 +111,8 @@ int startup_arch_protect_ro(const void *base, uint64_t bytes) {
         volatile uint64_t *pt = (volatile uint64_t *)(uintptr_t)X86_LAYOUT_RECURSIVE_VIEW(
             X86_LAYOUT_RECURSIVE_SLOT, pml4_i, pdpt_i, pd_i);
         uint64_t pte = pt[pt_i];
-        if ((pte & (pte_present | pte_write | pte_nx)) != (pte_present | pte_write | pte_nx)
-            || (pte & pte_user) != 0ULL
+        if ((pte & (pte_present | pte_write | pte_nx)) != (pte_present | pte_write | pte_nx) ||
+            (pte & pte_user) != 0ULL
         ) {
             return 0;
         }
@@ -119,7 +122,32 @@ int startup_arch_protect_ro(const void *base, uint64_t bytes) {
             return 0;
         }
     }
+    if (in_heap && !x86_heap_authorize_ro(addr, bytes)) {
+        return 0;
+    }
     return 1;
+}
+
+// ====== startup_arch_alloc_pages ======
+
+void *startup_arch_alloc_pages(void *ctx, uint32_t pages) {
+    (void)ctx;
+    KERNEL_HEAP *h = kernel_heap();
+    if (!h || !pages) {
+        return NULL;
+    }
+    return kernel_heap_pages(h, pages);
+}
+
+// ====== startup_arch_free_pages ======
+
+void startup_arch_free_pages(void *ctx, void *ptr, uint32_t pages) {
+    (void)ctx;
+    (void)pages;
+    KERNEL_HEAP *h = kernel_heap();
+    if (h && ptr) {
+        (void)kernel_heap_free(h, ptr);
+    }
 }
 
 // ====== startup_arch_register_checks ======
@@ -178,12 +206,11 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         handoff = &env->Context->Info.Lifecycle;
     }
 
-    LIFECYCLE_NODE_DESC nodes[LIFECYCLE_MAX_NODES];
     uintptr_t begin = (uintptr_t)&services_begin + sizeof(services_begin);
     uintptr_t end = (uintptr_t)&services_end;
     if (end <= begin ||
         (end - begin) % sizeof(services_begin) ||
-        (end - begin) / sizeof(services_begin) > LIFECYCLE_MAX_NODES
+        (end - begin) / sizeof(services_begin) > LIFECYCLE_NODE_LIMIT
     ) {
         return 0;
     }
@@ -193,14 +220,24 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         SERVICE_XHCI, SERVICE_VFS, SERVICE_NET, SERVICE_SECURITY
     };
     uint32_t count = (uint32_t)((end - begin) / sizeof(services_begin));
+    uint32_t node_bytes = count * (uint32_t)sizeof(LIFECYCLE_NODE_DESC);
+    uint32_t node_pages = (node_bytes + 4095U) / 4096U;
+    LIFECYCLE_NODE_DESC *nodes = (LIFECYCLE_NODE_DESC *)startup_arch_alloc_pages(NULL, node_pages);
+    if (!nodes) {
+        kernel_log(3, "KERNEL_SERVICE_REGISTRY_NOMEM");
+        return 0;
+    }
     if (lifecycle_collect((const LIFECYCLE_NODE_DESC *const *)begin, count,
             required, sizeof(required) / sizeof(required[0]), nodes,
-            LIFECYCLE_MAX_NODES, &g_lc_ctx) != LIFECYCLE_OK
+            count, &g_lc_ctx) != LIFECYCLE_OK
     ) {
+        startup_arch_free_pages(NULL, nodes, node_pages);
         kernel_log(3, "KERNEL_SERVICE_REGISTRY_INVALID");
         return 0;
     }
-    return kernel_startup_services(handoff, nodes, count);
+    int ok = kernel_startup_services(handoff, nodes, count);
+    startup_arch_free_pages(NULL, nodes, node_pages);
+    return ok;
 }
 
 // ====== x86_startup_userspace ======

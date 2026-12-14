@@ -105,7 +105,10 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
         .Canary = canary,
         .Protect = startup_arch_protect_ro,
         .Clock = startup_clock_private,
-        .ClockContext = NULL
+        .ClockContext = NULL,
+        .AllocPages = startup_arch_alloc_pages,
+        .FreePages = startup_arch_free_pages,
+        .AllocContext = NULL
     };
     int result = lifecycle_boot(&boot);
     if (result != LIFECYCLE_OK) {

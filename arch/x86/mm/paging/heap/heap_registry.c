@@ -4,6 +4,14 @@
 static const X86_HEAP_AUTH *registered;
 static X86_HEAP_CHECK registered_check;
 
+#define X86_HEAP_MAX_RO_RANGES 16U
+typedef struct {
+    BOOT_U64  Base;
+    BOOT_U64  Bytes;
+} X86_HEAP_RO_RANGE;
+static X86_HEAP_RO_RANGE ro_ranges[X86_HEAP_MAX_RO_RANGES];
+static BOOT_U32 ro_range_count;
+
 // ====== x86_heap_owner ======
 
 const X86_HEAP_AUTH *x86_heap_owner(void) { return registered; }
@@ -49,7 +57,62 @@ int x86_heap_register(const X86_HEAP_AUTH *expected, const X86_HEAP_AUTH *next, 
 
     registered_check = check;
     registered = next;
+    if (!next) {
+        ro_range_count = 0U;
+    }
     return 1;
+}
+
+// ====== x86_heap_contains ======
+
+int x86_heap_contains(BOOT_U64 address, BOOT_U64 bytes)
+{
+    const X86_HEAP_AUTH *owner = registered;
+    if (!owner ||
+        !bytes ||
+        (address & 4095ULL) != 0ULL ||
+        (bytes & 4095ULL) != 0ULL ||
+        address + bytes < address
+    ) {
+        return 0;
+    }
+    BOOT_U64 end = X86_HEAP_VIRTUAL + (BOOT_U64)owner->TotalDataPages * 4096ULL;
+    return address >= X86_HEAP_VIRTUAL && address + bytes <= end;
+}
+
+// ====== x86_heap_authorize_ro ======
+
+int x86_heap_authorize_ro(BOOT_U64 address, BOOT_U64 bytes)
+{
+    if (!x86_heap_contains(address, bytes)) {
+        return 0;
+    }
+    for (BOOT_U32 i = 0U; i < ro_range_count; ++i) {
+        if (os_address_ranges_overlap(address, bytes, ro_ranges[i].Base, ro_ranges[i].Bytes)) {
+            return 0;
+        }
+    }
+    if (ro_range_count >= X86_HEAP_MAX_RO_RANGES) {
+        return 0;
+    }
+    ro_ranges[ro_range_count].Base = address;
+    ro_ranges[ro_range_count].Bytes = bytes;
+    ++ro_range_count;
+    return 1;
+}
+
+// ====== is_authorized_ro_private ======
+
+static int is_authorized_ro_private(BOOT_U64 address)
+{
+    for (BOOT_U32 i = 0U; i < ro_range_count; ++i) {
+        if (address >= ro_ranges[i].Base &&
+            address < ro_ranges[i].Base + ro_ranges[i].Bytes
+        ) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // ====== x86_heap_inputs ======
@@ -111,14 +174,17 @@ BOOT_U32 x86_heap_leaf(BOOT_U64 entry, BOOT_U64 address)
         if (address & 4095) return 0;
 
         if (address >= X86_HEAP_VIRTUAL && address < X86_HEAP_VIRTUAL + (BOOT_U64)owner->TotalDataPages * 4096ULL) {
+            BOOT_U64 expected_flags = is_authorized_ro_private(address)
+                ? 0x8000000000000001ULL
+                : 0x8000000000000003ULL;
             BOOT_U64 page_idx = (address - X86_HEAP_VIRTUAL) / 4096;
             if (page_idx < owner->Data.Pages) {
-                return (entry & ~0x60ULL) == ((owner->Data.Base + page_idx * 4096) | 0x8000000000000003ULL) ? 9 : 0;
+                return (entry & ~0x60ULL) == ((owner->Data.Base + page_idx * 4096) | expected_flags) ? 9 : 0;
             }
             BOOT_U64 off = page_idx - owner->Data.Pages;
             for (BOOT_U32 i = 0; i < owner->ExtraCount; ++i) {
                 if (off < owner->ExtraData[i].Pages) {
-                    return (entry & ~0x60ULL) == ((owner->ExtraData[i].Base + off * 4096) | 0x8000000000000003ULL) ? 9 : 0;
+                    return (entry & ~0x60ULL) == ((owner->ExtraData[i].Base + off * 4096) | expected_flags) ? 9 : 0;
                 }
                 off -= owner->ExtraData[i].Pages;
             }

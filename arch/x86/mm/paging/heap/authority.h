@@ -39,6 +39,8 @@ typedef int (*X86_HEAP_CHECK)(const X86_HEAP_AUTH *);
 
 const X86_HEAP_AUTH *x86_heap_owner(void);
 int x86_heap_register(const X86_HEAP_AUTH *expected, const X86_HEAP_AUTH *next, X86_HEAP_CHECK check);
+int x86_heap_contains(BOOT_U64 address, BOOT_U64 bytes);
+int x86_heap_authorize_ro(BOOT_U64 address, BOOT_U64 bytes);
 int x86_heap_inputs(const KERNEL_PHYSICAL_ALLOCATOR *pool, BOOT_U64 root, BOOT_U64 output, BOOT_U64 bytes,
     X86_HEAP_SNAPSHOT *snapshot);
 BOOT_U32 x86_heap_source(const KERNEL_PHYSICAL_ALLOCATOR *pool, BOOT_U64 physical);

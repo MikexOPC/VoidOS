@@ -1,25 +1,26 @@
 # Stato di VoidOS
 
-## Aggiornamento del 14 dicembre 2026 - task 4.4 e 4.4.1
+## Aggiornamento del 14 dicembre 2026 - task 4.5
 
-Il Manager raccoglie gli otto servizi dichiarati dai sottosistemi.
-Il backend verifica gli ID richiesti prima dell'avvio sequenziale.
-x86 fornisce dispositivi, clock, protezione delle pagine e contesto.
-La mancanza di IOMMU permette il boot. DMAR riconosciuta ma invalida,
-RMRR non supportate o inizializzazione VT-d fallita fermano il boot.
-Una root VirtIO non montabile ferma ancora il boot.
+Il Manager usa un grafo DAG con dipendenze `REQUIRED`, `OPTIONAL` e
+`ANY_OF` (`vfs` dipende da `ANY_OF` su `virtio_blk/ahci/nvme/xhci`,
+`security` dipende da `REQUIRED(vfs)` + `OPTIONAL(net)`). Il vecchio
+limite di 32 nodi legato alla pagina statica da 4 KiB è rimosso: il piano
+sigillato viene allocato dinamicamente a pagine da 4 KiB sull'heap kernel
+e protetto in sola lettura (`PTE.R/W=0`) con autorizzazione esplicita
+nell'inventario paging (`x86_heap_authorize_ro`). Il planner Rust `no_std`
+esegue ordinamento topologico deterministico (Kahn) con priorità per pesi
+e sottopesi dopo la correttezza delle dipendenze.
 
-Task 4.4 e 4.4.1 **fatte** su immagine ordinary (`CD8B1069...`, QEMU/OVMF
-TCG): host 75/75, runner 27/27 unitari e 8/8 di processo, `layout-check`
-1083 file, 8 descrittori verificati nei segmenti RO dell'ELF. Matrice boot
-8/8 (`shell4` 3/3, senza GUI 1/1, USB-only 1/1, 1/2/8 vCPU 1/1 ciascuno),
-3/3 stress brevi 1+1 min (14–15 migrazioni su tutte e 4 le CPU) e 1/1
-stress prolungato 30+30 min (230 round, 608 migrazioni, job vincolati
-`[39, 39, 38, 38]`, 0 overrun, 11491 pagine libere costanti). Vedi
+Task 4.5 **fatta** su immagine ordinary (`C39DD8A6...`, QEMU/OVMF TCG
+4 vCPU): host 78/78 (inclusi `lifecycle_dag`, `lifecycle_oom` e
+`lifecycle_dynamic` a 48 nodi), `layout-check` 1084 file, 3/3 boot
+ordinari, 1/1 senza GUI, 1/1 USB-only, 1/1 stress 1+1 min (36 migrazioni,
+0 overrun, 11488 pagine libere costanti, audit paging RO verde). Vedi
 [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, supporto RMRR assente, attese
 di I/O contabilizzate nel budget di esecuzione, limite noto D-008 sui file
-grandi (divisione rinviata alla task 6). Prossimo passo: task 4.5.
+grandi (divisione rinviata alla task 6). Prossimo passo: task 4.6.
 
 ## Immagine di produzione (3 dicembre 2026)
 

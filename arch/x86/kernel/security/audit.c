@@ -288,8 +288,13 @@ static int lc_start_security_private(void *ctx) {
     return 1;
 }
 
+static const LIFECYCLE_DEP security_deps[] = {
+    { SERVICE_VFS, LIFECYCLE_DEP_REQUIRED },
+    { SERVICE_NET, LIFECYCLE_DEP_OPTIONAL }
+};
+
 X86_SERVICE(security_service) = {
-    SERVICE_SECURITY, SERVICE_VFS, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-    "security", lc_start_security_private, NULL, NULL
+    SERVICE_SECURITY, LIFECYCLE_PARENT_NONE, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    "security", lc_start_security_private, NULL, NULL, security_deps, 2U
 };
 #endif

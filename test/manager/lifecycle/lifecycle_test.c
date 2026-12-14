@@ -1,4 +1,5 @@
 #include "manager/lifecycle/lifecycle.h"
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -299,10 +300,193 @@ static void test_registry(void) {
         trace.Log[2] == 1002U && trace.Log[3] == 1001U, "registry callbacks");
 }
 
+typedef struct {
+    uint32_t  AllocCalls;
+    uint32_t  FailOnCall;
+    uint32_t  ActivePages;
+    uint64_t  LastRoBytes;
+} HOST_ALLOC_CTX;
+
+// ====== host_alloc_pages_private ======
+
+static void *host_alloc_pages_private(void *ctx, uint32_t pages) {
+    HOST_ALLOC_CTX *a = (HOST_ALLOC_CTX *)ctx;
+    ++a->AllocCalls;
+    if (a->FailOnCall && a->AllocCalls == a->FailOnCall) {
+        return NULL;
+    }
+    void *ptr = _aligned_malloc((size_t)pages * 4096U, 4096U);
+    if (ptr) {
+        a->ActivePages += pages;
+    }
+    return ptr;
+}
+
+// ====== host_free_pages_private ======
+
+static void host_free_pages_private(void *ctx, void *ptr, uint32_t pages) {
+    HOST_ALLOC_CTX *a = (HOST_ALLOC_CTX *)ctx;
+    if (ptr) {
+        check_private(a->ActivePages >= pages, "free underflow");
+        a->ActivePages -= pages;
+        _aligned_free(ptr);
+    }
+}
+
+// ====== accept_ro_private ======
+
+static int accept_ro_private(const void *base, uint64_t bytes) {
+    check_private(base != NULL && (bytes & 4095ULL) == 0ULL && bytes > 0ULL, "ro alignment");
+    return 1;
+}
+
+// ====== test_dag_and_any_of ======
+
+static void test_dag_and_any_of(void) {
+    HOST_ALLOC_CTX alloc = {0};
+    TRACE_CTX trace = {0};
+    NODE_BINDING b[5] = {
+        { 1U, 0U, &trace },
+        { 20U, 0U, &trace },
+        { 21U, 0U, &trace },
+        { 30U, 0U, &trace },
+        { 40U, 0U, &trace },
+    };
+    const LIFECYCLE_DEP vfs_deps[] = {
+        { 20U, LIFECYCLE_DEP_ANY_OF },
+        { 21U, LIFECYCLE_DEP_ANY_OF }
+    };
+    const LIFECYCLE_DEP sec_deps[] = {
+        { 30U, LIFECYCLE_DEP_REQUIRED },
+        { 21U, LIFECYCLE_DEP_OPTIONAL }
+    };
+    const LIFECYCLE_NODE_DESC nodes[5] = {
+        { 1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "iommu", step_start_private, step_stop_private, &b[0], NULL, 0U },
+        { 20U, 1U, 2U, 0U, 0U,
+          "vblk", step_start_private, step_stop_private, &b[1], NULL, 0U },
+        { 21U, 1U, 2U, 1U, 0U,
+          "ahci", step_start_private, step_stop_private, &b[2], NULL, 0U },
+        { 30U, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "vfs", step_start_private, step_stop_private, &b[3], vfs_deps, 2U },
+        { 40U, LIFECYCLE_PARENT_NONE, 4U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+          "sec", step_start_private, step_stop_private, &b[4], sec_deps, 2U },
+    };
+
+    // vblk (20) fails at runtime, but ahci (21) succeeds -> ANY_OF satisfied, vfs and sec still start.
+    trace.FailId = 20U;
+    LIFECYCLE_BOOT boot = {
+        .Handoff = NULL,
+        .Nodes = nodes,
+        .Count = 5U,
+        .Canary = 0x1122334455667788ULL,
+        .Protect = accept_ro_private,
+        .Clock = fake_clock_private,
+        .ClockContext = &trace,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = host_free_pages_private,
+        .AllocContext = &alloc
+    };
+    check_private(lifecycle_boot(&boot) == LIFECYCLE_OK, "any_of fallback startup");
+    check_private(lifecycle_is_ro_protected() == 1, "ro protected");
+    check_private(trace.Count == 5U && trace.Log[0] == 1U && trace.Log[1] == 20U &&
+        trace.Log[2] == 21U && trace.Log[3] == 30U && trace.Log[4] == 40U, "dag order");
+    check_private(lifecycle_run_shutdown(fake_clock_private, &trace) == LIFECYCLE_OK, "dag shutdown");
+    check_private(trace.Count == 9U && trace.Log[5] == 1040U && trace.Log[6] == 1030U &&
+        trace.Log[7] == 1021U && trace.Log[8] == 1001U, "reverse shutdown skips failed vblk");
+}
+
+// ====== test_oom_handling ======
+
+static void test_oom_handling(void) {
+    TRACE_CTX trace = {0};
+    NODE_BINDING b = { 1U, 0U, &trace };
+    LIFECYCLE_NODE_DESC node = {
+        1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+        "core", step_start_private, step_stop_private, &b, NULL, 0U
+    };
+
+    // Inject OOM at call 1 (stage nodes), call 2 (policy), call 3 (runtime), call 4 (scratch).
+    for (uint32_t fail_at = 1U; fail_at <= 4U; ++fail_at) {
+        HOST_ALLOC_CTX alloc = { .FailOnCall = fail_at };
+        lifecycle_set_allocator(host_alloc_pages_private, host_free_pages_private, &alloc);
+        check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "oom init");
+        int rc = lifecycle_register(&node);
+        if (fail_at == 1U) {
+            check_private(rc == LIFECYCLE_ERR_NOMEM, "oom on register");
+            check_private(alloc.ActivePages == 0U, "no leak on register oom");
+            continue;
+        }
+        check_private(rc == LIFECYCLE_OK, "register before seal oom");
+        check_private(lifecycle_seal() == LIFECYCLE_ERR_NOMEM, "oom on seal");
+        // Free staging on next init and verify zero leaked pages.
+        check_private(lifecycle_init(NULL) == LIFECYCLE_OK, "cleanup after seal oom");
+        check_private(alloc.ActivePages == 0U, "no leak after seal oom");
+    }
+}
+
+// ====== test_dynamic_over_32 ======
+
+static void test_dynamic_over_32(void) {
+    HOST_ALLOC_CTX alloc = {0};
+    TRACE_CTX trace = {0};
+    NODE_BINDING bindings[48];
+    LIFECYCLE_NODE_DESC nodes[48];
+    for (uint32_t i = 0U; i < 48U; ++i) {
+        bindings[i].Id = i + 1U;
+        bindings[i].Pad = 0U;
+        bindings[i].Trace = &trace;
+        nodes[i].Id = i + 1U;
+        nodes[i].ParentId = i == 0U ? LIFECYCLE_PARENT_NONE : i;
+        nodes[i].Weight = 1U;
+        nodes[i].Subweight = (uint16_t)i;
+        nodes[i].Flags = LIFECYCLE_FLAG_ESSENTIAL;
+        nodes[i].Name = "svc";
+        nodes[i].StartFn = step_start_private;
+        nodes[i].StopFn = step_stop_private;
+        nodes[i].Context = &bindings[i];
+        nodes[i].Deps = NULL;
+        nodes[i].DepCount = 0U;
+    }
+
+    LIFECYCLE_BOOT boot = {
+        .Handoff = NULL,
+        .Nodes = nodes,
+        .Count = 48U,
+        .Canary = 0xAABBCCDDEEFF0011ULL,
+        .Protect = accept_ro_private,
+        .Clock = fake_clock_private,
+        .ClockContext = &trace,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = host_free_pages_private,
+        .AllocContext = &alloc
+    };
+    check_private(lifecycle_boot(&boot) == LIFECYCLE_OK, "48-node dynamic boot");
+    check_private(lifecycle_is_ro_protected() == 1, "48-node ro protected");
+
+    LIFECYCLE_STATS st = {0};
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK, "48-node stats");
+    check_private(st.RegisteredNodes == 48U && st.PlannedNodes == 48U && st.StartedNodes == 48U, "48 started");
+    check_private(lifecycle_run_shutdown(fake_clock_private, &trace) == LIFECYCLE_OK, "48-node shutdown");
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.StoppedNodes == 48U && st.ShutdownDone == 1U, "48 stopped");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "dag")) {
+            test_dag_and_any_of();
+            return 0;
+        }
+        if (!strcmp(argv[1], "oom")) {
+            test_oom_handling();
+            return 0;
+        }
+        if (!strcmp(argv[1], "dynamic")) {
+            test_dynamic_over_32();
+            return 0;
+        }
         if (!strcmp(argv[1], "registry")) {
             test_registry();
             return 0;

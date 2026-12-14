@@ -14,8 +14,9 @@
    GUI e stress 30+30 minuti superati. 4.2 fatta, coordinamento comune
    e backend x86 verificati. 4.3 fatta, ciclo di vita
    nel Manager. 4.4 e 4.4.1 fatte: autoregistrazione COFF e validazione
-   SMP stabilizzata nel runner (rotazione indipendente su 1/2/4/8 vCPU,
-   batch multi-task `auto`, stress 30+30 min). Restano 4.5-4.8.
+   SMP stabilizzata nel runner. 4.5 fatta: grafo DAG con dipendenze
+   `REQUIRED`/`OPTIONAL`/`ANY_OF`, allocazione dinamica a pagine RO
+   autorizzate sull'heap kernel (rimosso limite 32 nodi). Restano 4.6-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -82,6 +83,25 @@ mancanti, assegna il contesto comune dove manca quello del servizio.
 Il planner decide l'ordine con i pesi e le dipendenze esistenti.
 La copia temporanea sullo stack del BSP vive fino a `lifecycle_boot`.
 Il Manager copia i dati prima di avviare le callback.
+
+### Task 4.5 - dipendenze multiple e allocazione dinamica
+
+Il planner Rust (`planner.rs`, `no_std` panic-free, zero heap interno)
+costruisce un DAG su scratch buffer fornito dal chiamante con archi
+tipizzati `REQUIRED`, `OPTIONAL` e `ANY_OF` (retrocompatibile con
+`ParentId`). Rileva cicli sul grafo completo, rifiuta auto-dipendenze,
+duplicati e target assenti, filtra per profilo (`ORDINARY`/`FAST`/`SAFE`)
+e `max_weight`, ed esegue ordinamento topologico deterministico (Kahn)
+rispettando le dipendenze prima di pesi e sottopesi.
+
+Il Manager alloca dinamicamente staging, scratch, stato runtime e pagine
+immutabili della policy tramite `startup_arch_alloc_pages` sull'heap
+kernel (tetto anti-overflow 1024 nodi / 4096 archi, nessun limite fisso
+a 32 nodi). `startup_arch_protect_ro` marca RO (`PTE.R/W=0`, `invlpg`)
+le pagine della policy e le registra con `x86_heap_authorize_ro` affinché
+l'inventario paging verifichi `P=1, R/W=0, NX=1` sulle sole pagine
+autorizzate. `vfs` dichiara `ANY_OF(virtio_blk, ahci, nvme, xhci)`;
+`security` dichiara `REQUIRED(vfs)` + `OPTIONAL(net)`.
 
 ### Alternative iniziali
 

@@ -1,5 +1,29 @@
 # Validazione del consolidamento
 
+## Dipendenze multiple e allocazione dinamica 4.5 (14 dicembre 2026, fatta)
+
+Immagine ordinary ELF SHA-256
+`C39DD8A6C7480E11197AE693C5AF9F33281DA5707625AA0DEEA6C18C9A30A8F8`,
+loader UEFI SHA-256
+`8C6F042EB72A6454E9C225E338E0854A8A26FD22F2ED923BB2E250B22BE53102`.
+QEMU q35 TCG con OVMF, 4 vCPU.
+
+- Host 78/78 PASS: aggiunti `lifecycle_dag` (fallback runtime `ANY_OF` con
+  provider fallito, `REQUIRED`/`OPTIONAL`, shutdown inverso), `lifecycle_oom`
+  (iniezione OOM su tutti e 4 i punti di allocazione in `register` e `seal`
+  con 0 pagine perse) e `lifecycle_dynamic` (48 nodi > vecchio limite 32
+  con protezione RO), oltre ai test Rust DAG/cicli/auto-dipendenza/48 nodi
+  in `planner.rs`.
+- `layout-check.ps1` PASS (1084 file).
+- QEMU 4 vCPU: `verify-45-shell4` 3/3 PASS, `verify-45-noui` 1/1 PASS,
+  `verify-45-nops2` 1/1 PASS, `verify-45-soak1` 1/1 PASS (7 round, 2/2
+  migrabili migrati, 36 migrazioni su tutte e 4 le CPU `0b1111`, vincolati
+  `[2, 1, 1, 1]`, 0 overrun, 11488 pagine libere costanti, audit paging
+  sulle pagine RO dell'heap superato).
+- Limiti rimasti: nessuna prova su hardware fisico, CI remota o stress
+  prolungato 30+30 min su questa immagine; `storage/startup.c` raggruppa
+  ancora i descrittori storage+VFS.
+
 ## Stabilizzazione validazione SMP 4.4.1 e chiusura 4.4 (14 dicembre 2026, fatta)
 
 Stessa immagine ordinary ELF SHA-256

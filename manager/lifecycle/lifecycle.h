@@ -5,8 +5,10 @@
 
 // ====== lifecycle constants ======
 
-// Bounded by the OS boot/shutdown subsystem graph (zero heap allocations).
+// Anti-overflow safety ceilings; runtime storage is dynamically allocated in 4 KiB pages.
 #define LIFECYCLE_MAX_NODES          32U
+#define LIFECYCLE_NODE_LIMIT         1024U
+#define LIFECYCLE_EDGE_LIMIT         4096U
 #define LIFECYCLE_NAME_BYTES         24U
 #define LIFECYCLE_PARENT_NONE        0xFFFFFFFFU
 
@@ -21,6 +23,10 @@
 #define LIFECYCLE_FLAG_PARALLEL      2U
 #define LIFECYCLE_FLAG_DEFER_OK      4U
 #define LIFECYCLE_FLAGS_MASK         (LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK)
+
+#define LIFECYCLE_DEP_REQUIRED       1U
+#define LIFECYCLE_DEP_OPTIONAL       2U
+#define LIFECYCLE_DEP_ANY_OF         3U
 
 #define LIFECYCLE_STATE_IDLE         0U
 #define LIFECYCLE_STATE_STARTED      1U
@@ -37,11 +43,15 @@
 #define LIFECYCLE_ERR_CORRUPT        (-6)
 #define LIFECYCLE_ERR_START_FAILED   (-7)
 #define LIFECYCLE_ERR_STOP_FAILED    (-8)
+#define LIFECYCLE_ERR_NOMEM          (-9)
 
 // ====== lifecycle ABI structs ======
 
 typedef int (*LIFECYCLE_STEP_FN)(void *ctx);
 typedef uint64_t (*LIFECYCLE_CLOCK_FN)(void *ctx);
+typedef int (*LIFECYCLE_PROTECT_RO_FN)(const void *base, uint64_t bytes);
+typedef void *(*LIFECYCLE_ALLOC_PAGES_FN)(void *ctx, uint32_t page_count);
+typedef void (*LIFECYCLE_FREE_PAGES_FN)(void *ctx, void *ptr, uint32_t page_count);
 
 typedef struct {
     uint32_t  Magic;
@@ -57,15 +67,22 @@ typedef struct {
 _Static_assert(sizeof(LIFECYCLE_BOOT_HANDOFF) == 24U, "LifecycleBootHandoff ABI size");
 
 typedef struct {
-    uint32_t           Id;
-    uint32_t           ParentId;
-    uint16_t           Weight;
-    uint16_t           Subweight;
-    uint32_t           Flags;
-    const char        *Name;
-    LIFECYCLE_STEP_FN  StartFn;
-    LIFECYCLE_STEP_FN  StopFn;
-    void              *Context;
+    uint32_t  TargetId;
+    uint32_t  Kind;
+} LIFECYCLE_DEP;
+
+typedef struct {
+    uint32_t              Id;
+    uint32_t              ParentId;
+    uint16_t              Weight;
+    uint16_t              Subweight;
+    uint32_t              Flags;
+    const char           *Name;
+    LIFECYCLE_STEP_FN     StartFn;
+    LIFECYCLE_STEP_FN     StopFn;
+    void                 *Context;
+    const LIFECYCLE_DEP  *Deps;
+    uint32_t              DepCount;
 } LIFECYCLE_NODE_DESC;
 
 typedef struct {
@@ -94,16 +111,6 @@ typedef struct {
     uint32_t  ShutdownDone;
 } LIFECYCLE_STATS;
 
-// ====== lifecycle public API ======
-
-void lifecycle_handoff_init(LIFECYCLE_BOOT_HANDOFF *out,
-                            uint16_t profile,
-                            uint16_t max_weight,
-                            uint32_t loader_boot_ms);
-int lifecycle_handoff_is_valid(const LIFECYCLE_BOOT_HANDOFF *in);
-
-typedef int (*LIFECYCLE_PROTECT_RO_FN)(const void *base, uint64_t bytes);
-
 typedef struct {
     const LIFECYCLE_BOOT_HANDOFF  *Handoff;
     const LIFECYCLE_NODE_DESC     *Nodes;
@@ -112,8 +119,22 @@ typedef struct {
     LIFECYCLE_PROTECT_RO_FN        Protect;
     LIFECYCLE_CLOCK_FN             Clock;
     void                          *ClockContext;
+    LIFECYCLE_ALLOC_PAGES_FN       AllocPages;
+    LIFECYCLE_FREE_PAGES_FN        FreePages;
+    void                          *AllocContext;
 } LIFECYCLE_BOOT;
 
+// ====== lifecycle public API ======
+
+void lifecycle_handoff_init(LIFECYCLE_BOOT_HANDOFF *out,
+                            uint16_t profile,
+                            uint16_t max_weight,
+                            uint32_t loader_boot_ms);
+int lifecycle_handoff_is_valid(const LIFECYCLE_BOOT_HANDOFF *in);
+
+void lifecycle_set_allocator(LIFECYCLE_ALLOC_PAGES_FN alloc_fn,
+                             LIFECYCLE_FREE_PAGES_FN free_fn,
+                             void *ctx);
 int lifecycle_collect(const LIFECYCLE_NODE_DESC *const *entries, uint32_t count,
     const uint32_t *required, uint32_t required_count, LIFECYCLE_NODE_DESC *nodes,
     uint32_t capacity, void *context);

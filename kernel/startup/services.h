@@ -12,6 +12,8 @@ int kernel_services_shutdown(int synced);
 
 uint64_t startup_arch_clock_ms(void);
 int startup_arch_protect_ro(const void *base, uint64_t bytes);
+void *startup_arch_alloc_pages(void *ctx, uint32_t pages);
+void startup_arch_free_pages(void *ctx, void *ptr, uint32_t pages);
 uint32_t startup_arch_check_heap(void *ctx, uint32_t *err_out);
 int startup_arch_register_checks(void);
 void startup_arch_poll(void);

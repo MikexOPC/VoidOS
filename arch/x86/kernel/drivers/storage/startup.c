@@ -126,7 +126,14 @@ static int lc_start_vfs_private(void *ctx) {
     return 1;
 }
 
+static const LIFECYCLE_DEP vfs_deps[] = {
+    { SERVICE_VIRTIO_BLK, LIFECYCLE_DEP_ANY_OF },
+    { SERVICE_AHCI,       LIFECYCLE_DEP_ANY_OF },
+    { SERVICE_NVME,       LIFECYCLE_DEP_ANY_OF },
+    { SERVICE_XHCI,       LIFECYCLE_DEP_ANY_OF }
+};
+
 X86_SERVICE(vfs_service) = {
-    SERVICE_VFS, SERVICE_VIRTIO_BLK, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
-    "vfs", lc_start_vfs_private, NULL, NULL
+    SERVICE_VFS, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    "vfs", lc_start_vfs_private, NULL, NULL, vfs_deps, 4U
 };
