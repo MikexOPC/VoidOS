@@ -122,6 +122,11 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
         return 0;
     }
 
+    const LIFECYCLE_PARALLEL_EXEC parallel = {
+        .RunBatch = startup_arch_parallel_batch,
+        .Context = NULL,
+        .MaxWorkers = startup_arch_parallel_workers()
+    };
     const LIFECYCLE_BOOT boot = {
         .Handoff = handoff,
         .Nodes = nodes,
@@ -132,7 +137,8 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
         .ClockContext = NULL,
         .AllocPages = startup_arch_alloc_pages,
         .FreePages = startup_arch_free_pages,
-        .AllocContext = NULL
+        .AllocContext = NULL,
+        .Parallel = parallel.MaxWorkers > 1U ? &parallel : NULL
     };
     int result = lifecycle_boot(&boot);
     if (result != LIFECYCLE_OK) {

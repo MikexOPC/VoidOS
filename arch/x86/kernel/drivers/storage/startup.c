@@ -28,7 +28,7 @@ static int lc_stop_virtio_blk_private(void *ctx) {
 }
 
 X86_SERVICE(virtio_blk_service) = {
-    SERVICE_VIRTIO_BLK, SERVICE_IOMMU, 2U, 0U, 0U,
+    SERVICE_VIRTIO_BLK, SERVICE_IOMMU, 2U, 0U, LIFECYCLE_FLAG_PARALLEL,
     "virtio_blk", lc_start_virtio_blk_private, lc_stop_virtio_blk_private, NULL
 };
 
@@ -134,6 +134,6 @@ static const LIFECYCLE_DEP vfs_deps[] = {
 };
 
 X86_SERVICE(vfs_service) = {
-    SERVICE_VFS, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL,
+    SERVICE_VFS, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_BSP_ONLY,
     "vfs", lc_start_vfs_private, NULL, NULL, vfs_deps, 4U
 };

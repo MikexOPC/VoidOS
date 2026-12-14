@@ -3,6 +3,9 @@
 #include "arch/x86/kernel/cpu/percpu/service/native/native.h"
 #include "arch/x86/kernel/cpu/percpu/startup/private/frame.h"
 #include "arch/x86/kernel/stack/main.h"
+#ifdef KERNEL_PS2_INPUT
+#include "arch/x86/kernel/startup/services.h"
+#endif
 #if KERNEL_TEST_AP_SERVICE == 9
 #include "../batch/batch.h"
 #elif defined(KERNEL_AP_TASKS)
@@ -36,6 +39,9 @@ void xad_native_poll(void)
             if (!xad_transition(index,index,1,root,2)) fail_private(index,1,root);
         }
 #elif defined(KERNEL_AP_TASKS)
+#ifdef KERNEL_PS2_INPUT
+        x86_startup_ap_poll(index);
+#endif
         uint64_t value = xad_value(index,root);
         if (value != XAD_INVALID && (value & 7) == XAD_START &&
             xad_transition(index,index,value >> 3,root,1)) {

@@ -1,6 +1,11 @@
 #include "arch/x86/kernel/startup/services.h"
 #include "manager.h"
 #include <intrin.h>
+#ifdef KERNEL_AP_RUNTIME
+#include "kernel/sync/lock.h"
+#define X86_IOMMU_LOCK_RANK 180U
+static KERNEL_LOCK iommu_lock;
+#endif
 #include "arch/x86/kernel/interrupts/apic/probe.h"
 #include "arch/x86/kernel/timer/tsc/tsc.h"
 #include "arch/x86/mm/heap/binding.h"
@@ -259,6 +264,9 @@ int x86_iommu_start(
     }
 
     iommu_rt.Active = 1U;
+#ifdef KERNEL_AP_RUNTIME
+    (void)kernel_lock_initialize(&iommu_lock, X86_IOMMU_LOCK_RANK);
+#endif
     return kernel_text("KERNEL_IOMMU_DRHD: ") && kernel_number(dmar.DrhdBase) &&
         kernel_text("\nKERNEL_IOMMU_LEVELS: ") && kernel_number(iommu_rt.Manager.Levels) &&
         kernel_text("\nKERNEL_IOMMU_ROOT: ") && kernel_number(iommu_rt.Manager.RootTablePhys) &&
@@ -278,7 +286,22 @@ int x86_iommu_attach_device(uint8_t bus, uint8_t dev, uint8_t fn, uint32_t *doma
 {
     if (!x86_iommu_active())
         return 1;
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    KERNEL_LOCK_GUARD guard = {0};
+    int locked = 0;
+    if (ctx && iommu_lock.Ready) {
+        if (!kernel_lock_acquire(&iommu_lock, ctx, &guard))
+            return 0;
+        locked = 1;
+    }
+    int ok = x86_vtd_manager_attach(&iommu_rt.Manager, bus, dev, fn, domain_id_out);
+    if (locked)
+        (void)kernel_lock_release(ctx, &guard);
+    return ok;
+#else
     return x86_vtd_manager_attach(&iommu_rt.Manager, bus, dev, fn, domain_id_out);
+#endif
 }
 
 // ====== x86_iommu_map_phys_pages ======
@@ -287,7 +310,22 @@ int x86_iommu_map_phys_pages(uint32_t domain_id, uint64_t phys_base, uint32_t pa
 {
     if (!x86_iommu_active())
         return 1;
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    KERNEL_LOCK_GUARD guard = {0};
+    int locked = 0;
+    if (ctx && iommu_lock.Ready) {
+        if (!kernel_lock_acquire(&iommu_lock, ctx, &guard))
+            return 0;
+        locked = 1;
+    }
+    int ok = x86_vtd_manager_map_phys(&iommu_rt.Manager, domain_id, phys_base, pages, writable);
+    if (locked)
+        (void)kernel_lock_release(ctx, &guard);
+    return ok;
+#else
     return x86_vtd_manager_map_phys(&iommu_rt.Manager, domain_id, phys_base, pages, writable);
+#endif
 }
 
 // ====== x86_iommu_map_virt_pages ======
@@ -298,15 +336,32 @@ int x86_iommu_map_virt_pages(uint32_t domain_id, const void *virt_base, uint32_t
         return 1;
     if (!virt_base || !pages)
         return 0;
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    KERNEL_LOCK_GUARD guard = {0};
+    int locked = 0;
+    if (ctx && iommu_lock.Ready) {
+        if (!kernel_lock_acquire(&iommu_lock, ctx, &guard))
+            return 0;
+        locked = 1;
+    }
+#endif
     const uint8_t *p = (const uint8_t *)virt_base;
+    int ok = 1;
     for (uint32_t i = 0; i < pages; ++i) {
         uint64_t phys = 0ULL;
-        if (!x86_heap_virt_to_phys((uintptr_t)(p + (size_t)i * 4096U), &phys))
-            return 0;
-        if (!x86_vtd_manager_map_phys(&iommu_rt.Manager, domain_id, phys, 1U, writable))
-            return 0;
+        if (!x86_heap_virt_to_phys((uintptr_t)(p + (size_t)i * 4096U), &phys) ||
+            !x86_vtd_manager_map_phys(&iommu_rt.Manager, domain_id, phys, 1U, writable)
+        ) {
+            ok = 0;
+            break;
+        }
     }
-    return 1;
+#ifdef KERNEL_AP_RUNTIME
+    if (locked)
+        (void)kernel_lock_release(ctx, &guard);
+#endif
+    return ok;
 }
 
 // ====== x86_iommu_fault_status ======

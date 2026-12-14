@@ -1,5 +1,47 @@
 # Validazione del consolidamento
 
+## Avvio parallelo controllato 4.7 (14 dicembre 2026, fatta)
+
+Immagine ordinary ELF SHA-256
+`A67FBBBB801115E2FB73781D8A343E4758CB33754DFE6B3C4EFD8929828C3E02`,
+loader UEFI SHA-256
+`8C6F042EB72A6454E9C225E338E0854A8A26FD22F2ED923BB2E250B22BE53102`.
+QEMU q35 TCG con OVMF.
+
+- Difetti reali individuati e corretti durante la validazione:
+  1. Nel trampoline AP (`arch/x86/kernel/cpu/percpu/startup/assembly/trampoline/entry.asm`)
+     i bit `CR0.CD` (30) e `CR0.NW` (29) lasciati a `1` dal reset SIPI non
+     venivano azzerati prima del paging (Intel SDM Vol. 3A §§9.1.1, 11.5.1),
+     facendo girare gli AP con cache disabilitata e fallire `x86_fb_cpu()`
+     sui driver avviati da AP (`ahci`, `nvme`, `xhci`).
+  2. In `kernel/diagnostics/log.c`, `kernel_log()` emetteva 4 chiamate
+     separate a `kernel_text()`, causando interleaving di caratteri sulla
+     seriale tra CPU concorrenti: aggiunta serializzazione per riga sotto
+     `KERNEL_AP_RUNTIME`.
+  3. In `test/manager/lifecycle/lifecycle_test.c`, `nodes[48]` in
+     `test_dynamic_over_32` non era inizializzato a zero (`MaxRetries` /
+     `RetryCooldownMs` sporchi sullo stack).
+- Host 82/82 PASS: aggiunti `lifecycle_parallel` e
+  `lifecycle_parallel_rollback` con thread Win32 reali + ASan.
+- `layout-check.ps1` PASS (1084 file).
+- Gerarchia lock rank verificata senza collisioni (`180 IOMMU < 200 Heap < 240 BSP IRQ < 250 Window < 300 Physical < 900 Scheduler`).
+- QEMU matrice completa sull'immagine unica:
+  - `verify-47-shell4-10`: **10/10 PASS** (SMP 4, `boot_ok=1`, `deg=0`,
+    `vblk=1`, `ahci=1` su tutti e 10 i boot consecutivi).
+  - `verify-47-nops2`: **1/1 PASS** (SMP 4 USB-only, xHCI reale su AP3 in
+    parallelo a VirtIO-blk su BSP e AHCI su AP1).
+  - `verify-47-noui`: **1/1 PASS** (SMP 4 senza GUI).
+  - `verify-47-smp1`: **1/1 PASS** (1 vCPU, fallback sequenziale).
+  - `verify-47-smp2`: **1/1 PASS** (2 vCPU, chunking 2+2).
+  - `verify-47-smp8`: **1/1 PASS** (8 vCPU, cap 4 worker).
+  - `verify-47-soak1`: **1/1 PASS** (SMP 4, 1+1 min / 123 s, 8 round,
+    17 migrazioni su tutte e 4 le CPU `0b1111`, vincolati `[2, 2, 1, 1]`,
+    0 errori, 0 overrun, 11485 pagine libere costanti, PS/2 852/852 byte).
+- Limiti rimasti: nessuna prova su hardware fisico, CI remota o stress
+  prolungato 30+30 min su questa immagine; `manager/lifecycle/lifecycle.c`
+  ha raggiunto 1409 righe (divisione pianificata nella task 6); misurazione
+  comparativa sequenziale vs parallelo rinviata alla task 4.8.
+
 ## Avvio degradato e recovery 4.6 (14 dicembre 2026, fatta)
 
 Immagine ordinary ELF SHA-256

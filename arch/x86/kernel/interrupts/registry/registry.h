@@ -32,6 +32,9 @@ int x86_irq_registry_deliver(X86_IRQ_REGISTRY *registry, BOOT_U32 vector);
 BOOT_U64 x86_irq_registry_deliveries(const X86_IRQ_REGISTRY *registry, const X86_IRQ_TOKEN *token);
 int x86_irq_registry_token_live(const X86_IRQ_REGISTRY *registry, const X86_IRQ_TOKEN *token);
 X86_IRQ_REGISTRY *x86_irq_registry(void);
+X86_IRQ_REGISTRY *x86_irq_registry_bsp(void);
+int x86_irq_registry_bsp_bind(BOOT_U32 vector, X86_IRQ_CALLBACK handle, X86_IRQ_CALLBACK quiet, X86_IRQ_TOKEN *token);
+int x86_irq_registry_bsp_unbind(X86_IRQ_TOKEN *token);
 int x86_irq_wait(volatile BOOT_U32 *counts, BOOT_U32 goal, BOOT_U32 budget);
 // Chiamante ring zero, source Count/Error valida per tutta l'attesa, IF=0.
 // Ritorna 1+HLT eseguiti oppure zero; budget di risvegli, non timeout.

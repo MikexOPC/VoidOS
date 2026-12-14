@@ -72,13 +72,33 @@ int x86_apic_borrow(X86_PAGE_WINDOW *window, BOOT_U64 physical, BOOT_U64 cache,
     BOOT_U64 expected;
     BOOT_U64 budget;
     int result;
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_GUARD wguard = {0};
+    int wlocked = 0;
+    if (!x86_window_lock_acquire(&wguard, &wlocked)) return 0;
+#endif
     if (!operation || !state || (writable != 0 && writable != 1) ||
         !x86_page_window_idle_valid(window) || (physical & 4095) ||
-        physical >= (1ULL << window->Pool->PhysicalBits) || (cache & ~0x98ULL)) return 0;
+        physical >= (1ULL << window->Pool->PhysicalBits) || (cache & ~0x98ULL)) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     entries = x86_window_entries(3);
-    if (!entries) return 0;
+    if (!entries) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     expected = physical | NX | cache | (writable ? 3 : 1);
-    if (!kernel_physical_budget_read(window->Pool, &budget)) return 0;
+    if (!kernel_physical_budget_read(window->Pool, &budget)) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     window->Active = 2;
     entries[WINDOW_LEAF] = expected;
     x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
@@ -88,7 +108,11 @@ int x86_apic_borrow(X86_PAGE_WINDOW *window, BOOT_U64 physical, BOOT_U64 cache,
     entries[WINDOW_LEAF] = 0;
     x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
     window->Active = 0;
-    return result && kernel_physical_budget_matches(window->Pool, budget) && x86_page_window_idle_valid(window);
+    int ok = result && kernel_physical_budget_matches(window->Pool, budget) && x86_page_window_idle_valid(window);
+#ifdef KERNEL_AP_RUNTIME
+    x86_window_lock_release(&wguard, wlocked);
+#endif
+    return ok;
 }
 
 // ====== sole letture dei registri con ripristino del selettore ===== //

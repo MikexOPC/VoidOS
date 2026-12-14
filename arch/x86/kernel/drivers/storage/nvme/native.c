@@ -354,13 +354,13 @@ static int enable_msix_private(uint64_t range_base, const uint8_t cfg[256], uint
             uint64_t addr_hi = 0ULL;
             uint64_t data = X86_NVME_VECTOR;
             uint64_t ctrl = 0ULL;
-            if (!x86_irq_registry_bind(x86_irq_registry(), X86_NVME_VECTOR, nvme_irq_handle, nvme_irq_quiet, &nvme_rt.IrqToken))
+            if (!x86_irq_registry_bsp_bind(X86_NVME_VECTOR, nvme_irq_handle, nvme_irq_quiet, &nvme_rt.IrqToken))
                 return 0;
             if (!mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 0U, 4U, 1, &addr_lo) ||
                 !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 4U, 4U, 1, &addr_hi) ||
                 !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 8U, 4U, 1, &data) ||
                 !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 12U, 4U, 1, &ctrl)) {
-                (void)x86_irq_registry_unbind(x86_irq_registry(), &nvme_rt.IrqToken);
+                (void)x86_irq_registry_bsp_unbind(&nvme_rt.IrqToken);
                 return 0;
             }
             uint32_t mc = 0U;
@@ -486,7 +486,7 @@ void x86_nvme_stop(void)
         nvme_rt.Ready = 0U;
     }
     if (nvme_rt.IrqEnabled && nvme_rt.IrqToken.Id) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &nvme_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&nvme_rt.IrqToken);
         nvme_rt.IrqEnabled = 0U;
     }
 }

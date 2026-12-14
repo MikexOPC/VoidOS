@@ -1,6 +1,10 @@
 #ifndef OS_X86_PAGE_WINDOW_H
 #define OS_X86_PAGE_WINDOW_H
 #include "kernel/mm/physical/allocator.h"
+#ifdef KERNEL_AP_RUNTIME
+#include "kernel/sync/lock.h"
+#endif
+#define X86_WINDOW_LOCK_RANK 250U
 typedef struct {
     BOOT_U64 Self, Root;
     KERNEL_PHYSICAL_ALLOCATOR *Pool;
@@ -8,6 +12,10 @@ typedef struct {
     BOOT_U32 Ready, Active;
 } X86_PAGE_WINDOW;
 int x86_page_window_initialize(X86_PAGE_WINDOW *window, KERNEL_PHYSICAL_ALLOCATOR *pool, BOOT_U64 root);
+#ifdef KERNEL_AP_RUNTIME
+int x86_window_lock_acquire(KERNEL_LOCK_GUARD *guard, int *locked_out);
+void x86_window_lock_release(KERNEL_LOCK_GUARD *guard, int locked);
+#endif
 int x86_page_window_acquire(X86_PAGE_WINDOW *window, BOOT_U64 pages);
 int x86_page_window_release(X86_PAGE_WINDOW *window);
 int x86_page_window_idle_valid(const X86_PAGE_WINDOW *window);

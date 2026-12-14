@@ -30,5 +30,6 @@ typedef struct {
 int x86_startup_services(const X86_WATCHDOG_ENV *env, const X86_PM_CLOCK *clock,
     const KERNEL_ACPI_DIRECTORY *directory);
 int x86_startup_userspace(const X86_WATCHDOG_ENV *env);
+void x86_startup_ap_poll(uint32_t cpu);
 
 #endif

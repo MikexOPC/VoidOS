@@ -7,6 +7,9 @@
 #include "arch/x86/kernel/cpu/percpu/percpu.h"
 #ifdef KERNEL_AP_RUNTIME
 #include "arch/x86/kernel/cpu/percpu/service/native/native.h"
+#include "kernel/sync/lock.h"
+#define X86_IRQ_BSP_LOCK_RANK 240U
+static KERNEL_LOCK irq_bsp_lock;
 #endif
 #ifdef KERNEL_PS2_INPUT
 #include "arch/x86/kernel/scheduler/irq/preempt.h"
@@ -397,4 +400,71 @@ X86_IRQ_REGISTRY *x86_irq_registry(void)
     X86_IRQ_CPU *local = local_private();
     return local && local->Ready && installed && x86_exception_environment() &&
         x86_irq_registry_validate(&local->Registry) ? &local->Registry : NULL;
+}
+
+// ====== x86_irq_registry_bsp ======
+
+X86_IRQ_REGISTRY *x86_irq_registry_bsp(void)
+{
+    X86_IRQ_CPU *bsp = &irq_cpus[0];
+    return bsp->Ready && installed && x86_exception_environment() &&
+        x86_irq_registry_validate(&bsp->Registry) ? &bsp->Registry : NULL;
+}
+
+// ====== x86_irq_registry_bsp_bind ======
+
+int x86_irq_registry_bsp_bind(BOOT_U32 vector, X86_IRQ_CALLBACK handle,
+    X86_IRQ_CALLBACK quiet, X86_IRQ_TOKEN *token)
+{
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    KERNEL_LOCK_GUARD guard = {0};
+    int locked = 0;
+    if (ctx) {
+        if (!irq_bsp_lock.Ready) {
+            (void)kernel_lock_initialize(&irq_bsp_lock, X86_IRQ_BSP_LOCK_RANK);
+        }
+        if (irq_bsp_lock.Ready) {
+            if (!kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)) {
+                return 0;
+            }
+            locked = 1;
+        }
+    }
+    X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
+    int ok = reg ? x86_irq_registry_bind(reg, vector, handle, quiet, token) : 0;
+    if (locked) {
+        (void)kernel_lock_release(ctx, &guard);
+    }
+    return ok;
+#else
+    X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
+    return reg ? x86_irq_registry_bind(reg, vector, handle, quiet, token) : 0;
+#endif
+}
+
+// ====== x86_irq_registry_bsp_unbind ======
+
+int x86_irq_registry_bsp_unbind(X86_IRQ_TOKEN *token)
+{
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    KERNEL_LOCK_GUARD guard = {0};
+    int locked = 0;
+    if (ctx && irq_bsp_lock.Ready) {
+        if (!kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)) {
+            return 0;
+        }
+        locked = 1;
+    }
+    X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
+    int ok = reg ? x86_irq_registry_unbind(reg, token) : 0;
+    if (locked) {
+        (void)kernel_lock_release(ctx, &guard);
+    }
+    return ok;
+#else
+    X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
+    return reg ? x86_irq_registry_unbind(reg, token) : 0;
+#endif
 }

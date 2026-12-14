@@ -326,7 +326,7 @@ static int discover_pci_private(
 // PCI Local Bus Spec 3.0 §6.8.1 (MSI Cap 0x05) & Intel SDM Vol. 3A §11.11 (LAPIC MSI address 0xFEE00000).
 static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
 {
-    if (!(pci_cfg[0x06U] & 0x10U) || !e1000_rt.EcamRangeBase || !x86_irq_registry())
+    if (!(pci_cfg[0x06U] & 0x10U) || !e1000_rt.EcamRangeBase || !x86_irq_registry_bsp())
         return 0;
     uint32_t cap = pci_cfg[0x34U] & 0xFCU;
     uint32_t msi_cap = 0U;
@@ -340,14 +340,14 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
     if (!msi_cap || msi_cap + 12U > 256U)
         return 0;
 
-    if (!x86_irq_registry_bind(x86_irq_registry(), X86_E1000_VECTOR,
+    if (!x86_irq_registry_bsp_bind(X86_E1000_VECTOR,
             e1000_irq_handle_private, e1000_irq_quiet_private, &e1000_rt.IrqToken))
         return 0;
 
     uint32_t ctrl = 0U;
     if (!ecam_rw_private(e1000_rt.Window, e1000_rt.UcCacheBits, e1000_rt.EcamRangeBase,
             e1000_rt.Bus, e1000_rt.Device, e1000_rt.Function, msi_cap + 2U, 2U, 0, &ctrl)) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &e1000_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&e1000_rt.IrqToken);
         return 0;
     }
     int is_64 = (ctrl & 0x0080U) != 0U;
@@ -373,7 +373,7 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
         !ecam_rw_private(e1000_rt.Window, e1000_rt.UcCacheBits, e1000_rt.EcamRangeBase,
             e1000_rt.Bus, e1000_rt.Device, e1000_rt.Function, msi_cap + 2U, 2U, 0, &readback) ||
         (readback & 0x0001U) == 0U) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &e1000_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&e1000_rt.IrqToken);
         return 0;
     }
 
@@ -408,8 +408,8 @@ void x86_e1000_stop(void)
                 e1000_rt.Bus, e1000_rt.Device, e1000_rt.Function, e1000_rt.MsiCapOffset + 2U, 2U, 1, &ctrl);
         }
     }
-    if (x86_irq_registry())
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &e1000_rt.IrqToken);
+    if (x86_irq_registry_bsp())
+        (void)x86_irq_registry_bsp_unbind(&e1000_rt.IrqToken);
     e1000_rt.IrqEnabled = 0U;
 }
 

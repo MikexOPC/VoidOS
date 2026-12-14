@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 
 typedef struct {
     uint32_t  Log[16];
@@ -431,7 +432,7 @@ static void test_dynamic_over_32(void) {
     HOST_ALLOC_CTX alloc = {0};
     TRACE_CTX trace = {0};
     NODE_BINDING bindings[48];
-    LIFECYCLE_NODE_DESC nodes[48];
+    LIFECYCLE_NODE_DESC nodes[48] = {0};
     for (uint32_t i = 0U; i < 48U; ++i) {
         bindings[i].Id = i + 1U;
         bindings[i].Pad = 0U;
@@ -592,10 +593,175 @@ static void test_recovery_policy(void) {
     check_private(lifecycle_run_shutdown(fake_clock_private, &clock) == LIFECYCLE_OK, "clean shutdown");
 }
 
+// ====== win32_worker_private ======
+
+static DWORD WINAPI win32_worker_private(LPVOID param) {
+    LIFECYCLE_WORK_ITEM *item = (LIFECYCLE_WORK_ITEM *)param;
+    item->Result = item->StartFn ? item->StartFn(item->Context) : LIFECYCLE_STEP_OK;
+    item->ElapsedMs = 1U;
+    return 0;
+}
+
+// ====== win32_run_batch_private ======
+
+static int win32_run_batch_private(void *exec_ctx, LIFECYCLE_WORK_ITEM *items,
+    uint32_t count, uint32_t max_workers) {
+    uint32_t *batches = (uint32_t *)exec_ctx;
+    if (batches) {
+        ++(*batches);
+    }
+    uint32_t offset = 0U;
+    while (offset < count) {
+        uint32_t chunk = count - offset;
+        if (chunk > max_workers) {
+            chunk = max_workers;
+        }
+        HANDLE threads[8];
+        if (chunk > 8U) {
+            chunk = 8U;
+        }
+        for (uint32_t i = 0U; i < chunk; ++i) {
+            threads[i] = CreateThread(NULL, 0, win32_worker_private, &items[offset + i], 0, NULL);
+            if (!threads[i]) {
+                WaitForMultipleObjects(i, threads, TRUE, INFINITE);
+                for (uint32_t j = 0U; j < i; ++j) {
+                    CloseHandle(threads[j]);
+                }
+                return 0;
+            }
+        }
+        WaitForMultipleObjects(chunk, threads, TRUE, INFINITE);
+        for (uint32_t i = 0U; i < chunk; ++i) {
+            CloseHandle(threads[i]);
+        }
+        offset += chunk;
+    }
+    return 1;
+}
+
+typedef struct {
+    volatile LONG *InFlight;
+    volatile LONG *MaxInFlight;
+    volatile LONG *StopCount;
+    DWORD          MainThreadId;
+    int            ExpectBsp;
+    int            Fail;
+} PAR_NODE_CTX;
+
+// ====== par_start_private ======
+
+static int par_start_private(void *ctx) {
+    PAR_NODE_CTX *p = (PAR_NODE_CTX *)ctx;
+    if (p->ExpectBsp) {
+        check_private(GetCurrentThreadId() == p->MainThreadId, "bsp_only ran on worker");
+    }
+    LONG cur = InterlockedIncrement(p->InFlight);
+    for (;;) {
+        LONG prev = *p->MaxInFlight;
+        if (cur <= prev || InterlockedCompareExchange(p->MaxInFlight, cur, prev) == prev) {
+            break;
+        }
+    }
+    Sleep(15);
+    InterlockedDecrement(p->InFlight);
+    return p->Fail ? LIFECYCLE_STEP_FAILED : LIFECYCLE_STEP_OK;
+}
+
+// ====== par_stop_private ======
+
+static int par_stop_private(void *ctx) {
+    PAR_NODE_CTX *p = (PAR_NODE_CTX *)ctx;
+    if (p->StopCount) {
+        InterlockedIncrement(p->StopCount);
+    }
+    return 1;
+}
+
+// ====== test_parallel_waves ======
+
+static void test_parallel_waves(int fail_essential) {
+    HOST_ALLOC_CTX alloc = {0};
+    volatile LONG in_flight = 0;
+    volatile LONG max_in_flight = 0;
+    volatile LONG stop_count = 0;
+    DWORD main_tid = GetCurrentThreadId();
+    uint32_t batches = 0U;
+
+    PAR_NODE_CTX c_root = { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 };
+    PAR_NODE_CTX c_a    = { &in_flight, &max_in_flight, &stop_count, main_tid, 0, 0 };
+    PAR_NODE_CTX c_b    = { &in_flight, &max_in_flight, &stop_count, main_tid, 0, fail_essential };
+    PAR_NODE_CTX c_c    = { &in_flight, &max_in_flight, &stop_count, main_tid, 0, 0 };
+    PAR_NODE_CTX c_bsp  = { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 };
+    PAR_NODE_CTX c_tail = { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 };
+
+    const LIFECYCLE_DEP tail_deps[] = {
+        { 20U, LIFECYCLE_DEP_ANY_OF },
+        { 21U, LIFECYCLE_DEP_ANY_OF },
+        { 22U, LIFECYCLE_DEP_ANY_OF }
+    };
+    const LIFECYCLE_NODE_DESC nodes[6] = {
+        { 1U, LIFECYCLE_PARENT_NONE, 1U, 0U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_BSP_ONLY,
+          "iommu", par_start_private, par_stop_private, &c_root, NULL, 0U, 0U, 0U },
+        { 20U, 1U, 2U, 0U, LIFECYCLE_FLAG_PARALLEL,
+          "ahci", par_start_private, par_stop_private, &c_a, NULL, 0U, 0U, 0U },
+        { 21U, 1U, 2U, 1U, LIFECYCLE_FLAG_PARALLEL | (fail_essential ? LIFECYCLE_FLAG_ESSENTIAL : 0U),
+          "nvme", par_start_private, par_stop_private, &c_b, NULL, 0U, 0U, 0U },
+        { 22U, 1U, 2U, 2U, LIFECYCLE_FLAG_PARALLEL,
+          "xhci", par_start_private, par_stop_private, &c_c, NULL, 0U, 0U, 0U },
+        { 23U, 1U, 2U, 3U, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_BSP_ONLY,
+          "bsp_drv", par_start_private, par_stop_private, &c_bsp, NULL, 0U, 0U, 0U },
+        { 30U, LIFECYCLE_PARENT_NONE, 3U, 0U, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_BSP_ONLY,
+          "vfs", par_start_private, par_stop_private, &c_tail, tail_deps, 3U, 0U, 0U },
+    };
+
+    const LIFECYCLE_PARALLEL_EXEC exec = {
+        .RunBatch = win32_run_batch_private,
+        .Context = &batches,
+        .MaxWorkers = 3U
+    };
+    LIFECYCLE_BOOT boot = {
+        .Handoff = NULL,
+        .Nodes = nodes,
+        .Count = 6U,
+        .Canary = 0x445566778899AABBULL,
+        .Protect = accept_ro_private,
+        .Clock = NULL,
+        .ClockContext = NULL,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = host_free_pages_private,
+        .AllocContext = &alloc,
+        .Parallel = &exec
+    };
+
+    int rc = lifecycle_boot(&boot);
+    check_private(batches == 1U, "one parallel wave dispatched");
+    check_private(max_in_flight >= 2, "real concurrent execution observed");
+
+    if (fail_essential) {
+        check_private(rc == LIFECYCLE_ERR_START_FAILED, "concurrent essential failure rolled back");
+        // root + ahci + xhci started before rollback; bsp_drv and vfs cancelled.
+        check_private(stop_count == 3, "started nodes rolled back cleanly");
+    } else {
+        check_private(rc == LIFECYCLE_OK, "parallel wave boot ok");
+        LIFECYCLE_STATS st = {0};
+        check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.StartedNodes == 6U, "all 6 started");
+        check_private(lifecycle_run_shutdown(NULL, NULL) == LIFECYCLE_OK, "parallel shutdown ok");
+        check_private(stop_count == 6, "all 6 stopped");
+    }
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "parallel")) {
+            test_parallel_waves(0);
+            return 0;
+        }
+        if (!strcmp(argv[1], "parallel_rollback")) {
+            test_parallel_waves(1);
+            return 0;
+        }
         if (!strcmp(argv[1], "degraded")) {
             test_degraded_and_any_of_rollback();
             return 0;

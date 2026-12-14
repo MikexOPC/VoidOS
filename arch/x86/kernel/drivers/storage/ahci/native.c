@@ -324,7 +324,7 @@ static int verify_io_private(KERNEL_BLOCK_CACHE *cache)
 // PCI Local Bus Spec 3.0 §6.8.1 (MSI Cap 0x05) & Intel SDM Vol. 3A §11.11 (LAPIC MSI address 0xFEE00000).
 static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
 {
-    if (!(pci_cfg[0x06U] & 0x10U) || !ahci_rt.EcamRangeBase || !x86_irq_registry())
+    if (!(pci_cfg[0x06U] & 0x10U) || !ahci_rt.EcamRangeBase || !x86_irq_registry_bsp())
         return 0;
     uint32_t cap = pci_cfg[0x34U] & 0xFCU;
     uint32_t msi_cap = 0U;
@@ -338,14 +338,14 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
     if (!msi_cap || msi_cap + 12U > 256U)
         return 0;
 
-    if (!x86_irq_registry_bind(x86_irq_registry(), X86_AHCI_VECTOR,
+    if (!x86_irq_registry_bsp_bind(X86_AHCI_VECTOR,
             ahci_irq_handle_private, ahci_irq_quiet_private, &ahci_rt.IrqToken))
         return 0;
 
     uint32_t ctrl = 0, readback = 0, cmd = 0;
     if (!ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
             ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 2U, 2U, 0, &ctrl)) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &ahci_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
         return 0;
     }
     int is_64 = (ctrl & 0x0080U) != 0U;
@@ -364,7 +364,7 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
             ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 8U, 2U, 1, &data);
     }
     if (!ok) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &ahci_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
         return 0;
     }
 
@@ -375,7 +375,7 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
         !ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
             ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 2U, 2U, 0, &readback) ||
         (readback & 0x0001U) == 0U) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &ahci_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
         return 0;
     }
     if (ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
@@ -403,8 +403,8 @@ void x86_ahci_stop(void)
                 ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, ahci_rt.MsiCapOffset + 2U, 2U, 1, &ctrl);
         }
     }
-    if (ahci_rt.IrqToken.Id && x86_irq_registry())
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &ahci_rt.IrqToken);
+    if (ahci_rt.IrqToken.Id && x86_irq_registry_bsp())
+        (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
     ahci_rt.IrqEnabled = 0U;
     ahci_rt.Driver.Transport.IrqEnabled = 0U;
 }

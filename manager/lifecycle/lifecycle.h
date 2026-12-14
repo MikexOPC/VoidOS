@@ -23,7 +23,8 @@
 #define LIFECYCLE_FLAG_PARALLEL      2U
 #define LIFECYCLE_FLAG_DEFER_OK      4U
 #define LIFECYCLE_FLAG_RECOVERABLE   8U
-#define LIFECYCLE_FLAGS_MASK         (LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK | LIFECYCLE_FLAG_RECOVERABLE)
+#define LIFECYCLE_FLAG_BSP_ONLY      16U
+#define LIFECYCLE_FLAGS_MASK         (LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK | LIFECYCLE_FLAG_RECOVERABLE | LIFECYCLE_FLAG_BSP_ONLY)
 
 #define LIFECYCLE_MAX_RETRIES        3U
 
@@ -129,6 +130,27 @@ typedef struct {
 } LIFECYCLE_STATS;
 
 typedef struct {
+    uint32_t           NodeIndex;
+    LIFECYCLE_STEP_FN  StartFn;
+    void              *Context;
+    int                Result;
+    uint32_t           ElapsedMs;
+} LIFECYCLE_WORK_ITEM;
+
+typedef int (*LIFECYCLE_PARALLEL_BATCH_FN)(
+    void *exec_ctx,
+    LIFECYCLE_WORK_ITEM *items,
+    uint32_t count,
+    uint32_t max_workers
+);
+
+typedef struct {
+    LIFECYCLE_PARALLEL_BATCH_FN  RunBatch;
+    void                        *Context;
+    uint32_t                     MaxWorkers;
+} LIFECYCLE_PARALLEL_EXEC;
+
+typedef struct {
     const LIFECYCLE_BOOT_HANDOFF  *Handoff;
     const LIFECYCLE_NODE_DESC     *Nodes;
     uint32_t                       Count;
@@ -139,6 +161,7 @@ typedef struct {
     LIFECYCLE_ALLOC_PAGES_FN       AllocPages;
     LIFECYCLE_FREE_PAGES_FN        FreePages;
     void                          *AllocContext;
+    const LIFECYCLE_PARALLEL_EXEC *Parallel;
 } LIFECYCLE_BOOT;
 
 // ====== lifecycle public API ======
@@ -163,6 +186,9 @@ int lifecycle_is_ro_protected(void);
 int lifecycle_register(const LIFECYCLE_NODE_DESC *desc);
 int lifecycle_seal(void);
 int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
+int lifecycle_run_startup_parallel(const LIFECYCLE_PARALLEL_EXEC *exec,
+                                   LIFECYCLE_CLOCK_FN clock_ms,
+                                   void *clock_ctx);
 int lifecycle_recover_node(uint32_t id, LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_query_node(uint32_t index, LIFECYCLE_NODE_STATUS *out);

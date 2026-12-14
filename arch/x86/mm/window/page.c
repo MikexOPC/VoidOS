@@ -10,6 +10,9 @@
 #define PAGE_ADDRESS 0x000ffffffffff000ULL
 #define PAGE_AD 0x60ULL
 #define WINDOW_LEAF ((X86_KERNEL_PAGE_WINDOW >> 12) & 511)
+#ifdef KERNEL_AP_RUNTIME
+static KERNEL_LOCK window_lock;
+#endif
 BOOT_U64 x86_window_span(BOOT_U64 pages);
 BOOT_U64 x86_window_frame(BOOT_U64 base, BOOT_U64 pages, BOOT_U32 bits);
 
@@ -117,8 +120,45 @@ int x86_page_window_initialize(X86_PAGE_WINDOW *window, KERNEL_PHYSICAL_ALLOCATO
     window->Root = root;
     window->Pool = pool;
     window->Ready = 1;
+#ifdef KERNEL_AP_RUNTIME
+    if (!window_lock.Ready) {
+        (void)kernel_lock_initialize(&window_lock, X86_WINDOW_LOCK_RANK);
+    }
+#endif
     return 1;
 }
+
+#ifdef KERNEL_AP_RUNTIME
+// ====== x86_window_lock_acquire ======
+
+int x86_window_lock_acquire(KERNEL_LOCK_GUARD *guard, int *locked_out) {
+    if (!guard || !locked_out) {
+        return 0;
+    }
+    *locked_out = 0;
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    if (!ctx || !window_lock.Ready) {
+        return 1;
+    }
+    if (!kernel_lock_acquire(&window_lock, ctx, guard)) {
+        return 0;
+    }
+    *locked_out = 1;
+    return 1;
+}
+
+// ====== x86_window_lock_release ======
+
+void x86_window_lock_release(KERNEL_LOCK_GUARD *guard, int locked) {
+    if (!locked || !guard) {
+        return;
+    }
+    KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
+    if (ctx) {
+        (void)kernel_lock_release(ctx, guard);
+    }
+}
+#endif
 
 // ====== invalidazione di ogni pagina dopo il batch di modifiche PTE ===== //
 
@@ -507,12 +547,32 @@ int x86_page_window_read_acpi(X86_PAGE_WINDOW *window, const KERNEL_BOOT_CONTEXT
     BOOT_U64 base, span, copied = 0, address = (BOOT_U64)output;
     volatile BOOT_U64 *entries;
     volatile unsigned char *source;
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_GUARD wguard = {0};
+    int wlocked = 0;
+    if (!x86_window_lock_acquire(&wguard, &wlocked)) return 0;
+#endif
     if (!context || !output || !bytes || bytes > 65536 || address > ~0ULL - bytes ||
         !window_valid(window) || window->Active || !leaves_match(window) ||
-        !kernel_validate_contract(&context->Info, window->Root, context->Info.KernelEntry)) return 0;
-    if ((BOOT_U64)context->MemoryMap > ~0ULL - context->Info.MemoryMapCapacity) return 0;
+        !kernel_validate_contract(&context->Info, window->Root, context->Info.KernelEntry)) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
+    if ((BOOT_U64)context->MemoryMap > ~0ULL - context->Info.MemoryMapCapacity) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     if (physical < 4096 || physical >= (1ULL << window->Pool->PhysicalBits) ||
-        bytes > (1ULL << window->Pool->PhysicalBits) - physical) return 0;
+        bytes > (1ULL << window->Pool->PhysicalBits) - physical) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     base = physical & ~4095ULL;
     span = ((physical - base + bytes + 4095) / 4096) * 4096;
     if (os_address_ranges_overlap(address, bytes, (BOOT_U64)window, sizeof(*window)) ||
@@ -520,11 +580,20 @@ int x86_page_window_read_acpi(X86_PAGE_WINDOW *window, const KERNEL_BOOT_CONTEXT
         os_address_ranges_overlap(address, bytes, (BOOT_U64)context, sizeof(*context)) ||
         os_address_ranges_overlap(address, bytes, (BOOT_U64)context->MemoryMap, context->Info.MemoryMapCapacity) ||
         os_address_ranges_overlap(address, bytes, X86_KERNEL_PAGE_WINDOW, X86_KERNEL_WINDOW_BYTES) ||
-        !acpi_range(context, base, span)) return 0;
+        !acpi_range(context, base, span)) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     source = x86_window_bytes();
     entries = x86_window_entries(3);
-    if (!source || !entries) return 0;
-    // UP e IF=0: nessun altro utilizzatore puo entrare durante il prestito.
+    if (!source || !entries) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
+        return 0;
+    }
     while (copied < bytes) {
         BOOT_U64 current = physical + copied, offset = current & 4095, index;
         BOOT_U64 amount = bytes - copied;
@@ -535,6 +604,9 @@ int x86_page_window_read_acpi(X86_PAGE_WINDOW *window, const KERNEL_BOOT_CONTEXT
         if ((entries[WINDOW_LEAF] & ~0x20ULL) != expected) {
             entries[WINDOW_LEAF] = 0;
             x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
+#ifdef KERNEL_AP_RUNTIME
+            x86_window_lock_release(&wguard, wlocked);
+#endif
             return 0;
         }
         for (index = 0; index < amount; ++index) output[copied + index] = source[offset + index];
@@ -542,5 +614,9 @@ int x86_page_window_read_acpi(X86_PAGE_WINDOW *window, const KERNEL_BOOT_CONTEXT
         x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
         copied += amount;
     }
-    return leaves_match(window);
+    int ok = leaves_match(window);
+#ifdef KERNEL_AP_RUNTIME
+    x86_window_lock_release(&wguard, wlocked);
+#endif
+    return ok;
 }

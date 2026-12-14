@@ -110,8 +110,10 @@ mov ecx, 0xc0000080
 rdmsr
 or eax, (1 << 8) | (1 << 11)
 wrmsr
+; Intel SDM Vol. 3A, Section 9.1.1 (Table 9-1) & Section 11.5.1 (Table 11-5):
+; AP boots with CR0.CD (bit 30) and CR0.NW (bit 29) set; clear both atomically for normal cache mode.
 mov eax, cr0
-and eax, ~((1 << 2) | (1 << 3))
+and eax, ~((1 << 30) | (1 << 29) | (1 << 2) | (1 << 3))
 or eax, (1 << 31) | (1 << 16) | (1 << 5) | (1 << 1)
 mov cr0, eax
 jmp far [esi + 128]

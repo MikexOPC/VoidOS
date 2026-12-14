@@ -18,7 +18,10 @@
    `REQUIRED`/`OPTIONAL`/`ANY_OF`, allocazione dinamica a pagine RO
    autorizzate sull'heap kernel. 4.6 fatta: avvio degradato, stati
    `DEGRADED`/`RECOVERING`, recovery finito con cleanup/cooldown e
-   chiusura `SAFE` sui provider `ANY_OF`. Restano 4.7-4.8.
+   chiusura `SAFE` sui provider `ANY_OF`. 4.7 fatta: avvio parallelo
+   controllato per ondate del DAG su BSP + AP (fino a 4 worker),
+   protezione SMP di finestra pagina, registry IRQ BSP, IOMMU e log
+   per riga, correzione `CR0.CD/NW` sul trampoline AP. Resta 4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -120,6 +123,30 @@ riprovare `StartFn`, si arresta se il cleanup fallisce e traccia lo stato
 solo in memoria RW (`g_rt.Nodes`) senza alterare le pagine RO della
 policy. `Integrity` registra un check `lifecycle` che segnala `DEGRADED`
 su `FailedNodes > 0`.
+
+### Task 4.7 - avvio parallelo controllato
+
+Il Manager esegue il piano DAG per ondate (`lifecycle_run_startup_parallel`
+in `manager/lifecycle/lifecycle.c`): a ogni iterazione seleziona i nodi
+pronti (dipendenze soddisfatte) con flag `LIFECYCLE_FLAG_PARALLEL` e senza
+`LIFECYCLE_FLAG_BSP_ONLY` e li invia in batch all'esecutore architetturale
+(`LIFECYCLE_PARALLEL_EXEC`), mantenendo il percorso sequenziale su 1 CPU o
+quando `Parallel == NULL`. Se un nodo essenziale fallisce nel batch, il
+Manager attende la barriera dell'ondata prima del rollback inverso.
+
+Sul backend x86 (`arch/x86/kernel/startup/services.c`), `startup_arch_parallel_batch`
+pubblica fino a 4 slot cache-line aligned (`g_ap_boot_slots[]`) e sveglia gli
+AP 1..N tramite `xis_publish` + `xis_native_send` (eseguiti in contesto Ring 0
+normale dentro `xad_native_poll` -> `x86_startup_ap_poll`), mentre il BSP
+esegue il primo elemento del chunk e attende la barriera con timeout 10 s.
+Per rendere sicuro l'avvio concorrente dei driver PCI (`virtio_blk`, `ahci`,
+`nvme`, `xhci`, `net`), sono stati protetti con lock a rank strettamente
+crescente: `iommu_lock` (rank 180), `irq_bsp_lock` / `x86_irq_registry_bsp_*`
+(rank 240) e `window_lock` su `X86_KERNEL_PAGE_WINDOW` / `x86_apic_borrow`
+(rank 250), oltre alla serializzazione per riga di `kernel_log()`. Nel
+trampoline AP (`entry.asm`) sono stati azzerati `CR0.CD` (bit 30) e `CR0.NW`
+(bit 29) insieme a `EM`/`TS` (Intel SDM Vol. 3A §§9.1.1, 11.5.1), rimuovendo
+lo stato di cache disabilitata ereditato dal reset SIPI.
 
 ### Alternative iniziali
 

@@ -1,26 +1,30 @@
 # Stato di VoidOS
 
-## Aggiornamento del 14 dicembre 2026 - task 4.6
+## Aggiornamento del 14 dicembre 2026 - task 4.7
 
-Il Manager distingue servizi `STARTED`, `DEGRADED` (dispositivo opzionale
-assente), `FAILED`, `SKIPPED` e `RECOVERING`, con policy di recovery
-finito (`LIFECYCLE_FLAG_RECOVERABLE`, `MaxRetries <= 3`, cleanup `StopFn`
-prima di ogni nuovo tentativo e cooldown `RetryCooldownMs` via `clock_ms`).
-I singoli controller storage (`virtio_blk`, `ahci`, `nvme`, `xhci`) sono
-provider non-essenziali singolarmente; `vfs` (`ESSENTIAL`) richiede almeno
-un provider `STARTED` via `ANY_OF`, e il profilo `SAFE` mantiene attivi i
-provider `REQUIRED`/`ANY_OF` dei nodi `ESSENTIAL` escludendo `net`
-(`OPTIONAL`). `Integrity` monitora `lifecycle_stats()` senza bloccare il
-boot su hardware opzionale assente.
+Il Manager esegue il piano DAG per ondate parallele (`lifecycle_run_startup_parallel`,
+flag `LIFECYCLE_FLAG_PARALLEL` e `LIFECYCLE_FLAG_BSP_ONLY`, fallback sequenziale su
+1 CPU). Sul backend x86 `startup_arch_parallel_batch` distribuisce i driver PCI
+indipendenti (`virtio_blk`, `ahci`, `nvme`, `xhci`, `net`) su BSP + AP (fino a 4
+worker tramite `g_ap_boot_slots[]` e `xis_publish`/`xis_native_send` eseguiti in
+`x86_startup_ap_poll`). Sono stati protetti con lock a rank crescente:
+`iommu_lock` (180), `irq_bsp_lock` / `x86_irq_registry_bsp_*` (240), `window_lock`
+su `X86_KERNEL_PAGE_WINDOW` / `x86_apic_borrow` (250) e la serializzazione per
+riga in `kernel_log()`. È stato inoltre corretto il trampoline AP (`entry.asm`)
+che lasciava `CR0.CD` (bit 30) e `CR0.NW` (bit 29) a `1` dal reset SIPI (cache
+disabilitata su tutti gli AP).
 
-Task 4.6 **fatta** su immagine ordinary (`D6CC8AA1...`, QEMU/OVMF TCG
-4 vCPU): host 80/80 (inclusi `lifecycle_degraded` e `lifecycle_recovery`),
-`layout-check` 1084 file, 3/3 boot ordinari, 1/1 senza GUI, 1/1 USB-only,
-1/1 stress 1+1 min (18 migrazioni, 0 overrun, 11488 pagine libere
-costanti). Vedi [validazione](validation/consolidamento.md).
-Rimangono: hardware fisico non verificato, supporto RMRR assente, attese
-di I/O contabilizzate nel budget di esecuzione, limite noto D-008 sui file
-grandi (divisione rinviata alla task 6). Prossimo passo: task 4.7.
+Task 4.7 **fatta** su immagine ordinary (`A67FBBBB...`, QEMU/OVMF TCG):
+host 82/82 (inclusi `lifecycle_parallel` e `lifecycle_parallel_rollback` con
+thread Win32 + ASan), `layout-check` 1084 file, 10/10 boot ordinari SMP 4,
+1/1 senza GUI, 1/1 USB-only (xHCI su AP3 in parallelo a VirtIO-blk e AHCI),
+1/1 SMP 1, 1/1 SMP 2, 1/1 SMP 8, 1/1 stress 1+1 min SMP 4 (8 round, 17
+migrazioni su tutte e 4 le CPU `0b1111`, vincolati `[2, 2, 1, 1]`, 0 overrun,
+11485 pagine libere costanti). Vedi [validazione](validation/consolidamento.md).
+Rimangono: hardware fisico non verificato, supporto RMRR assente, attese di I/O
+contabilizzate nel budget di esecuzione, limite noto D-008 sui file grandi
+(`manager/lifecycle/lifecycle.c` a 1409 righe, divisione rinviata alla task 6).
+Prossimo passo: task 4.8 (benchmark sequenziale vs parallelo).
 
 ## Immagine di produzione (3 dicembre 2026)
 

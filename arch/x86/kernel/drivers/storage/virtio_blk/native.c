@@ -343,7 +343,7 @@ static int verify_read_private(KERNEL_BLOCK_CACHE *cache) {
 // PCIe 4.0 §7.7.2 (MSI-X Cap 0x11) & Intel SDM Vol. 3A §11.11 (LAPIC MSI address 0xFEE00000).
 static int enable_msix_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
 {
-    if (!(pci_cfg[0x06U] & 0x10U) || !vblk_rt.EcamRangeBase || !x86_irq_registry())
+    if (!(pci_cfg[0x06U] & 0x10U) || !vblk_rt.EcamRangeBase || !x86_irq_registry_bsp())
         return 0;
     uint32_t cap = pci_cfg[0x34U] & 0xFCU;
     uint32_t msix_cap = 0U;
@@ -384,7 +384,7 @@ static int enable_msix_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
     if (!bar_phys)
         return 0;
 
-    if (!x86_irq_registry_bind(x86_irq_registry(), X86_VIRTIO_BLK_VECTOR,
+    if (!x86_irq_registry_bsp_bind(X86_VIRTIO_BLK_VECTOR,
             vblk_irq_handle_private, vblk_irq_quiet_private, &vblk_rt.IrqToken))
         return 0;
 
@@ -402,7 +402,7 @@ static int enable_msix_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
         int ok = x86_apic_borrow(vblk_rt.Window, addr & ~4095ULL, vblk_rt.UcCacheBits, 1, mmio_window_cb, &req);
         ks_irq_restore(saved_if);
         if (!ok) {
-            (void)x86_irq_registry_unbind(x86_irq_registry(), &vblk_rt.IrqToken);
+            (void)x86_irq_registry_bsp_unbind(&vblk_rt.IrqToken);
             return 0;
         }
     }
@@ -410,7 +410,7 @@ static int enable_msix_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
     uint32_t ctrl = 0, readback = 0, cmd = 0;
     if (!ecam_rw_private(vblk_rt.Window, vblk_rt.UcCacheBits, vblk_rt.EcamRangeBase,
             vblk_rt.Bus, vblk_rt.Device, vblk_rt.Function, msix_cap + 2U, 2U, 0, &ctrl)) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &vblk_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&vblk_rt.IrqToken);
         return 0;
     }
     ctrl = (ctrl & ~0x4000U) | 0x8000U;
@@ -419,7 +419,7 @@ static int enable_msix_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
         !ecam_rw_private(vblk_rt.Window, vblk_rt.UcCacheBits, vblk_rt.EcamRangeBase,
             vblk_rt.Bus, vblk_rt.Device, vblk_rt.Function, msix_cap + 2U, 2U, 0, &readback) ||
         (readback & 0xC000U) != 0x8000U) {
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &vblk_rt.IrqToken);
+        (void)x86_irq_registry_bsp_unbind(&vblk_rt.IrqToken);
         return 0;
     }
     if (ecam_rw_private(vblk_rt.Window, vblk_rt.UcCacheBits, vblk_rt.EcamRangeBase,
@@ -447,8 +447,8 @@ void x86_virtio_blk_stop(void)
                 vblk_rt.Bus, vblk_rt.Device, vblk_rt.Function, vblk_rt.MsixCapOffset + 2U, 2U, 1, &ctrl);
         }
     }
-    if (vblk_rt.IrqToken.Id && x86_irq_registry())
-        (void)x86_irq_registry_unbind(x86_irq_registry(), &vblk_rt.IrqToken);
+    if (vblk_rt.IrqToken.Id && x86_irq_registry_bsp())
+        (void)x86_irq_registry_bsp_unbind(&vblk_rt.IrqToken);
     vblk_rt.IrqEnabled = 0U;
     vblk_rt.Driver.Transport.IrqEnabled = 0U;
 }
