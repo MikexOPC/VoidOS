@@ -13,8 +13,9 @@
    x86, percorso USB-only corretto, 10 boot ordinari, fallback senza
    GUI e stress 30+30 minuti superati. 4.2 fatta, coordinamento comune
    e backend x86 verificati. 4.3 fatta, ciclo di vita
-   nel Manager. 4.4 parziale, prova SMP breve instabile.
-   Restano 4.5-4.8.
+   nel Manager. 4.4 e 4.4.1 fatte: autoregistrazione COFF e validazione
+   SMP stabilizzata nel runner (rotazione indipendente su 1/2/4/8 vCPU,
+   batch multi-task `auto`, stress 30+30 min). Restano 4.5-4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti

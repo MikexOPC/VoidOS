@@ -4,6 +4,7 @@ use qemu_runner_core::evidence::serial::{SerialLog, split_lines, strip_ansi};
 use qemu_runner_core::evidence::sha256::hash_bytes;
 use qemu_runner_core::evidence::trace;
 use qemu_runner_core::scenario::ordinary::{dispatcher_evidence, input_prefix_valid, migration_evidence, parse_cr4, parse_memory, parse_register, preemption_evidence, writable_image_ranges};
+use qemu_runner_core::scenario::smp::{BATCH_COUNT, LONG_COUNT, SmpJobKind, SmpJobPlan, SmpPlanner, pinned_cpu, validate_migration_records};
 use qemu_runner_core::vm::machine::{Inject, Limits, Paths, Plan, arguments};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -550,4 +551,149 @@ fn usb_image_gpt_and_fat32() {
     assert_eq!(&part[510..512], &[0x55, 0xAA]);
     assert_eq!(&part[512..516], &0x4161_5252u32.to_le_bytes());
     assert_eq!(&part[0..512], &part[6 * 512..7 * 512]);
+}
+
+// ====== smp_planner_covers_all_cpus_and_modes ======
+
+#[test]
+fn smp_planner_covers_all_cpus_and_modes() {
+    assert!(SmpPlanner::new(0, true, true).is_err());
+    assert!(SmpPlanner::new(65, true, true).is_err());
+    assert_eq!(pinned_cpu(0, 0), None);
+    assert_eq!(pinned_cpu(65, 0), None);
+    assert_eq!(pinned_cpu(1, 0), Some(0));
+    assert_eq!(pinned_cpu(1, 5), Some(0));
+
+    let mut single = SmpPlanner::new(1, true, true).expect("1 vCPU planner");
+    assert_eq!(single.next_job(), None);
+
+    for cpus in [2u32, 4, 8] {
+        let mut planner = SmpPlanner::new(cpus, true, true).expect("SMP planner");
+        let mut seen_pinned = vec![0u32; cpus as usize];
+        let mut auto_single = 0u32;
+        let mut auto_batch = 0u32;
+        let rounds = (cpus as usize) * 3;
+        for _ in 0..rounds {
+            let job = planner.next_job().expect("SMP job");
+            match job.kind {
+                SmpJobKind::Pinned(cpu) => {
+                    assert!(cpu < cpus, "CPU {cpu} out of range for {cpus} vCPUs");
+                    seen_pinned[cpu as usize] += 1;
+                    assert_eq!(job.count, LONG_COUNT);
+                    assert_eq!(job.command(true), format!("ap {LONG_COUNT} {cpu}"));
+                }
+                SmpJobKind::AutoSingle => {
+                    auto_single += 1;
+                    assert_eq!(job.count, LONG_COUNT);
+                    assert_eq!(job.command(true), format!("ap {LONG_COUNT} auto"));
+                }
+                SmpJobKind::AutoBatch(tasks) => {
+                    auto_batch += 1;
+                    assert!(tasks > cpus && tasks <= 16);
+                    assert_eq!(job.count, BATCH_COUNT);
+                    assert_eq!(job.command(true), format!("ap {BATCH_COUNT} auto {tasks}"));
+                }
+            }
+        }
+        assert!(seen_pinned.iter().all(|count| *count == 2), "cpus={cpus}: {seen_pinned:?}");
+        assert!(auto_single >= 1 && auto_batch >= 1, "cpus={cpus}: single={auto_single}, batch={auto_batch}");
+    }
+
+    let mut non_migrating = SmpPlanner::new(4, true, false).expect("non-migrating planner");
+    let seq: Vec<_> = (0..6).map(|_| non_migrating.next_job().unwrap().kind).collect();
+    assert_eq!(
+        seq,
+        vec![
+            SmpJobKind::Pinned(1),
+            SmpJobKind::Pinned(2),
+            SmpJobKind::Pinned(3),
+            SmpJobKind::Pinned(1),
+            SmpJobKind::Pinned(2),
+            SmpJobKind::Pinned(3),
+        ]
+    );
+}
+
+// ====== smp_validation_rejects_inconsistent_and_failed_records ======
+
+#[test]
+fn smp_validation_rejects_inconsistent_and_failed_records() {
+    let record = |cpu: u64, count: u64, checksum: u64, mask: u64, moves: u64, batch: Option<u64>| {
+        let sum = count * (count + 1) / 2;
+        let mut out = String::new();
+        if let Some(tasks) = batch {
+            out.push_str(&format!("SHELL_AP_TASKS: 0x{tasks:016x}\nSHELL_AP_MAX_INDEX: 0x0000000000000010\n"));
+        }
+        out.push_str(&format!(
+            "SHELL_AP_CPUS: 0x{mask:016x}\n\
+             SHELL_AP_MIGRATIONS: 0x{moves:016x}\n\
+             SHELL_AP_CPU: 0x{cpu:016x}\n\
+             SHELL_AP_COUNT: 0x{count:016x}\n\
+             SHELL_AP_SUM: 0x{sum:016x}\n\
+             SHELL_AP_CHECKSUM: 0x{checksum:016x}\n"
+        ));
+        out
+    };
+
+    let plan = vec![
+        SmpJobPlan { kind: SmpJobKind::Pinned(0), count: 100 },
+        SmpJobPlan { kind: SmpJobKind::Pinned(1), count: 100 },
+        SmpJobPlan { kind: SmpJobKind::AutoBatch(8), count: 50 },
+        SmpJobPlan { kind: SmpJobKind::AutoSingle, count: 100 },
+    ];
+    let header = "[ OK ] KERNEL_AP_MIGRATION_READY\n";
+    let valid = format!(
+        "{header}{}{}{}{}",
+        record(0, 100, 0xaa, 0x1, 0, None),
+        record(1, 100, 0xaa, 0x2, 0, None),
+        record(2, 50, 0xbb, 0xf, 3, Some(8)),
+        record(3, 100, 0xaa, 0xa, 1, None),
+    );
+    let rendered = render(&validate_migration_records(&SerialLog::parse(valid.as_bytes()), 4, Some(&plan)).expect("valid"));
+    assert!(rendered.contains("\"Jobs\": 4"), "{rendered}");
+    assert!(rendered.contains("\"MigratableJobs\": 2"), "{rendered}");
+    assert!(rendered.contains("\"MigratedJobs\": 2"), "{rendered}");
+    assert!(rendered.contains("\"Migrations\": 4"), "{rendered}");
+    assert!(rendered.contains("\"VisitedCpus\": 15"), "{rendered}");
+    assert!(rendered.contains("\"MigratingCpus\": 15"), "{rendered}");
+
+    // Batch visiting multiple CPUs with 0 migrations (different tasks on different CPUs) is valid.
+    let batch_no_move = format!(
+        "{header}{}{}{}{}",
+        record(0, 100, 0xaa, 0x1, 0, None),
+        record(1, 100, 0xaa, 0x2, 0, None),
+        record(2, 50, 0xbb, 0xf, 0, Some(8)),
+        record(3, 100, 0xaa, 0x8, 0, None),
+    );
+    assert!(validate_migration_records(&SerialLog::parse(batch_no_move.as_bytes()), 4, Some(&plan)).is_ok());
+
+    let invalid_cases = [
+        // Remote error marker
+        format!("{valid}[ WARN ] SHELL_AP_FAILED\n"),
+        // Duplicate extra result
+        format!("{valid}{}", record(0, 100, 0xaa, 0x1, 0, None)),
+        // Incomplete records (missing last job)
+        format!("{header}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, Some(8))),
+        // Pinned job ran on wrong CPU
+        format!("{header}{}{}{}{}", record(2, 100, 0xaa, 0x4, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, Some(8)), record(3, 100, 0xaa, 0xa, 1, None)),
+        // Pinned job reports impossible migration
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x3, 1, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, Some(8)), record(3, 100, 0xaa, 0xa, 1, None)),
+        // Single CPU mask with non-zero migrations
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0x4, 1, Some(8)), record(3, 100, 0xaa, 0xa, 1, None)),
+        // CPU mask out of range for 4 vCPUs
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0x1f, 3, Some(8)), record(3, 100, 0xaa, 0xa, 1, None)),
+        // Checksum differs after CPU change
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, Some(8)), record(3, 100, 0xab, 0xa, 1, None)),
+        // Wrong batch task count
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, Some(4)), record(3, 100, 0xaa, 0xa, 1, None)),
+        // Missing batch task record
+        format!("{header}{}{}{}{}", record(0, 100, 0xaa, 0x1, 0, None), record(1, 100, 0xaa, 0x2, 0, None), record(2, 50, 0xbb, 0xf, 3, None), record(3, 100, 0xaa, 0xa, 1, None)),
+    ];
+
+    for (case_index, text) in invalid_cases.iter().enumerate() {
+        assert!(
+            validate_migration_records(&SerialLog::parse(text.as_bytes()), 4, Some(&plan)).is_err(),
+            "case {case_index} unexpectedly passed"
+        );
+    }
 }

@@ -1,6 +1,7 @@
 use crate::evidence::results::{Value, object};
 use crate::evidence::trace;
 use crate::evidence::serial::SerialLog;
+use crate::scenario::smp::{SmpJobKind, SmpJobPlan, SmpPlanner, validate_migration_records};
 use crate::vm::machine::{Limits, Paths, Plan, Vm, VBLK_TOTAL_SECTORS};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -330,45 +331,8 @@ fn ap_preemption(vm: &mut Vm, cpus: u32) -> Result<Value, String> {
 
 // ====== migration_evidence ======
 
-pub fn migration_evidence(log: &SerialLog, cpus: u32) -> Result<Value,String> {
-    if !log.has("KERNEL_AP_MIGRATION_READY") { return Ok(object(vec![])); }
-    if cpus == 0 || cpus > 64 { return Err("Invalid migration CPU count".to_string()); }
-    let allowed = if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 };
-    let owners = log.numbers("SHELL_AP_CPU");
-    let counts = log.numbers("SHELL_AP_COUNT");
-    let checksums = log.numbers("SHELL_AP_CHECKSUM");
-    let visits = log.numbers("SHELL_AP_CPUS");
-    let migrations = log.numbers("SHELL_AP_MIGRATIONS");
-    if [counts.len(),checksums.len(),visits.len(),migrations.len()].iter().any(|length| *length != owners.len()) {
-        return Err("Incomplete migration job records".to_string());
-    }
-    let batch_record = !log.numbers("SHELL_AP_TASKS").is_empty();
-    let mut checks = std::collections::BTreeMap::new();
-    let (mut total,mut migrated_jobs,mut visited,mut migrating_cpus) = (0,0,0,0);
-    for index in 0..owners.len() {
-        let mask = visits[index];
-        let moves = migrations[index];
-        let is_batch = batch_record && index + 1 == owners.len();
-        if owners[index] >= u64::from(cpus) || mask == 0 || mask & !allowed != 0 ||
-            mask & (1u64 << owners[index]) == 0 ||
-            (!is_batch && moves < u64::from(mask.count_ones() - 1)) || (mask.count_ones() == 1 && moves != 0) {
-            return Err(format!("Invalid native task migration at job {index}"));
-        }
-        if let Some(expected) = checks.insert(counts[index],checksums[index]) {
-            if expected != checksums[index] {
-                return Err(format!("Job checksum changed across CPU contexts at job {index}"));
-            }
-        }
-        total += moves;
-        visited |= mask;
-        if moves != 0 {
-            migrated_jobs += 1;
-            migrating_cpus |= mask;
-        }
-    }
-    Ok(object(vec![("Jobs",Value::Number(owners.len() as u64)),
-        ("MigratedJobs",Value::Number(migrated_jobs)),("Migrations",Value::Number(total)),
-        ("VisitedCpus",Value::Number(visited)),("MigratingCpus",Value::Number(migrating_cpus))]))
+pub fn migration_evidence(log: &SerialLog, cpus: u32) -> Result<Value, String> {
+    validate_migration_records(log, cpus, None)
 }
 
 // ====== irq_ownership ======
@@ -545,33 +509,39 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
     let preemptive = vm.log().has("KERNEL_AP_PREEMPT_READY");
     let mut expected_cpus = Vec::new();
     let mut expected_counts = Vec::new();
+    let mut executed_jobs = Vec::new();
     for _ in 0..if remote { 3 } else { 0 } {
         shell_type(vm, "ap 1000")?;
         expected_cpus.push(1);
         expected_counts.push(1000);
+        executed_jobs.push(SmpJobPlan { kind: SmpJobKind::Pinned(1), count: 1000 });
     }
     if remote && preemptive {
         for cpu in 1..plan.smp {
-            shell_type(vm,&format!("ap 100000000 {cpu}"))?;
+            shell_type(vm, &format!("ap 100000000 {cpu}"))?;
             expected_cpus.push(u64::from(cpu));
             expected_counts.push(100_000_000);
+            executed_jobs.push(SmpJobPlan { kind: SmpJobKind::Pinned(cpu), count: 100_000_000 });
         }
     }
     if remote && vm.log().has("KERNEL_AP_MIGRATION_READY") {
-        shell_type(vm,"ap 100000000 0")?;
+        shell_type(vm, "ap 100000000 0")?;
         expected_cpus.push(0);
         expected_counts.push(100_000_000);
-        shell_type(vm,"ap 100000000 auto")?;
-        let log = vm.wait_field("SHELL_AP_SUM",expected_cpus.len() + 1)?;
-        expected_cpus.push(log.number("SHELL_AP_CPU",expected_cpus.len())?);
+        executed_jobs.push(SmpJobPlan { kind: SmpJobKind::Pinned(0), count: 100_000_000 });
+        shell_type(vm, "ap 100000000 auto")?;
+        let log = vm.wait_field("SHELL_AP_SUM", expected_cpus.len() + 1)?;
+        expected_cpus.push(log.number("SHELL_AP_CPU", expected_cpus.len())?);
         expected_counts.push(100_000_000);
-        shell_type(vm,"ap 1000000 auto 16")?;
-        let log = vm.wait_field("SHELL_AP_SUM",expected_cpus.len() + 1)?;
+        executed_jobs.push(SmpJobPlan { kind: SmpJobKind::AutoSingle, count: 100_000_000 });
+        shell_type(vm, "ap 1000000 auto 16")?;
+        let log = vm.wait_field("SHELL_AP_SUM", expected_cpus.len() + 1)?;
         if log.number("SHELL_AP_TASKS", 0)? != 16 || log.number("SHELL_AP_MAX_INDEX", 0)? < 16 {
             return Err("Batch of 16 simultaneous tasks did not exceed the old 8-task and 16-slot PT bounds".to_string());
         }
-        expected_cpus.push(log.number("SHELL_AP_CPU",expected_cpus.len())?);
+        expected_cpus.push(log.number("SHELL_AP_CPU", expected_cpus.len())?);
         expected_counts.push(1_000_000);
+        executed_jobs.push(SmpJobPlan { kind: SmpJobKind::AutoBatch(16), count: 1_000_000 });
     }
     let jobs = expected_cpus.len() as u64;
     shell_type(vm, "status")?;
@@ -615,8 +585,12 @@ fn shell_boot(vm: &mut Vm, plan: &Plan, case: u32) -> Result<Value, String> {
     }
     let preemption = preemption_evidence(&log)?;
     let dispatcher = wait_dispatcher(vm)?;
-    let ownership = irq_ownership(vm,plan.smp)?;
-    let migration = migration_evidence(&log,plan.smp)?;
+    let ownership = irq_ownership(vm, plan.smp)?;
+    let migration = if remote {
+        validate_migration_records(&log, plan.smp, Some(&executed_jobs))?
+    } else {
+        migration_evidence(&log, plan.smp)?
+    };
     Ok(object(vec![
         ("Process", Value::Bool(enabled)),
         ("Bridge", Value::Bool(enabled && !fault)),
@@ -730,9 +704,12 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
         return Err("The soak needs the bridge service: SMEP, SMAP and the first process".to_string());
     }
     vm.inject_on("sendkey b 20");
-    let deadline = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(u64::from(minutes) * 60);
     let preemptive = log.has("KERNEL_AP_PREEMPT_READY");
     let migrating = log.has("KERNEL_AP_MIGRATION_READY");
+    let mut planner = SmpPlanner::new(plan.smp, preemptive, migrating)?;
+    let mut executed_jobs = Vec::new();
     let mut rounds = 0usize;
     let mut proc_rounds = 0usize;
     while Instant::now() < deadline {
@@ -742,21 +719,26 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
         if !log.failures().is_empty() || log.terminal() {
             return Err(format!("Kernel failure after {rounds} rounds {:?}", log.failures()));
         }
-        if plan.smp > 1 {
-            let cpu = if migrating && rounds % 3 == 2 { 0 }
-                else if preemptive { (rounds as u32 - 1) % (plan.smp - 1) + 1 } else { 1 };
-            let count = if preemptive { 100_000_000 } else { 1000 };
-            let automatic = migrating && rounds % 3 == 0;
-            let command = if automatic { format!("ap {count} auto") }
-                else if preemptive { format!("ap {count} {cpu}") } else { format!("ap {count}") };
-            shell_type(vm,&command)?;
-            let log = vm.wait_field("SHELL_AP_SUM",rounds)?;
-            let actual_cpu = log.number("SHELL_AP_CPU",rounds - 1)?;
-            if actual_cpu >= u64::from(plan.smp) || (!automatic && actual_cpu != u64::from(cpu)) ||
-                log.number("SHELL_AP_COUNT",rounds - 1)? != count ||
-                log.number("SHELL_AP_SUM",rounds - 1)? != count * (count + 1) / 2 {
+        if let Some(job) = planner.next_job() {
+            let command = job.command(preemptive);
+            shell_type(vm, &command)?;
+            let log = vm.wait_field("SHELL_AP_SUM", rounds)?;
+            if log.has("SHELL_AP_FAILED") {
+                return Err(format!("Remote AP job failed at round {rounds}"));
+            }
+            let actual_cpu = log.number("SHELL_AP_CPU", rounds - 1)?;
+            let pinned_mismatch = match job.kind {
+                SmpJobKind::Pinned(target) => actual_cpu != u64::from(target),
+                SmpJobKind::AutoSingle | SmpJobKind::AutoBatch(_) => false,
+            };
+            if actual_cpu >= u64::from(plan.smp) ||
+                pinned_mismatch ||
+                log.number("SHELL_AP_COUNT", rounds - 1)? != job.count ||
+                log.number("SHELL_AP_SUM", rounds - 1)? != job.expected_sum()
+            {
                 return Err(format!("Invalid AP job after {rounds} rounds"));
             }
+            executed_jobs.push(job);
         }
         proc_round(vm, plan, proc_rounds)?;
         proc_rounds += 1;
@@ -789,20 +771,25 @@ fn soak_boot(vm: &mut Vm, plan: &Plan, minutes: u32) -> Result<Value, String> {
         })?;
         dispatcher = dispatcher_evidence(&log)?;
     }
-    let ownership = irq_ownership(vm,plan.smp)?;
-    let migration = migration_evidence(&log,plan.smp)?;
-    if migrating && plan.smp > 1 && !log.numbers("SHELL_AP_MIGRATIONS").iter().any(|moves| *moves != 0) {
+    let ownership = irq_ownership(vm, plan.smp)?;
+    let migration = validate_migration_records(&log, plan.smp, Some(&executed_jobs))?;
+    if migrating &&
+        plan.smp > 1 &&
+        !log.numbers("SHELL_AP_MIGRATIONS").iter().any(|moves| *moves != 0)
+    {
         return Err("No native task migration observed during the soak".to_string());
     }
     let file = std::fs::File::open(&vm.trace).map_err(|error| format!("PS/2 trace: {error}"))?;
     let size = file.metadata().map_err(|error| format!("PS/2 trace size: {error}"))?.len();
-    let snapshot = std::io::Read::take(file,size);
-    let (generated,received,peak) = trace::ps2_fifo(std::io::BufReader::new(snapshot))?;
+    let snapshot = std::io::Read::take(file, size);
+    let (generated, received, peak) = trace::ps2_fifo(std::io::BufReader::new(snapshot))?;
     Ok(object(vec![
         ("Minutes", Value::Number(u64::from(minutes))),
         ("IdleMinutes", Value::Number(u64::from(minutes))),
+        ("DurationSeconds", Value::Number(started.elapsed().as_secs())),
         ("Rounds", Value::Number(rounds as u64)),
         ("ProcessRounds", Value::Number(proc_rounds as u64)),
+        ("Errors", Value::Number(log.failures().len() as u64)),
         ("Preemption", preemption),
         ("Dispatcher", dispatcher),
         ("IrqOwnership", ownership),

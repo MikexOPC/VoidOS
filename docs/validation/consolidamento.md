@@ -1,5 +1,44 @@
 # Validazione del consolidamento
 
+## Stabilizzazione validazione SMP 4.4.1 e chiusura 4.4 (14 dicembre 2026, fatta)
+
+Stessa immagine ordinary ELF SHA-256
+`CD8B10697D3EFDCFFAC8ABE02156B601DA46F9C324DCE06164BBD8B805111316`,
+loader UEFI SHA-256
+`8C6F042EB72A6454E9C225E338E0854A8A26FD22F2ED923BB2E250B22BE53102`,
+runner `qemu_runner.exe` SHA-256
+`2683137D5D3C599D9CD35D5CF5E9FE4B5694BBA0BFED051BEFAD5702CC438753`.
+QEMU q35 TCG con OVMF; nessuna modifica allo scheduler del kernel.
+
+- Corretta la rotazione dei job vincolati in `scripts/tooling/qemu-runner/rust/scenario/smp.rs`
+  con contatore indipendente (`0..smp`) e introdotta alternanza tra job
+  `auto` batch multi-task (`(smp * 2).min(16)` task) e `auto` singoli nei
+  soak, con validazione completa per piano e resoconto esteso.
+- Host 75/75 PASS, runner 27/27 unitari e 8/8 di processo PASS,
+  `layout-check.ps1` PASS (1083 file), 8 descrittori verificati nei
+  segmenti RO dell'ELF.
+- Matrice boot sequenziale 8/8 PASS: `verify-441-shell4` 3/3 (4 vCPU),
+  `verify-441-noui` 1/1, `verify-441-nops2` 1/1, `verify-441-smp1` 1/1,
+  `verify-441-smp2` 1/1, `verify-441-smp8` 1/1 (tutte le 8 CPU visitate,
+  7 AP preemptati e ripresi, 0 overrun).
+- Tre stress brevi indipendenti 1+1 min a 4 vCPU 3/3 PASS:
+  - `verify-441-soak1-a`: 8 round, 2/2 migrabili migrati, 14 migrazioni,
+    CPU `0b1111`, vincolati `[2, 2, 1, 1]`, 0 overrun, 11491 pagine libere.
+  - `verify-441-soak1-b`: 8 round, 1/2 migrabili migrati, 15 migrazioni,
+    CPU `0b1111`, vincolati `[2, 2, 1, 1]`, 0 overrun, 11491 pagine libere.
+  - `verify-441-soak1-c`: 8 round, 2/2 migrabili migrati, 15 migrazioni,
+    CPU `0b1111`, vincolati `[2, 2, 1, 1]`, 0 overrun, 11491 pagine libere.
+- Stress prolungato 30+30 min (`verify-441-soak30`, 3619 s) 1/1 PASS:
+  230 round, 230 `proc` (1150 processi creati/raccolti, 920 IPC), 76 job
+  migrabili, 48 migrati, **608 migrazioni** su tutte e 4 le CPU (`0b1111`),
+  job vincolati `[39, 39, 38, 38]`, preemption BSP 861/861 e AP
+  1162/1018/1011, 0 overrun, 0 errori, 11491 pagine libere costanti,
+  24273/24273 byte PS/2 (picco FIFO 2), singolo `KERNEL_LIFECYCLE_BOOT_OK`
+  e singolo `KERNEL_LIFECYCLE_SHUTDOWN_OK`.
+- Limiti rimasti: nessuna prova su hardware fisico o CI remota; nessuna
+  primitiva di cambio affinità a runtime per migrazione forzata di un
+  singolo task isolato; supporto RMRR non implementato.
+
 ## Registrazione dei servizi 4.4 (13 dicembre 2026, parziale)
 
 Stress 1+1 minuti fallito (18f0e72020bdb1f0-96c0). Nove job nativi,

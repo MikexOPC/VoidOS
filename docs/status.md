@@ -1,6 +1,6 @@
 # Stato di VoidOS
 
-## Aggiornamento del 13 dicembre 2026 - task 4.4
+## Aggiornamento del 14 dicembre 2026 - task 4.4 e 4.4.1
 
 Il Manager raccoglie gli otto servizi dichiarati dai sottosistemi.
 Il backend verifica gli ID richiesti prima dell'avvio sequenziale.
@@ -9,15 +9,17 @@ La mancanza di IOMMU permette il boot. DMAR riconosciuta ma invalida,
 RMRR non supportate o inizializzazione VT-d fallita fermano il boot.
 Una root VirtIO non montabile ferma ancora il boot.
 
-Immagine ordinary su QEMU/OVMF con 4 vCPU, 8/8 boot ordinari, 1/1
-senza GUI e 1/1 USB-only. Test host 75/75. Lo stress di 30+30 minuti
-riguarda la 4.1. Vedi [validazione](validation/consolidamento.md).
-Rimangono: hardware fisico non verificato, attese di I/O
-contabilizzate nel budget di esecuzione, limite noto D-008 sui file
-grandi (syscall e xHCI toccati, divisione rinviata alla task 6).
-4.4 parziale. Stress isolato 5+5 minuti superato su 4.3 e 4.4.
-Il test 1+1 minuti ha dato esiti diversi sullo stesso ELF. Solo tre
-job migrabili. Stabilizzare la prova SMP prima della 4.5.
+Task 4.4 e 4.4.1 **fatte** su immagine ordinary (`CD8B1069...`, QEMU/OVMF
+TCG): host 75/75, runner 27/27 unitari e 8/8 di processo, `layout-check`
+1083 file, 8 descrittori verificati nei segmenti RO dell'ELF. Matrice boot
+8/8 (`shell4` 3/3, senza GUI 1/1, USB-only 1/1, 1/2/8 vCPU 1/1 ciascuno),
+3/3 stress brevi 1+1 min (14–15 migrazioni su tutte e 4 le CPU) e 1/1
+stress prolungato 30+30 min (230 round, 608 migrazioni, job vincolati
+`[39, 39, 38, 38]`, 0 overrun, 11491 pagine libere costanti). Vedi
+[validazione](validation/consolidamento.md).
+Rimangono: hardware fisico non verificato, supporto RMRR assente, attese
+di I/O contabilizzate nel budget di esecuzione, limite noto D-008 sui file
+grandi (divisione rinviata alla task 6). Prossimo passo: task 4.5.
 
 ## Immagine di produzione (3 dicembre 2026)
 
