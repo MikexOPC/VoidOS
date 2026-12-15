@@ -40,7 +40,8 @@
   l'avvio dei servizi. Superati 87 test host. Su ELF `EFFE45B4...` superati
   15 boot e stress SMP 4 di 3+3 minuti con 11484 pagine libere costanti.
   Stallo BSP verificato su host con IPI e tempo simulati. Senza AP manca
-  il supervisore indipendente. Verifica CI ancora da eseguire.
+  il supervisore indipendente. CI di `5bba6125` fallita al link UEFI.
+  Correzione verificata localmente, da riprovare in CI.
   Vedi [validazione](validation/consolidamento.md#supervisione-bsp-durante-la-47).
 
 ## Decisioni recenti

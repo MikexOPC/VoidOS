@@ -1,5 +1,29 @@
 # Validazione del consolidamento
 
+## Link UEFI del planner
+
+Il 15 dicembre 2026 la CI su `5bba6125` si e fermata al link di
+`BOOTX64.EFI`. Con Rust 1.98.1 e MSVC 14.44.35207, il planner compilato
+con opt-level 2 richiede `memset` per azzerare i 640 byte di scratch
+di `lifecycle_plan_build`. Link isolato con /nodefaultlib riprodotto
+con LNK2019 e LNK1120, poi riuscito con lo stesso oggetto e la libreria
+`os_memory.lib` che ora include le routine freestanding gia usate da x86.
+
+Build locale con `build.ps1 -BootKernel`, test C e 32 test Rust UEFI
+superati. Verifica PE senza import, immagine di 123904 byte. Superati
+anche i 4 test Rust del planner e `lifecycle_host`.
+Il loader dei precedenti 10 avvii della 4.7 aveva hash `8C6F042E...`.
+Quei risultati non convalidano la ricompilazione del loader.
+
+Nuovo loader SHA-256
+`99D7D98330B73F1DA89E2D1BD719AE655469E651056307450F81F5F833B9E65C`.
+Con il kernel ordinary `EFFE45B4...` indicato sotto, QEMU SMP 4 ha
+superato 1/1 shell, 1/1 senza GUI e 1/1 solo USB. Hash di entrambi
+verificati nei tre report. Nella prova shell i due campioni riportano
+11480 pagine libere contro 11484 precedenti. La differenza coincide
+con la crescita di SizeOfImage da 32 a 36 pagine. Stress lungo non
+ripetuto con il nuovo loader.
+
 ## Supervisione BSP durante la 4.7
 
 Immagine ordinary ELF SHA-256
