@@ -1,30 +1,43 @@
 # Stato di VoidOS
 
-## Aggiornamento del 14 dicembre 2026 - task 4.7
+## Aggiornamento del 15 dicembre 2026 - task 4.7
 
 Il Manager esegue il piano DAG per ondate parallele (`lifecycle_run_startup_parallel`,
 flag `LIFECYCLE_FLAG_PARALLEL` e `LIFECYCLE_FLAG_BSP_ONLY`, fallback sequenziale su
 1 CPU). Sul backend x86 `startup_arch_parallel_batch` distribuisce i driver PCI
 indipendenti (`virtio_blk`, `ahci`, `nvme`, `xhci`, `net`) su BSP + AP (fino a 4
-worker tramite `g_ap_boot_slots[]` e `xis_publish`/`xis_native_send` eseguiti in
-`x86_startup_ap_poll`). Sono stati protetti con lock a rank crescente:
+worker incluso il BSP). Il BSP pubblica gli slot e invia gli IPI in
+`startup_arch_parallel_batch`. Gli AP eseguono `x86_startup_ap_poll`.
+Sono stati protetti con lock a rank crescente:
 `iommu_lock` (180), `irq_bsp_lock` / `x86_irq_registry_bsp_*` (240), `window_lock`
 su `X86_KERNEL_PAGE_WINDOW` / `x86_apic_borrow` (250) e la serializzazione per
 riga in `kernel_log()`. È stato inoltre corretto il trampoline AP (`entry.asm`)
 che lasciava `CR0.CD` (bit 30) e `CR0.NW` (bit 29) a `1` dal reset SIPI (cache
 disabilitata su tutti gli AP).
 
-Task 4.7 **fatta** su immagine ordinary (`A67FBBBB...`, QEMU/OVMF TCG):
-host 82/82 (inclusi `lifecycle_parallel` e `lifecycle_parallel_rollback` con
-thread Win32 + ASan), `layout-check` 1084 file, 10/10 boot ordinari SMP 4,
-1/1 senza GUI, 1/1 USB-only (xHCI su AP3 in parallelo a VirtIO-blk e AHCI),
-1/1 SMP 1, 1/1 SMP 2, 1/1 SMP 8, 1/1 stress 1+1 min SMP 4 (8 round, 17
-migrazioni su tutte e 4 le CPU `0b1111`, vincolati `[2, 2, 1, 1]`, 0 overrun,
-11485 pagine libere costanti). Vedi [validazione](validation/consolidamento.md).
+Task 4.7 **PARZIALE**. Il backend ritira i lavori pendenti e attende quelli
+presi in carico prima di restituire il workspace. La barriera usa il PM
+timer anche senza TSC. Il Manager conserva gli esiti individuali per il
+rollback e il BSP inizializza il lock IRQ prima dei driver.
+
+Su SMP con runtime AP pubblicato, l'ultimo AP sorveglia il BSP durante
+l'avvio e il rollback. Dopo 30 s senza avanzamento rilevato arresta il
+boot con `LIFECYCLE_BSP_STALLED`. Il PM timer fornisce il tempo di avvio
+anche senza TSC. Con due CPU i driver partono in sequenza sul BSP.
+Con una CPU manca la supervisione indipendente e le durate senza TSC
+possono restare a zero.
+
+Su ordinary `EFFE45B4...` con QEMU/OVMF TCG, 10/10 boot SMP 4 e zero
+overrun. Altri 5/5 boot con SMP 1, 2, 8, solo USB e senza GUI.
+Stress SMP 4 di 3+3 minuti con 65 migrazioni e 11484 pagine libere
+in tutti i 121 campioni. Host 87/87 con esecuzione diretta dei comandi Meson.
+Lo stress di 30+30 minuti riguarda il precedente ELF `35631B5D...`.
+Vedi [validazione](validation/consolidamento.md).
 Rimangono: hardware fisico non verificato, supporto RMRR assente, attese di I/O
 contabilizzate nel budget di esecuzione, limite noto D-008 sui file grandi
-(`manager/lifecycle/lifecycle.c` a 1409 righe, divisione rinviata alla task 6).
-Prossimo passo: task 4.8 (benchmark sequenziale vs parallelo).
+(`manager/lifecycle/lifecycle.c` a 1423 righe, divisione rinviata alla task 6).
+Errori di invio, ritardi AP e stallo BSP provati nel backend x86 su host
+con IPI e tempo simulati.
 
 ## Immagine di produzione (3 dicembre 2026)
 
@@ -210,7 +223,7 @@ perdite di memoria) è **chiuso** su QEMU TCG. L'ingresso interattivo è `gui`.
   senza errori (non ancora ripetuto lo stress con tre QEMU paralleli).
   Causa ignota; nove ripetizioni diagnostiche non lo hanno riprodotto.
 
-## Prove e prossimo passo
+## Prove storiche del 3 dicembre
 
 Verifiche correnti sull'immagine di produzione (x2APIC + NVMe PCIe + AHCI SATA + xHCI HID/MSC/Hub + VirtIO-GPU 2D/cursorq + Window Manager animato + Rete VirtIO-net/DHCP/DNS/TCP):
 36/36 test host (`meson test`, ASan inclusi `nvme_host`, `virtio_net_host`, `net_protocol_rust`, `libvoid_rust`, `libui_rust`, `gui_host`, `xhci_host`, `heap_host`, `physical_allocator_host` e `vfs_fat_host`), 2/2 test `qemu-runner`, 3/3 boot `--ordinary-shell --smp 4` (fallback `KERNEL_NVME_ABSENT`), 3/3 boot live QEMU `-device nvme` senza `virtio-blk` (`KERNEL_NVME_READY`, `KERNEL_VFS_NVME_ROOT_MOUNTED`, `KERNEL_VFS_EXEC_OK`, `KERNEL_USER_SHELL_OK`, `KERNEL_CONSOLE_SHELL_OPEN`) + 1/1 boot dual VirtIO-blk + `/nvme`, 1/1 boot multi-app `--ordinary-gui 1 --smp 4` (`qemu-runner-18ebf0ba7ff77a18-20b0`), prova live `-netdev user -device virtio-net-pci` con Terminale Ring 3 (`net`, `ping 10.0.2.2`, `http example.com` -> `HTTP/1.1 200 OK`), 10/10 boot `--ordinary-shell --smp 4` (`qemu-runner-18ebed8b9fd98e70-8198`), prove live VirtIO-GPU/USB/xAPIC/WHPX e 1/1 soak continuo `--ordinary-soak 30 --smp 4` (`qemu-runner-18eba603e3ccafc4-2fc8`, 30+30 min, 248 round, 0 overruns, 0 perdite).
@@ -218,4 +231,3 @@ Validazioni in [gui.md](validation/gui.md),
 [consolidamento.md](validation/consolidamento.md),
 [processi.md](validation/processi.md), [storage.md](validation/storage.md),
 [exec.md](validation/exec.md) e [sicurezza.md](validation/sicurezza.md).
-Prossimo passo: prova su PC fisico (boot da chiavetta USB / fallback senza PS/2 / log su GOP) oppure estensioni GUI/rete (TLS, clipboard, FAT32 sottodirectory).

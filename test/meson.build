@@ -828,6 +828,17 @@ integrity_host = executable(
 )
 test('integrity_host', integrity_host, env: runtime)
 
+# ====== x86 startup batch ======
+
+startup_batch_host = executable(
+    'startup_batch_host',
+    'arch/x86/kernel/startup/batch_test.c',
+    repo / 'kernel/time/clock.c',
+    sync_atomics_obj,
+    include_directories: inc,
+)
+test('startup_batch_host', startup_batch_host, env: runtime)
+
 # ====== manager/lifecycle (boot/shutdown weight-subweight planner) ======
 
 lifecycle_planner_rust = executable(
@@ -853,6 +864,8 @@ lifecycle_planner_obj = custom_target(
 lifecycle_host = executable(
     'lifecycle_host',
     repo / 'manager/lifecycle/lifecycle.c',
+    repo / 'kernel/time/clock.c',
+    sync_atomics_obj,
     lifecycle_planner_obj,
     'manager/lifecycle/lifecycle_test.c',
     include_directories: inc,
@@ -860,7 +873,8 @@ lifecycle_host = executable(
 test('lifecycle_host', lifecycle_host, env: runtime)
 test('lifecycle_rollback', lifecycle_host, args: ['rollback'], env: runtime)
 test('lifecycle_shutdown', lifecycle_host, args: ['shutdown'], env: runtime)
-foreach scenario : ['seal', 'parent', 'reentry', 'registry', 'dag', 'oom', 'dynamic', 'degraded', 'recovery', 'parallel', 'parallel_rollback']
+foreach scenario : ['seal', 'parent', 'reentry', 'registry', 'dag', 'oom', 'dynamic', 'degraded', 'recovery', 'parallel', 'parallel_rollback',
+                    'batch_partial', 'batch_stop_failure', 'batch_incomplete', 'batch_slot']
     test('lifecycle_' + scenario, lifecycle_host, args: [scenario], env: runtime)
 endforeach
 

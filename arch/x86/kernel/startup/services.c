@@ -153,122 +153,7 @@ void startup_arch_free_pages(void *ctx, void *ptr, uint32_t pages) {
     }
 }
 
-#define AP_BOOT_IDLE    0ULL
-#define AP_BOOT_PENDING 1ULL
-#define AP_BOOT_DONE    2ULL
-#define AP_BOOT_TIMEOUT_MS 10000ULL
-
-typedef __declspec(align(64)) struct {
-    LIFECYCLE_WORK_ITEM *Item;
-    uint64_t             State;
-    uint64_t             Pad[6];
-} X86_AP_BOOT_SLOT;
-
-static X86_AP_BOOT_SLOT g_ap_boot_slots[X86_PERCPU_CAPACITY];
-
-// ====== x86_startup_ap_poll ======
-
-void x86_startup_ap_poll(uint32_t cpu) {
-    if (!cpu || cpu >= X86_PERCPU_CAPACITY) {
-        return;
-    }
-    X86_AP_BOOT_SLOT *slot = &g_ap_boot_slots[cpu];
-    if (ks_atomic_load_acquire(&slot->State) != AP_BOOT_PENDING) {
-        return;
-    }
-    LIFECYCLE_WORK_ITEM *item = slot->Item;
-    if (item && item->StartFn) {
-        uint64_t t0 = startup_arch_clock_ms();
-        item->Result = item->StartFn(item->Context);
-        uint64_t t1 = startup_arch_clock_ms();
-        item->ElapsedMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
-    } else if (item) {
-        item->Result = LIFECYCLE_STEP_OK;
-        item->ElapsedMs = 0U;
-    }
-    slot->Item = NULL;
-    ks_atomic_store_release(&slot->State, AP_BOOT_DONE);
-}
-
-// ====== startup_arch_parallel_workers ======
-
-uint32_t startup_arch_parallel_workers(void) {
-    if (!ks_atomic_load_acquire(&xis_native.Published) ||
-        xis_native.Count < 2U
-    ) {
-        return 1U;
-    }
-    return xis_native.Count > 4U ? 4U : xis_native.Count;
-}
-
-// ====== startup_arch_parallel_batch ======
-
-int startup_arch_parallel_batch(void *exec_ctx, LIFECYCLE_WORK_ITEM *items,
-    uint32_t count, uint32_t max_workers) {
-    (void)exec_ctx;
-    if (!items || !count) {
-        return 0;
-    }
-    uint32_t avail = startup_arch_parallel_workers();
-    if (max_workers < avail) {
-        avail = max_workers;
-    }
-    if (avail <= 1U) {
-        for (uint32_t i = 0U; i < count; ++i) {
-            uint64_t t0 = startup_arch_clock_ms();
-            items[i].Result = items[i].StartFn ? items[i].StartFn(items[i].Context) : LIFECYCLE_STEP_OK;
-            uint64_t t1 = startup_arch_clock_ms();
-            items[i].ElapsedMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
-        }
-        return 1;
-    }
-
-    uint32_t offset = 0U;
-    while (offset < count) {
-        uint32_t chunk = count - offset;
-        if (chunk > avail) {
-            chunk = avail;
-        }
-
-        // Dispatch items[1..chunk-1] to APs 1..chunk-1, while BSP runs items[0] concurrently.
-        for (uint32_t k = 1U; k < chunk; ++k) {
-            X86_AP_BOOT_SLOT *slot = &g_ap_boot_slots[k];
-            slot->Item = &items[offset + k];
-            ks_atomic_store_release(&slot->State, AP_BOOT_PENDING);
-            uint64_t token = xis_publish(k, 0U);
-            if (!token || token == XIS_INVALID || !xis_native_send(k)) {
-                slot->Item = NULL;
-                ks_atomic_store_release(&slot->State, AP_BOOT_IDLE);
-                return 0;
-            }
-        }
-
-        uint64_t t0 = startup_arch_clock_ms();
-        items[offset].Result = items[offset].StartFn
-            ? items[offset].StartFn(items[offset].Context)
-            : LIFECYCLE_STEP_OK;
-        uint64_t t1 = startup_arch_clock_ms();
-        items[offset].ElapsedMs = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0U;
-
-        uint64_t wait_start = startup_arch_clock_ms();
-        for (uint32_t k = 1U; k < chunk; ++k) {
-            X86_AP_BOOT_SLOT *slot = &g_ap_boot_slots[k];
-            while (ks_atomic_load_acquire(&slot->State) != AP_BOOT_DONE) {
-                if (startup_arch_clock_ms() - wait_start >= AP_BOOT_TIMEOUT_MS) {
-                    return 0;
-                }
-                _enable();
-                __nop();
-                __nop();
-                _disable();
-                ks_pause();
-            }
-            ks_atomic_store_release(&slot->State, AP_BOOT_IDLE);
-        }
-        offset += chunk;
-    }
-    return 1;
-}
+#include "batch.inl"
 
 // ====== startup_arch_register_checks ======
 
@@ -297,6 +182,9 @@ static LIFECYCLE_BOOT_CTX g_lc_ctx;
 // ====== startup_arch_clock_ms ======
 
 uint64_t startup_arch_clock_ms(void) {
+    if (ks_atomic_load_acquire(&guard_state) >= BSP_GUARD_ACTIVE) {
+        return guard_clock_private();
+    }
     return x86_gui_uptime_now_ms();
 }
 
@@ -355,7 +243,12 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
         kernel_log(3, "KERNEL_SERVICE_REGISTRY_INVALID");
         return 0;
     }
+    guard_begin_private();
+    if (ks_atomic_load_acquire(&guard_state) >= BSP_GUARD_ACTIVE) {
+        kernel_log(0, "KERNEL_BSP_GUARD_READY");
+    }
     int ok = kernel_startup_services(handoff, nodes, count);
+    guard_end_private();
     startup_arch_free_pages(NULL, nodes, node_pages);
     return ok;
 }

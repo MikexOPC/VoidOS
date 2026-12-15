@@ -1,6 +1,117 @@
 # Validazione del consolidamento
 
-## Avvio parallelo controllato 4.7 (14 dicembre 2026, fatta)
+## Supervisione BSP durante la 4.7
+
+Immagine ordinary ELF SHA-256
+`EFFE45B4B1273EAF2DAA821E88D5A5C3EC893F195CAB72D46AF29B72A5BDA5E3`.
+
+- Compilazione MSVC con /WX. Configurazione Meson eseguita direttamente
+  su host, 87/87 esiti positivi senza timeout in `guard47.jsonl`.
+  Controllo layout su 1084 file tracciati, piu gli stessi 17 pattern
+  su batch.h, batch.inl e guard.h senza corrispondenze.
+- `startup_batch_host` con ASan verifica il percorso a una CPU, il
+  numero di worker, un progresso BSP che rinvia la scadenza, un progresso
+  AP che non la rinvia e il fallimento di lettura del timer. Simula
+  l'assenza di progresso BSP per 30 s e controlla il motivo del panic.
+  Rieseguito dopo aver aggiunto errori di invio, mancato avvio e
+  mancato rilascio del supervisore. Tempo e IPI simulati su host.
+- `guard47-smp4`, 10/10 avvii QEMU con marker
+  `KERNEL_BSP_GUARD_READY` e `KERNEL_LIFECYCLE_BOOT_OK`, zero overrun.
+  TSC assente, shell e arresto del lifecycle verificati in tutti gli
+  avvii, 11484 pagine libere in 20 campioni.
+  Nessun blocco BSP indotto in QEMU e nessuna prova su hardware fisico.
+- `guard47-smp1`, `guard47-smp2`, `guard47-smp8`, `guard47-nops2` e
+  `guard47-noui`, 1/1 ciascuno sullo stesso ELF. Il marker del supervisore
+  compare in tutti i profili tranne quello con una sola CPU.
+- `guard47-soak3`, SMP 4 sullo stesso ELF, 1/1 con 3 minuti di carico
+  e 3 di inattivita. In 371 s totali, 24 cicli Bridge e 24 cicli
+  processi, 65 migrazioni sulle quattro CPU, 2547/2547 byte PS/2,
+  zero errori e zero overrun. Tutti i 121 campioni riportano 11484
+  pagine libere. Lo stress lungo riportato sotto riguarda un altro ELF.
+
+## Consolidamento 4.7
+
+15 dicembre 2026, modifiche locali sulla base `a698a6c1`.
+Immagine ordinary ELF SHA-256
+`35631B5DBF56A56F1CB9157F71270A8363E1701EC6B927D2883E8D2B93EBF496`.
+Loader UEFI invariato rispetto alla prova del 14 dicembre.
+
+- Build Ninja di kernel e host completate. Ripristinato il padding dello
+  slot dopo C4324 nella prima compilazione, senza disattivare /WX.
+- 87/87 comandi host eseguiti direttamente con argomenti, directory,
+  ambienti e timeout definiti da Meson. Risultati locali in
+  `kernel/build/meson-host-tests/meson-logs/verify47-native.jsonl`.
+  Il runner Meson non aveva prodotto un report ed era stato interrotto.
+  Lifecycle con ASan, 19/19. Layout 1084 file tracciati e controllo
+  separato dei 17 pattern su batch.h e batch.inl, zero corrispondenze.
+- `batch_partial`, `batch_stop_failure` e `batch_incomplete` controllano
+  stop inverso di OK e DEGRADED, assenza di retry su NOT_RUN, errore di
+  stop e rilascio del workspace. Esecutore host con interruzione simulata.
+- `batch_slot` usa le primitive di produzione e un thread Win32 trattenuto
+  da un evento. Verifica annullamento prima del claim, esclusione del
+  riuso dopo il claim, risultato tardivo, rollover e clock fermo. Il
+  contatore e simulato, senza riprodurre un errore IPI in QEMU.
+- `startup_batch_host` con ASan esegue il codice x86 condiviso in
+  `arch/x86/kernel/startup/batch.inl`. Il primo tentativo di collegare
+  services.c intero richiedeva 15 simboli estranei. Dopo la separazione,
+  ricompilazione dell'oggetto e link hanno preservato lo SHA-256 dell'ELF.
+  Dieci scenari coprono clock assente, errore di lettura iniziale e in
+  attesa, gruppi multipli, errore di invio nel secondo gruppo, mancata
+  pubblicazione con AP attivo, invio fallito dopo il claim, lavoro mai
+  preso in carico, completamento tardivo e arresto per AP bloccato.
+  Il test controlla quale lavoro viene eseguito e se gli slot tornano
+  liberi. Simula IPI, clock, interrupt e panic. La prova non misura
+  il comportamento fisico di un AP o la consegna reale di un IPI.
+- `verify-47fix-smp4` su QEMU/OVMF TCG, 10/10 con TSC assente, AP pronti,
+  VirtIO-blk e AHCI pronti, lifecycle, VFS, shell, Bridge, processo e
+  shutdown verificati. Zero overrun e 11484 pagine libere in 20 campioni.
+  Rispetto al 14 dicembre l'ELF passa da 950272 a 954368 byte e il budget
+  osservato da 11485 a 11484 pagine. Nessuna attribuzione causale misurata.
+- Stesso ELF nelle campagne `verify-47fix-smp1`, `verify-47fix-smp2`,
+  `verify-47fix-smp8`, `verify-47fix-noui` e `verify-47fix-nops2`.
+  Esito 1/1 ciascuna, xHCI pronto nel profilo USB-only.
+- `verify-47fix-soak30` interrotta alla disconnessione, 79 cicli
+  Bridge e processo nel log finale, nessun results.json. Esclusa dai PASS.
+- `verify-47fix-soak30-retry` **1/1 PASS**, stesso ELF e loader, SMP 4.
+  30 minuti di carico e 30 in idle, 3618 secondi totali. Completati 213
+  cicli Bridge e 213 cicli processo. 58 dei 71 lavori migrabili hanno
+  cambiato CPU, 903 migrazioni sulle quattro CPU (maschera 0xF). Lavori
+  vincolati per CPU 36, 36, 35, 35. Zero errori e zero overrun. PS/2
+  22488 byte inviati e ricevuti, picco FIFO 3. Dopo lo shutdown del
+  lifecycle il log seriale riporta 11484 pagine libere in ciascuno dei
+  1011 campioni del dispatcher. La misura riguarda il budget in idle.
+
+## Revisione 4.7
+
+**PARZIALE** al 14 dicembre 2026, commit `a698a6c1`. Analisi statica
+dei percorsi di errore, senza riproduzione di un crash in QEMU.
+
+- In `arch/x86/kernel/startup/services.c`, un invio fallito o un timeout
+  fanno uscire `startup_arch_parallel_batch` senza attendere tutti gli AP.
+  `x86_startup_ap_poll` scrive ancora risultato e durata dopo la callback.
+  Il Manager puo gia aver liberato il workspace.
+- In `manager/lifecycle/lifecycle.c`, `lifecycle_run_startup_parallel`
+  trasforma tutti gli esiti in FAILED se RunBatch restituisce zero.
+  `stop_started_private` salta quindi anche driver partiti con successo.
+- `startup_arch_clock_ms` dipende da `x86_gui_uptime_now_ms`. Senza TSC
+  pronto il contatore dipende dal clock inizializzato da
+  `x86_gui_sys_display_info`, successiva all'avvio dei servizi.
+  Inoltre i 10 s della barriera escludono la callback sincrona sul BSP.
+
+Rieseguiti direttamente gli 82 comandi host di Meson con i rispettivi
+ambienti, tutti con exit code zero. Ninja non richiedeva ricompilazioni.
+Layout verificato su 1084 file. Il runner Meson non ha prodotto un report
+e la sua esecuzione e stata interrotta. Una prima invocazione manuale del parser priva di VOIDOS_ELF_FIXTURE
+aveva fallito 4 casi su 9. Con la fixture prevista sono passati 9/9.
+I test Win32 coprono il fallimento di un nodo dopo il join dei thread.
+Mancano invio parziale, AP tardivo, errore tra gruppi e clock senza TSC.
+
+Ricontrollati i 16 log seriali delle sette campagne sotto riportate.
+Presenti in ciascuno `KERNEL_LIFECYCLE_BOOT_OK`, `KERNEL_VFS_EXEC_OK`
+e `KERNEL_USER_SHELL_OK`. SHA-256 del kernel locale uguale al valore
+nei sette report. Nessun nuovo boot durante la revisione.
+
+## Avvio parallelo controllato 4.7 (prove storiche del 14 dicembre 2026)
 
 Immagine ordinary ELF SHA-256
 `A67FBBBB801115E2FB73781D8A343E4758CB33754DFE6B3C4EFD8929828C3E02`,

@@ -1041,7 +1041,7 @@ int lifecycle_run_startup_parallel(const LIFECYCLE_PARALLEL_EXEC *exec,
                 par_items[par_count].NodeIndex = idx;
                 par_items[par_count].StartFn = pn->StartFn;
                 par_items[par_count].Context = pn->Context;
-                par_items[par_count].Result = LIFECYCLE_STEP_FAILED;
+                par_items[par_count].Result = LIFECYCLE_STEP_NOT_RUN;
                 par_items[par_count].ElapsedMs = 0U;
                 ++par_count;
             } else {
@@ -1059,9 +1059,23 @@ int lifecycle_run_startup_parallel(const LIFECYCLE_PARALLEL_EXEC *exec,
         if (par_count > 1U) {
             int batch_ok = exec->RunBatch(exec->Context, par_items, par_count, exec->MaxWorkers);
             for (uint32_t p = 0U; p < par_count; ++p) {
+                if (par_items[p].Result == LIFECYCLE_STEP_NOT_RUN) {
+                    batch_ok = 0;
+                }
+            }
+            if (!batch_ok) {
+                essential_failed = 1;
+            }
+            for (uint32_t p = 0U; p < par_count; ++p) {
                 uint32_t idx = par_items[p].NodeIndex;
                 const LIFECYCLE_POLICY_NODE *pn = &nodes[idx];
-                int rc = batch_ok ? par_items[p].Result : LIFECYCLE_STEP_FAILED;
+                int rc = par_items[p].Result;
+                if (!batch_ok) {
+                    g_rt.Nodes[idx].StartMs = par_items[p].ElapsedMs;
+                    g_rt.Nodes[idx].State = rc == LIFECYCLE_STEP_NOT_RUN
+                        ? LIFECYCLE_STATE_SKIPPED : step_to_state_private(rc);
+                    continue;
+                }
                 uint32_t st = finalize_node_start_private(
                     pn, &g_rt.Nodes[idx], rc, par_items[p].ElapsedMs, clock_ms, clock_ctx);
                 done[idx] = 1U;

@@ -1,4 +1,5 @@
 #include "manager/lifecycle/lifecycle.h"
+#include "arch/x86/kernel/startup/batch.h"
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -750,10 +751,164 @@ static void test_parallel_waves(int fail_essential) {
     }
 }
 
+typedef struct {
+    HOST_ALLOC_CTX        Alloc;
+    LIFECYCLE_WORK_ITEM  *Workspace;
+    uint32_t              PagesDuringBatch;
+    uint32_t              ReleasedPages;
+    int                   Incomplete;
+} PARTIAL_BATCH;
+
+// ====== partial_free_private ======
+
+static void partial_free_private(void *ctx, void *ptr, uint32_t pages) {
+    PARTIAL_BATCH *batch = ctx;
+    if (ptr && ptr == batch->Workspace) {
+        batch->ReleasedPages += pages;
+        batch->Workspace = NULL;
+    }
+    host_free_pages_private(&batch->Alloc, ptr, pages);
+}
+
+// ====== partial_batch_private ======
+
+static int partial_batch_private(void *ctx, LIFECYCLE_WORK_ITEM *items,
+    uint32_t count, uint32_t max_workers) {
+    PARTIAL_BATCH *batch = ctx;
+    batch->Workspace = items;
+    batch->PagesDuringBatch = batch->Alloc.ActivePages;
+    check_private(count == 3U && max_workers == 2U, "two groups expected");
+    for (uint32_t i = 0U; i < max_workers; ++i) {
+        items[i].Result = items[i].StartFn(items[i].Context);
+    }
+    items[1].Result = LIFECYCLE_STEP_DEGRADED;
+    return batch->Incomplete;
+}
+
+// ====== test_partial_batch ======
+
+static void test_partial_batch(int fail_stop, int incomplete) {
+    TRACE_CTX trace = {0};
+    trace.StopFailId = fail_stop ? 3U : 0U;
+    NODE_BINDING binds[4] = {0};
+    LIFECYCLE_NODE_DESC nodes[4] = {0};
+    const char *names[] = { "root", "first", "second", "third" };
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        binds[i].Trace = &trace;
+        binds[i].Id = i + 1U;
+        nodes[i] = (LIFECYCLE_NODE_DESC){
+            i + 1U, i ? 1U : LIFECYCLE_PARENT_NONE, i ? 2U : 1U, (uint16_t)i,
+            i ? LIFECYCLE_FLAG_PARALLEL : LIFECYCLE_FLAG_ESSENTIAL,
+            names[i], step_start_private, step_stop_private, &binds[i]
+        };
+    }
+    nodes[3].Flags |= LIFECYCLE_FLAG_RECOVERABLE;
+    nodes[3].MaxRetries = 1U;
+    PARTIAL_BATCH batch = {0};
+    batch.Incomplete = incomplete;
+    const LIFECYCLE_PARALLEL_EXEC exec = { partial_batch_private, &batch, 2U };
+    LIFECYCLE_BOOT boot = {
+        .Nodes = nodes,
+        .Count = 4U,
+        .Canary = 0x445566778899AABBULL,
+        .Protect = accept_ro_private,
+        .AllocPages = host_alloc_pages_private,
+        .FreePages = partial_free_private,
+        .AllocContext = &batch,
+        .Parallel = &exec
+    };
+    int rc = lifecycle_boot(&boot);
+    int expected = fail_stop ? LIFECYCLE_ERR_STOP_FAILED : LIFECYCLE_ERR_START_FAILED;
+    check_private(rc == expected, "partial dispatch must abort boot");
+    check_private(!batch.Workspace &&
+        batch.ReleasedPages > 0U &&
+        batch.Alloc.ActivePages + batch.ReleasedPages == batch.PagesDuringBatch,
+        "workspace returned after partial dispatch");
+    const uint32_t log[] = { 1U, 2U, 3U, 1003U, 1002U, 1001U };
+    check_private(trace.Count == 6U && !memcmp(log, trace.Log, sizeof(log)), "exact reverse cleanup");
+    LIFECYCLE_STATS stats = {0};
+    check_private(lifecycle_stats(&stats) == LIFECYCLE_OK &&
+        stats.SkippedNodes == 1U &&
+        stats.RecoveriesRun == 0U, "unstarted node never retried");
+}
+
+typedef struct {
+    X86_AP_BOOT_SLOT *Slot;
+    HANDLE            Claimed;
+    HANDLE            Resume;
+} DELAYED_AP;
+
+// ====== delayed_ap_private ======
+
+static DWORD WINAPI delayed_ap_private(void *ctx) {
+    DELAYED_AP *ap = ctx;
+    LIFECYCLE_WORK_ITEM *item = x86_boot_claim(ap->Slot);
+    check_private(item != NULL, "worker owns slot");
+    SetEvent(ap->Claimed);
+    check_private(WaitForSingleObject(ap->Resume, 5000) == WAIT_OBJECT_0, "resume worker");
+    item->Result = LIFECYCLE_STEP_OK;
+    x86_boot_finish(ap->Slot);
+    return 0;
+}
+
+// ====== read_batch_clock_private ======
+
+static int read_batch_clock_private(void *ctx, uint32_t *value) {
+    *value = *(uint32_t *)ctx;
+    return 1;
+}
+
+// ====== test_batch_slot ======
+
+static void test_batch_slot(void) {
+    X86_AP_BOOT_SLOT slot = {0};
+    LIFECYCLE_WORK_ITEM item = {0};
+    check_private(x86_boot_publish(&slot, &item), "publish pending work");
+    check_private(x86_boot_reclaim(&slot, 1), "withdraw unclaimed item");
+    check_private(!x86_boot_claim(&slot), "late delivery after cancellation");
+    check_private(x86_boot_publish(&slot, &item), "publish again");
+    DELAYED_AP ap = { &slot, CreateEvent(NULL, TRUE, FALSE, NULL), CreateEvent(NULL, TRUE, FALSE, NULL) };
+    HANDLE worker = CreateThread(NULL, 0, delayed_ap_private, &ap, 0, NULL);
+    check_private(worker && WaitForSingleObject(ap.Claimed, 5000) == WAIT_OBJECT_0, "wait for claim");
+    uint32_t now = 0x00ffff00U;
+    KERNEL_LOCK_WAIT source = { { read_batch_clock_private, &now, 0x00ffffffU, KERNEL_PM_TIMER_HZ }, 0U, 3U };
+    X86_BOOT_WAIT wait = {0};
+    check_private(x86_boot_wait_begin(&wait, &source), "clock starts");
+    for (uint32_t second = 1U; second <= 10U; ++second) {
+        now = (now + KERNEL_PM_TIMER_HZ) & source.Clock.Mask;
+        check_private(x86_boot_wait_expired(&wait) == (second == 10U), "deadline across counter wraps");
+    }
+    check_private(!x86_boot_reclaim(&slot, 1), "cannot cancel running worker");
+    check_private(!x86_boot_publish(&slot, &item), "no reuse before completion");
+    check_private(!x86_boot_claim(&slot), "no duplicate execution");
+    SetEvent(ap.Resume);
+    check_private(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0, "worker terminated");
+    check_private(x86_boot_reclaim(&slot, 1) && item.Result == LIFECYCLE_STEP_OK, "late result preserved");
+    check_private(!x86_boot_reclaim(&slot, 1), "no double reclaim");
+    CloseHandle(worker);
+    CloseHandle(ap.Resume);
+    CloseHandle(ap.Claimed);
+    check_private(x86_boot_wait_begin(&wait, &source), "restart timer");
+    check_private(!x86_boot_wait_expired(&wait) &&
+        !x86_boot_wait_expired(&wait) &&
+        x86_boot_wait_expired(&wait), "stalled clock bounded");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "batch_slot")) {
+            test_batch_slot();
+            return 0;
+        }
+        if (!strcmp(argv[1], "batch_partial") ||
+            !strcmp(argv[1], "batch_stop_failure") ||
+            !strcmp(argv[1], "batch_incomplete")
+        ) {
+            test_partial_batch(!strcmp(argv[1], "batch_stop_failure"), !strcmp(argv[1], "batch_incomplete"));
+            return 0;
+        }
         if (!strcmp(argv[1], "parallel")) {
             test_parallel_waves(0);
             return 0;

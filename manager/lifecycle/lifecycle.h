@@ -28,6 +28,7 @@
 
 #define LIFECYCLE_MAX_RETRIES        3U
 
+#define LIFECYCLE_STEP_NOT_RUN       (-1)
 #define LIFECYCLE_STEP_FAILED        0
 #define LIFECYCLE_STEP_OK            1
 #define LIFECYCLE_STEP_DEGRADED      2

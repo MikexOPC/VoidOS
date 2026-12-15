@@ -183,6 +183,11 @@ int x86_irq_initialize(void)
     int result;
     X86_IRQ_CPU *local = local_private();
     if (!local || installed || !x86_exception_environment() || !x86_irq_cpu_state()) return 0;
+#ifdef KERNEL_AP_RUNTIME
+    if (!kernel_lock_initialize(&irq_bsp_lock, X86_IRQ_BSP_LOCK_RANK)) {
+        return 0;
+    }
+#endif
     x86_exception_read_idt(&old);
     if (!x86_exception_idtr(base(&old),old.Bytes[0] | ((BOOT_U64)old.Bytes[1] << 8))) return 0;
     exceptions = (const X86_KERNEL_IDT *)base(&old);
@@ -419,23 +424,14 @@ int x86_irq_registry_bsp_bind(BOOT_U32 vector, X86_IRQ_CALLBACK handle,
 #ifdef KERNEL_AP_RUNTIME
     KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
     KERNEL_LOCK_GUARD guard = {0};
-    int locked = 0;
-    if (ctx) {
-        if (!irq_bsp_lock.Ready) {
-            (void)kernel_lock_initialize(&irq_bsp_lock, X86_IRQ_BSP_LOCK_RANK);
-        }
-        if (irq_bsp_lock.Ready) {
-            if (!kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)) {
-                return 0;
-            }
-            locked = 1;
-        }
+    if (!ctx ||
+        !kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)
+    ) {
+        return 0;
     }
     X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
     int ok = reg ? x86_irq_registry_bind(reg, vector, handle, quiet, token) : 0;
-    if (locked) {
-        (void)kernel_lock_release(ctx, &guard);
-    }
+    (void)kernel_lock_release(ctx, &guard);
     return ok;
 #else
     X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
@@ -450,18 +446,14 @@ int x86_irq_registry_bsp_unbind(X86_IRQ_TOKEN *token)
 #ifdef KERNEL_AP_RUNTIME
     KERNEL_LOCK_CONTEXT *ctx = kernel_lock_current_context();
     KERNEL_LOCK_GUARD guard = {0};
-    int locked = 0;
-    if (ctx && irq_bsp_lock.Ready) {
-        if (!kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)) {
-            return 0;
-        }
-        locked = 1;
+    if (!ctx ||
+        !kernel_lock_acquire(&irq_bsp_lock, ctx, &guard)
+    ) {
+        return 0;
     }
     X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();
     int ok = reg ? x86_irq_registry_unbind(reg, token) : 0;
-    if (locked) {
-        (void)kernel_lock_release(ctx, &guard);
-    }
+    (void)kernel_lock_release(ctx, &guard);
     return ok;
 #else
     X86_IRQ_REGISTRY *reg = x86_irq_registry_bsp();

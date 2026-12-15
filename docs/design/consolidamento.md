@@ -18,10 +18,10 @@
    `REQUIRED`/`OPTIONAL`/`ANY_OF`, allocazione dinamica a pagine RO
    autorizzate sull'heap kernel. 4.6 fatta: avvio degradato, stati
    `DEGRADED`/`RECOVERING`, recovery finito con cleanup/cooldown e
-   chiusura `SAFE` sui provider `ANY_OF`. 4.7 fatta: avvio parallelo
+   chiusura `SAFE` sui provider `ANY_OF`. 4.7 parziale: avvio parallelo
    controllato per ondate del DAG su BSP + AP (fino a 4 worker),
    protezione SMP di finestra pagina, registry IRQ BSP, IOMMU e log
-   per riga, correzione `CR0.CD/NW` sul trampoline AP. Resta 4.8.
+   per riga, correzione `CR0.CD/NW` sul trampoline AP. D-014 blocca la 4.8.
 5. **Non fatta.** Integrity e Bridge. Distinguere un servizio indisponibile
    da uno che non risponde e verificare il recupero con IPC reale.
 6. **Non fatta.** Separare le syscall per famiglia e dividere i sorgenti
@@ -134,11 +134,59 @@ pronti (dipendenze soddisfatte) con flag `LIFECYCLE_FLAG_PARALLEL` e senza
 quando `Parallel == NULL`. Se un nodo essenziale fallisce nel batch, il
 Manager attende la barriera dell'ondata prima del rollback inverso.
 
-Sul backend x86 (`arch/x86/kernel/startup/services.c`), `startup_arch_parallel_batch`
-pubblica fino a 4 slot cache-line aligned (`g_ap_boot_slots[]`) e sveglia gli
-AP 1..N tramite `xis_publish` + `xis_native_send` (eseguiti in contesto Ring 0
-normale dentro `xad_native_poll` -> `x86_startup_ap_poll`), mentre il BSP
-esegue il primo elemento del chunk e attende la barriera con timeout 10 s.
+Sul backend x86 (`arch/x86/kernel/startup/batch.inl`, incluso da
+`services.c` e dal test host), `startup_arch_parallel_batch`
+pubblica fino a 3 slot AP (`g_ap_boot_slots[]`) e sveglia gli AP tramite
+`xis_publish` + `xis_native_send`. Gli AP eseguono il lavoro da
+`xad_native_poll` tramite `x86_startup_ap_poll`. Il BSP esegue il primo
+elemento del gruppo, poi avvia il timeout di 10 s della barriera.
+Il timeout usa il PM timer del contesto di attesa BSP, disponibile prima
+della GUI. Il cronometro accumula i delta anche quando il contatore torna
+a zero. Lettura fallita, intervallo ambiguo o contatore fermo per MaxPolls
+campioni consecutivi fanno fallire l'attesa.
+
+Durante `kernel_startup_services` il backend x86 riserva l'ultimo AP
+pubblicato al controllo del BSP. Resta disponibile al massimo il minimo
+tra quattro worker e il numero di CPU meno uno, BSP compreso. Con due CPU
+il BSP esegue il piano sequenziale mentre l'AP lo sorveglia. Con una
+sola CPU o senza runtime AP pubblicato manca il controllo indipendente.
+
+Il BSP attende la conferma di avvio prima di chiamare il Manager e la
+conferma di arresto prima di restituire l'AP allo scheduler. Entrambe
+le attese hanno un limite di 10 s. Il supervisore accumula i tick PM
+e pubblica i millisecondi trascorsi per tutti i worker. Il clock
+risulta relativo alla fase di startup. Il percorso a CPU singola
+senza TSC puo ancora riportare durate nulle.
+
+Ogni lettura del clock di startup dal BSP avanza la generazione del
+controllo. Le letture degli AP non la modificano. La soglia di 30 s
+senza avanzamento comprende un intervallo per il lavoro locale, uno
+per la barriera e uno per il recupero. Alla scadenza il supervisore
+confronta atomicamente la generazione prima di dichiarare
+`LIFECYCLE_BSP_STALLED`. Un progresso o arresto concorrente invalida
+la scadenza. La perdita del clock arresta il boot. Non si tenta di
+smontare un driver mentre la sua callback e ancora in esecuzione.
+Il controllo termina prima dello userspace e richiede un AP operativo.
+
+Il BSP pubblica Item prima dello store release PENDING. Dopo il load acquire
+solo l'AP che vince il confronto atomico PENDING -> RUNNING legge Item.
+Il BSP puo ritirare PENDING con un confronto atomico concorrente. Dopo
+RUNNING, solo l'AP azzera Item e pubblica DONE con release dopo l'ultima
+scrittura. Il BSP acquisisce DONE prima del riuso. Ogni cancellazione
+interrompe l'intero batch e nessuno slot cancellato viene ripubblicato.
+
+Su invio parziale il BSP passa direttamente al recupero. Su scadenza della
+barriera concede un secondo intervallo di 10 s condiviso dai lavori residui.
+Se un AP resta in esecuzione, LIFECYCLE_AP_DRAIN_FAILED arresta il boot
+senza rilasciare il workspace o fermare driver sotto un altro processore.
+RunBatch puo restituire zero solo dopo la fine di tutti gli accessi.
+Il Manager conserva OK e DEGRADED per lo stop inverso, distingue FAILED
+da NOT_RUN e non esegue retry durante il rollback. Un elemento NOT_RUN
+in un batch dichiarato riuscito comporta lo stesso rollback.
+
+Il BSP inizializza il lock del registro IRQ prima della pubblicazione del
+registro. Bind e unbind SMP richiedono un contesto valido e il lock acquisito.
+
 Per rendere sicuro l'avvio concorrente dei driver PCI (`virtio_blk`, `ahci`,
 `nvme`, `xhci`, `net`), sono stati protetti con lock a rank strettamente
 crescente: `iommu_lock` (rank 180), `irq_bsp_lock` / `x86_irq_registry_bsp_*`

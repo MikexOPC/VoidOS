@@ -35,7 +35,13 @@
 - Task Bootloader UEFI — **Verifica crittografica SHA-256 di `kernel.elf` + `boot.cfg` SAFE mode:** implementato `arch/x86/boot/uefi/storage/rust/boot_verify.rs` (`no_std`, zero `memcpy`, FIPS 180-4 SHA-256 con confronto constant-time + parser `boot.cfg` `ordinary`/`safe`/`max_weight`), collegato a `kernel_file.c`, `entry.c`, `build.ps1`, `test/meson.build` (`uefi_boot_verify_rust`) e `scripts/tooling/qemu-runner/rust/vm/machine.rs` (scrive `EFI/BOOT/kernel.sha256` e `EFI/BOOT/boot.cfg` in ogni ESP); verificata l'intera suite UEFI (`BOOTX64.EFI` 111616 byte) e **3/3 boot QEMU SMP PASS** con `[  OK  ] KERNEL_SHA256_VERIFIED`, `[  OK  ] BOOT_CFG_ORDINARY_MODE`, `[  OK  ] LIFECYCLE_HANDOFF_READY`.
 
 ## Task corrente
-- **Nessuno (1 commit locale Bootloader UEFI pronto per push e verifica CI su GitHub).** Prossimo passo: `git push origin main` + verifica CI verde, poi Kernel operativo pre-hardware (blitter GOP SSE2+WC, ACPI poweroff/reboot, `poll()` socket) oppure porting prototipo GUI.
+- **4.7 PARZIALE** (15 dicembre 2026, modifiche locali su `a698a6c1`).
+  Completamento AP, rollback per nodo e supervisione del BSP durante
+  l'avvio dei servizi. Superati 87 test host. Su ELF `EFFE45B4...` superati
+  15 boot e stress SMP 4 di 3+3 minuti con 11484 pagine libere costanti.
+  Stallo BSP verificato su host con IPI e tempo simulati. Senza AP manca
+  il supervisore indipendente. Verifica CI ancora da eseguire.
+  Vedi [validazione](validation/consolidamento.md#supervisione-bsp-durante-la-47).
 
 ## Decisioni recenti
 - Focus esclusivo su `Blocco A -> Blocco B -> Blocco C` prima di aprire nuovi fronti o hardware fisico.
