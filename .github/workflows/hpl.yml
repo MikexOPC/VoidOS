@@ -1,0 +1,63 @@
+# ============ HPL check ============
+# Runs only when HPL/ or this workflow changes: boundary check, MSVC syntax check
+# of the standalone C runtime, and the full Rust test suite (including self-host).
+
+name: hpl
+
+on:
+  push:
+    paths:
+      - 'HPL/**'
+      - '.github/workflows/hpl.yml'
+  pull_request:
+    paths:
+      - 'HPL/**'
+      - '.github/workflows/hpl.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: hpl-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hpl:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust 1.98.1
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component clippy
+          rustup default 1.98.1
+          rustc --version
+
+      - name: Check HPL isolation boundary
+        run: |
+          $hits = Get-ChildItem -Path HPL -Recurse -File -Include *.c,*.h,*.rs |
+            Select-String -Pattern '#include\s*[<"](?:kernel|arch)/'
+          if ($hits) {
+            $hits | Format-Table Path, LineNumber, Line -AutoSize
+            throw 'HPL/ must not include headers from kernel/ or arch/.'
+          }
+          Write-Host 'HPL isolation boundary OK.'
+
+      - name: Check HPL C runtime (MSVC /W4)
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found on the runner' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /c "call `"$vcvars`" >nul && cl /nologo /Zs /W4 /D_CRT_SECURE_NO_WARNINGS HPL\self_host\runtime\hpl_ttf.c HPL\self_host\runtime\runtime_min.c HPL\self_host\runtime\ui_runtime.c"
+          if ($LASTEXITCODE -ne 0) {
+            throw "HPL C runtime check failed (exit $LASTEXITCODE)"
+          }
+
+      - name: Test HPL compiler (Cargo)
+        run: |
+          cargo test --manifest-path HPL/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) {
+            throw "HPL Cargo tests failed (exit $LASTEXITCODE)"
+          }
