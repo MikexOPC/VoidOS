@@ -1,0 +1,13 @@
+state,sample,count,repetitions,typed_microseconds,value_microseconds
+initial,0,100,10,1126,837
+initial,0,1000,10,4903,5535
+initial,0,10000,10,48450,56926
+pre_shared,1,100,10,737,668
+pre_shared,1,1000,10,4705,5680
+pre_shared,1,10000,10,46231,55732
+pre_shared,2,100,10,895,703
+pre_shared,2,1000,10,5872,7231
+pre_shared,2,10000,10,49960,57846
+pre_shared,3,100,10,794,718
+pre_shared,3,1000,10,5436,6569
+pre_shared,3,10000,10,49359,53879

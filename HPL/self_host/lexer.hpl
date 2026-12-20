@@ -1,0 +1,47 @@
+#use "compiler/lexer_lib.hpl";
+
+// ====== main ====== //
+int main() {
+    string source = "int main() { return 0; }";
+    if (arg_count() >= 2) {
+        string path = arg_get(1);
+        if (!file_exists(path)) {
+            print("Errore: file non trovato: %s\n", path);
+            return 1;
+        }
+        let source = file_read(path);
+    }
+
+    list<Token> tokens = tokenize(source);
+    int n = list_len(&tokens);
+    int errors = 0;
+    int keywords = 0;
+    int identifiers = 0;
+    int literals = 0;
+    int symbols = 0;
+    int i = 0;
+
+    while (i < n) {
+        Token t = tokens[i];
+        when (t.kind) {
+            TokenKind.Keyword -> { keywords++; }
+            TokenKind.Identifier -> { identifiers++; }
+            TokenKind.Integer -> { literals++; }
+            TokenKind.Float -> { literals++; }
+            TokenKind.Char -> { literals++; }
+            TokenKind.RawString -> { literals++; }
+            TokenKind.Symbol -> { symbols++; }
+            TokenKind.Error -> {
+                errors++;
+                print("ERR L%d:%d %s\n", t.line, t.col, str_slice(source, t.start, t.end));
+            }
+        }
+        i++;
+    }
+
+    print("TOKENS:%d KW:%d ID:%d LIT:%d SYM:%d ERR:%d\n", n, keywords, identifiers, literals, symbols, errors);
+    if (errors > 0) {
+        return 1;
+    }
+    return 0;
+}

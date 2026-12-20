@@ -1,0 +1,6 @@
+int main() {
+    int numero = 0;
+    print("Inserisci un numero: ");
+    getline(&let numero);
+    print("Il doppio e %d\n", numero * 2);
+}

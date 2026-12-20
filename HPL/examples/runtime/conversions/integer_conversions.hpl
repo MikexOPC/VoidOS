@@ -1,0 +1,12 @@
+function riduci(int numero: i64): int {
+    return int(numero);
+}
+
+int main() {
+    int piccolo = 42;
+    int grande: i64 = i64(piccolo);
+    int copia = riduci(grande);
+    print("Originale: %d\nAmpio: %d\nCopia: %d\n", piccolo, grande, copia);
+    print("Letterale ampio: %d\n", i64(40000));
+    return 0;
+}

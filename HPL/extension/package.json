@@ -1,0 +1,81 @@
+{
+  "name": "hpl-language",
+  "displayName": "HPL & HPLS Language Support",
+  "description": "Supporto completo HPL (.hpl) e HPL Style (.hpls): icone, colori, snippet, autocompletamento contestuale e color picker.",
+  "version": "0.6.1",
+  "publisher": "hpl-local",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "icon": "icons/hpl.png",
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onLanguage:hpl",
+    "onLanguage:hpls"
+  ],
+  "scripts": { "test": "node --test tests/*.test.cjs tests/diagnostics/*.test.cjs" },
+  "capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "Colori e completamenti disponibili. La preview richiede un workspace attendibile." }, "virtualWorkspaces": { "supported": "limited", "description": "La preview richiede file locali." } },
+  "contributes": {
+    "configurationDefaults": {
+      "[hpl]": { "editor.quickSuggestions": { "other": "on", "comments": "off", "strings": "off" }, "editor.suggestOnTriggerCharacters": true, "editor.quickSuggestionsDelay": 0 },
+      "[hpls]": { "editor.quickSuggestions": { "other": "on", "comments": "off", "strings": "off" }, "editor.suggestOnTriggerCharacters": true, "editor.quickSuggestionsDelay": 0 }
+    },
+    "commands": [
+      { "command": "hpl.preview", "title": "Preview Live", "category": "HPL", "icon": "$(preview)", "enablement": "isWorkspaceTrusted" },
+      { "command": "hpl.stopPreview", "title": "Stop Preview", "category": "HPL", "icon": "$(debug-stop)", "enablement": "hpl.previewActive" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "hpl.preview", "when": "(editorLangId == hpl || editorLangId == hpls) && isWorkspaceTrusted", "group": "navigation@1" },
+        { "command": "hpl.stopPreview", "when": "(editorLangId == hpl || editorLangId == hpls) && hpl.previewActive", "group": "navigation@2" }
+      ]
+    },
+    "configuration": {
+      "title": "HPL",
+      "properties": {
+        "hpl.toolchainPath": { "type": "string", "default": "", "scope": "machine-overridable", "description": "Cartella della toolchain HPL con build/hplc_self.exe e self_host/runtime_min.c." },
+        "hpl.preview.entry": { "type": "string", "default": "", "scope": "resource", "description": "Main HPL della preview, assoluto o relativo al workspace. Vuoto abilita la selezione automatica." }
+      }
+    },
+    "themes": [{ "label": "HPL Midnight", "uiTheme": "vs-dark", "path": "./themes/hpl_midnight.json" }],
+    "languages": [
+      {
+        "id": "hpl",
+        "aliases": ["HPL", "Hardware Programming Language"],
+        "extensions": [".hpl"],
+        "configuration": "./language_configuration.json",
+        "icon": { "light": "./icons/hpl.png", "dark": "./icons/hpl.png" }
+      },
+      {
+        "id": "hpls",
+        "aliases": ["HPLS", "HPL Style"],
+        "extensions": [".hpls"],
+        "configuration": "./hpls_configuration.json",
+        "icon": { "light": "./icons/hpls.png", "dark": "./icons/hpls.png" }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "hpl",
+        "scopeName": "source.hpl",
+        "path": "./syntaxes/hpl_language.json"
+      },
+      {
+        "language": "hpls",
+        "scopeName": "source.hpls",
+        "path": "./syntaxes/hpls_language.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "hpl",
+        "path": "./snippets/hpl.json"
+      },
+      {
+        "language": "hpls",
+        "path": "./snippets/hpls.json"
+      }
+    ]
+  }
+}

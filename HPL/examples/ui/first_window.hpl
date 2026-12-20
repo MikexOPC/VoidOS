@@ -1,0 +1,48 @@
+#use "style.hpls";
+
+int main() {
+    int click = 0;
+    window("Prima App HPL", 800, 600) {
+        Container sidebar_box {
+            width: 240px;
+            height: 600px;
+
+            Rectangle sidebar {
+                width: 224px;
+                height: 584px;
+
+                Button option1 {
+                    width: 196px;
+                    height: 44px;
+
+                    Text {
+                        text: "Opzione 1";
+                        text_color: #FFFFFF;
+                        text_align: center;
+                    }
+
+                    OnClick {
+                        let click = click + 1;
+                        print("Click su Opzione 1: %d\n", click);
+                    }
+                }
+
+                Button option2 {
+                    width: 196px;
+                    height: 44px;
+
+                    Text {
+                        text: "Opzione 2";
+                        text_color: #E2E8F0;
+                        text_align: center;
+                    }
+
+                    OnClick {
+                        print("Click su Opzione 2\n");
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}

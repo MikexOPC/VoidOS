@@ -1,0 +1,24 @@
+// Foglio di stile HPLS per examples/ui/first_window.hpl
+
+#sidebar {
+    background: #1B1F27;
+    border: 2px;
+    border_color: #2E3646;
+    border_radius: 8px;
+    padding: 12px;
+
+    animation close_sidebar {
+        duration: 250ms;
+        width: 0px;
+    }
+}
+
+#option1 {
+    background: #3B82F6;
+    border_radius: 8px;
+}
+
+#option2 {
+    background: #334155;
+    border_radius: 8px;
+}

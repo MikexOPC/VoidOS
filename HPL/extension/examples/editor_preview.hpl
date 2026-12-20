@@ -1,0 +1,18 @@
+// ====== somma ====== //
+function somma(int primo, int secondo): i16 {
+    return primo + secondo;
+}
+
+// ====== main ====== //
+int main() {
+    const string nome = "HPL";
+    int risultato = somma(20, 22);
+    bool pronto = true;
+    if (pronto && risultato >= 42) {
+        print("Ciao, %s!\nRisultato: %d\n", nome, risultato);
+    }
+    for (int indice = 1; indice <= 3; indice++) {
+        print("Passo %d\n", indice);
+    }
+    return 0;
+}

@@ -1,0 +1,45 @@
+{
+  "Window Style": {
+    "prefix": "window",
+    "body": [
+      "window {",
+      "    background: #${1:0F172A};",
+      "}"
+    ],
+    "description": "Colore di sfondo della finestra"
+  },
+  "ID Selector": {
+    "prefix": "id",
+    "body": [
+      "#${1:nome_id} {",
+      "    background: #${2:1E293B};",
+      "    border: 1px;",
+      "    border_color: #${3:334155};",
+      "    border_radius: ${4:8}px;",
+      "    padding: ${5:12}px;",
+      "    $0",
+      "}"
+    ],
+    "description": "Regola stile per un componente UI (#id)"
+  },
+  "Hover Selector": {
+    "prefix": "hover",
+    "body": [
+      "#${1:nome_id}:hover {",
+      "    background: #${2:2563EB};",
+      "    border_color: #${3:93C5FD};",
+      "}"
+    ],
+    "description": "Stile al passaggio del mouse (:hover)"
+  },
+  "Animation Block": {
+    "prefix": "anim",
+    "body": [
+      "animation ${1:nome_animazione} {",
+      "    duration: ${2:250}ms;",
+      "    ${3|width,height,border_radius|}: ${4:0}px;",
+      "}"
+    ],
+    "description": "Blocco animazione ease-out dentro un selettore #id"
+  }
+}

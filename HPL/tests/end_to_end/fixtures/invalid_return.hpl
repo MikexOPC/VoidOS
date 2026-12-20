@@ -1,0 +1,7 @@
+function void saluta() {
+    return 1;
+}
+function numero(): int {
+    return;
+}
+int main() {}

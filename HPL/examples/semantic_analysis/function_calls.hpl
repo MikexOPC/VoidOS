@@ -1,0 +1,10 @@
+int main() {
+    saluta(numero());
+    return 0;
+}
+function void saluta(int valore) {
+    print("%d\n", valore);
+}
+function numero(): int {
+    return 10;
+}

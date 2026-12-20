@@ -1,0 +1,60 @@
+{
+  "name": "HPLS",
+  "scopeName": "source.hpls",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#animation_header" },
+    { "include": "#selectors" },
+    { "include": "#properties" },
+    { "include": "#colors" },
+    { "include": "#units" },
+    { "include": "#values" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": { "patterns": [
+      { "name": "comment.line.double-slash.hpls", "begin": "//", "end": "$" },
+      { "name": "comment.block.hpls", "begin": "/\\*", "end": "\\*/" }
+    ] },
+    "animation_header": {
+      "match": "\\b(animation)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.control.animation.hpls" },
+        "3": { "name": "entity.name.function.animation.hpls" }
+      }
+    },
+    "selectors": { "patterns": [
+      {
+        "match": "(#[A-Za-z_][A-Za-z0-9_]*)(?::(hover))?(?=\\s*\\{)",
+        "captures": {
+          "1": { "name": "entity.other.attribute-name.id.hpls" },
+          "2": { "name": "entity.other.attribute-name.pseudo-class.hpls" }
+        }
+      },
+      { "name": "entity.name.tag.hpls", "match": "\\bwindow\\b" }
+    ] },
+    "properties": {
+      "match": "\\b(background|border|border_color|border_radius|shadow|width|height|padding|gap|direction|color|text_color|duration|opacity)(?=\\s*:)",
+      "captures": { "1": { "name": "support.type.property-name.hpls" } }
+    },
+    "colors": {
+      "name": "constant.other.color.rgb-value.hpls",
+      "match": "#[0-9A-Fa-f]{6}\\b"
+    },
+    "units": {
+      "match": "\\b([0-9]+)(px|ms)\\b",
+      "captures": {
+        "1": { "name": "constant.numeric.hpls" },
+        "2": { "name": "keyword.other.unit.hpls" }
+      }
+    },
+    "values": {
+      "name": "support.constant.property-value.hpls",
+      "match": "\\b(?:row|column|left|center|right|regular|semibold|bold)\\b"
+    },
+    "punctuation": { "patterns": [
+      { "name": "punctuation.section.block.hpls", "match": "[{}]" },
+      { "name": "punctuation.separator.hpls", "match": "[;:]" }
+    ] }
+  }
+}

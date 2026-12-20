@@ -1,0 +1,13 @@
+stage,sample,source_bytes,loop_iterations,repetitions,check_microseconds,run_microseconds
+initial,0,136,100,10,201,417
+initial,0,137,1000,10,92,2949
+initial,0,138,10000,10,146,29646
+final,1,136,100,10,316,414
+final,1,137,1000,10,100,2666
+final,1,138,10000,10,104,27527
+final,2,136,100,10,163,390
+final,2,137,1000,10,86,2674
+final,2,138,10000,10,82,26453
+final,3,136,100,10,192,376
+final,3,137,1000,10,81,2648
+final,3,138,10000,10,77,25538

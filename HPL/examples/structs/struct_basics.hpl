@@ -1,0 +1,26 @@
+struct Punto {
+    int x;
+    int y;
+}
+
+struct Contenitore {
+    buffer dati;
+    int conteggio;
+}
+
+function somma(Punto p): int {
+    return p.x + p.y;
+}
+
+function void azzera(&let Contenitore c) {
+    let c.conteggio = 0;
+}
+
+int main() {
+    Punto p = Punto(1, 2);
+    let p.x = 5;
+    Contenitore c = Contenitore(buffer_new(4), 3);
+    azzera(&let c);
+    int lunghezza = buffer_len(&c.dati);
+    return somma(p) + lunghezza;
+}

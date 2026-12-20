@@ -1,0 +1,10 @@
+function identita(string testo): string {
+    return testo;
+}
+
+int main() {
+    print("Come ti chiami? ");
+    string nome = getline();
+    print("Ciao, %s!\n", identita(nome));
+    return 0;
+}

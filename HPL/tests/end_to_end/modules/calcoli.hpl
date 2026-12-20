@@ -1,0 +1,3 @@
+public function doppio(int numero): int {
+    return numero * 2;
+}

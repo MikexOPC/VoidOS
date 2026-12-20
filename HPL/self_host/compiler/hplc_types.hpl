@@ -1,0 +1,703 @@
+#use "lexer_lib.hpl";
+
+public struct EmitState {
+    int pos;
+    int reg;
+    int lbl;
+    int errors;
+    int has_ret;
+    string loop_head;
+    string loop_end;
+    string cur_ret_type;
+    int folded;
+    int elided_branches;
+    string moved_vars;
+    int has_ui;
+    string hpls_source;
+    int is_verifying;
+}
+
+public struct EnumEntry {
+    string enum_name;
+    string variant_name;
+    int value;
+}
+
+public struct StructField {
+    string struct_name;
+    string field_name;
+    string field_type;
+    int index;
+}
+
+public struct FuncSig {
+    string name;
+    string ret_type;
+    int parameter_position;
+    int parameter_count;
+}
+
+public struct VarInfo {
+    string name;
+    string hpl_type;
+    int is_ref;
+    string slot;
+    int is_const;
+}
+
+public struct ExprRes {
+    string val;
+    string hpl_type;
+}
+
+public struct TypeAssignment {
+    string expected_type;
+    string actual_type;
+    int value_position;
+    int previous_errors;
+}
+
+// ====== is_assignment_integer ====== //
+public function is_assignment_integer(string type_name): bool {
+    return type_name == "int" || type_name == "i8" || type_name == "u8" || type_name == "i16" || type_name == "u16" || type_name == "i32" || type_name == "u32" || type_name == "i64" || type_name == "u64" || type_name == "char";
+}
+
+// ====== can_assign_type ====== //
+public function can_assign_type(string expected_type, string actual_type): bool {
+    if (expected_type == actual_type) { return true; }
+    if (expected_type == "ref:int" && actual_type == "ref:i32") { return true; }
+    if (expected_type == "ref:i32" && actual_type == "ref:int") { return true; }
+    if (is_assignment_integer(expected_type) && is_assignment_integer(actual_type)) { return true; }
+    if (expected_type == "float" && actual_type == "double") { return true; }
+    if (is_list_type(expected_type) && actual_type == "list<?>") { return true; }
+    return false;
+}
+
+// ====== check_assignment_type ====== //
+public function void check_assignment_type(string source, &list<Token> tokens, &let EmitState st, TypeAssignment assignment) {
+    if (st.errors != assignment.previous_errors) { return; }
+    if (can_assign_type(assignment.expected_type, assignment.actual_type)) { return; }
+    int saved_position = st.pos;
+    let st.pos = assignment.value_position;
+    string message = str_concat("E0215 tipo atteso ", str_concat(assignment.expected_type, str_concat(", ottenuto ", assignment.actual_type)));
+    report_err(source, &tokens, &let st, message);
+    print("Usa un valore del tipo richiesto o una conversione esplicita.\n");
+    if (assignment.value_position >= list_len(&tokens)) { let st.pos = saved_position; return; }
+    Token token = tokens[assignment.value_position];
+    print_assignment_source(source, token);
+    let st.pos = saved_position;
+}
+
+// ====== check_return_type ====== //
+public function void check_return_type(string source, &list<Token> tokens, &let EmitState st, TypeAssignment result) {
+    if (st.errors != result.previous_errors) { return; }
+    if (result.actual_type != "" && result.expected_type != "void") {
+        check_assignment_type(source, &tokens, &let st, result);
+        return;
+    }
+    if (result.actual_type == "" && result.expected_type == "void") { return; }
+    int saved_position = st.pos;
+    let st.pos = result.value_position;
+    string message = "E0210 il return richiede un valore";
+    string suggestion = "Aggiungi un valore del tipo dichiarato dopo return.";
+    if (result.expected_type == "void") {
+        let message = "E0209 una funzione void non puo restituire un valore";
+        let suggestion = "Usa return; oppure dichiara un tipo di risultato.";
+    }
+    report_err(source, &tokens, &let st, message);
+    print("%s\n", suggestion);
+    if (result.value_position < list_len(&tokens)) { print_assignment_source(source, tokens[result.value_position]); }
+    let st.pos = saved_position;
+}
+
+// ====== print_assignment_source ====== //
+public function void print_assignment_source(string source, Token token) {
+    int line_start = token.start;
+    while (line_start > 0 && i32(str_byte_at(source, line_start - 1)) != 10) { let line_start = line_start - 1; }
+    int line_end = token.end;
+    while (line_end < str_len(source) && i32(str_byte_at(source, line_end)) != 10) { line_end++; }
+    print("%s\n", str_slice(source, line_start, line_end));
+    int column = line_start;
+    while (column < token.start) { print(" "); column++; }
+    let column = token.start;
+    while (column < token.end) { print("^"); column++; }
+    print("\n");
+}
+
+// ====== tok_text ====== //
+public function tok_text(string source, &list<Token> tokens, int idx): string {
+    if (idx < 0 || idx >= list_len(&tokens)) {
+        return "";
+    }
+    Token t = tokens[idx];
+    return str_slice(source, t.start, t.end);
+}
+
+// ====== cur_text ====== //
+public function cur_text(string source, &list<Token> tokens, &EmitState st): string {
+    return tok_text(source, &tokens, st.pos);
+}
+
+// ====== peek_text ====== //
+public function peek_text(string source, &list<Token> tokens, &EmitState st, int offset): string {
+    return tok_text(source, &tokens, st.pos + offset);
+}
+
+// ====== consume ====== //
+public function consume(string source, &list<Token> tokens, &let EmitState st, string expected): bool {
+    if (cur_text(source, &tokens, &st) == expected) {
+        let st.pos = st.pos + 1;
+        return true;
+    }
+    return false;
+}
+
+// ====== report_err ====== //
+public function void report_err(string source, &list<Token> tokens, &let EmitState st, string msg) {
+    let st.errors = st.errors + 1;
+    if (st.pos >= 0 && st.pos < list_len(&tokens)) {
+        Token t = tokens[st.pos];
+        print("HPLC_ERR L%d:%d %s (trovato '%s')\n", t.line, t.col, msg, str_slice(source, t.start, t.end));
+    } else {
+        print("HPLC_ERR EOF %s\n", msg);
+    }
+}
+
+// ====== expect ====== //
+public function void expect(string source, &list<Token> tokens, &let EmitState st, string expected) {
+    if (!consume(source, &tokens, &let st, expected)) {
+        report_err(source, &tokens, &let st, str_concat("atteso '", str_concat(expected, "'")));
+    }
+}
+
+// ====== next_reg ====== //
+public function next_reg(&let EmitState st): string {
+    let st.reg = st.reg + 1;
+    return str_concat("%r", int_to_str(st.reg));
+}
+
+// ====== next_lbl ====== //
+public function next_lbl(&let EmitState st, string prefix): string {
+    let st.lbl = st.lbl + 1;
+    return str_concat(prefix, int_to_str(st.lbl));
+}
+
+// ====== emit ====== //
+public function void emit(&let list<string> lines, string line) {
+    list_push(&let lines, line);
+}
+
+// ====== is_list_type ====== //
+public function is_list_type(string ty): bool {
+    if (str_len(ty) > 4 && str_slice(ty, 0, 4) == "ref:") {
+        let ty = str_slice(ty, 4, str_len(ty));
+    }
+    return str_len(ty) > 6 && str_slice(ty, 0, 5) == "list<";
+}
+
+// ====== strip_ref ====== //
+public function strip_ref(string ty): string {
+    if (str_len(ty) > 4 && str_slice(ty, 0, 4) == "ref:") {
+        return str_slice(ty, 4, str_len(ty));
+    }
+    return ty;
+}
+
+// ====== is_array_type ====== //
+public function is_array_type(string ty): bool {
+    let ty = strip_ref(ty);
+    return str_len(ty) > 6 && str_slice(ty, 0, 4) == "arr:";
+}
+
+// ====== array_len_text ====== //
+public function array_len_text(string ty): string {
+    let ty = strip_ref(ty);
+    int i = 4;
+    int n = str_len(ty);
+    while (i < n && i32(str_byte_at(ty, i)) != 58) {
+        i++;
+    }
+    return str_slice(ty, 4, i);
+}
+
+// ====== array_elem_type ====== //
+public function array_elem_type(string ty): string {
+    let ty = strip_ref(ty);
+    int i = 4;
+    int n = str_len(ty);
+    while (i < n && i32(str_byte_at(ty, i)) != 58) {
+        i++;
+    }
+    if (i + 1 < n) {
+        return str_slice(ty, i + 1, n);
+    }
+    return "int";
+}
+
+// ====== list_elem_type ====== //
+public function list_elem_type(string ty): string {
+    let ty = strip_ref(ty);
+    return str_slice(ty, 5, str_len(ty) - 1);
+}
+
+// ====== is_struct_type ====== //
+public function is_struct_type(string name, &list<StructField> sfields): bool {
+    int i = 0;
+    int n = list_len(&sfields);
+    while (i < n) {
+        StructField sf = sfields[i];
+        if (sf.struct_name == name) {
+            return true;
+        }
+        i++;
+    }
+    return false;
+}
+
+// ====== is_enum_type ====== //
+public function is_enum_type(string name, &list<EnumEntry> enums): bool {
+    int i = 0;
+    int n = list_len(&enums);
+    while (i < n) {
+        EnumEntry e = enums[i];
+        if (e.enum_name == name) {
+            return true;
+        }
+        i++;
+    }
+    return false;
+}
+
+// ====== llvm_type ====== //
+public function llvm_type(string hpl_ty, &list<StructField> sfields): string {
+    if (hpl_ty == "void") { return "void"; }
+    if (hpl_ty == "string") { return "ptr"; }
+    if (hpl_ty == "i64" || hpl_ty == "u64") { return "i64"; }
+    if (hpl_ty == "float") { return "float"; }
+    if (hpl_ty == "double") { return "double"; }
+    if (hpl_ty == "buffer") { return "%hpl.buffer"; }
+    if (is_list_type(hpl_ty)) { return "%hpl.list"; }
+    if (is_array_type(hpl_ty)) {
+        string len_s = array_len_text(hpl_ty);
+        string elem_lty = llvm_type(array_elem_type(hpl_ty), &sfields);
+        return str_concat("[", str_concat(len_s, str_concat(" x ", str_concat(elem_lty, "]"))));
+    }
+    if (is_struct_type(hpl_ty, &sfields)) { return str_concat("%struct.", hpl_ty); }
+    return "i32";
+}
+
+// ====== read_type_text ====== //
+public function read_type_text(string source, &list<Token> tokens, &let EmitState st): string {
+    string cur = cur_text(source, &tokens, &st);
+    if (cur == "list" && peek_text(source, &tokens, &st, 1) == "<") {
+        let st.pos = st.pos + 2;
+        string inner = read_type_text(source, &tokens, &let st);
+        expect(source, &tokens, &let st, ">");
+        return str_concat("list<", str_concat(inner, ">"));
+    }
+    let st.pos = st.pos + 1;
+    return cur;
+}
+
+// ====== lookup_enum_variant ====== //
+public function lookup_enum_variant(string ename, string vname, &list<EnumEntry> enums): int {
+    int i = 0;
+    int n = list_len(&enums);
+    while (i < n) {
+        EnumEntry e = enums[i];
+        if (e.enum_name == ename && e.variant_name == vname) {
+            return e.value;
+        }
+        i++;
+    }
+    return -1;
+}
+
+// ====== lookup_field_index ====== //
+public function lookup_field_index(string sname, string fname, &list<StructField> sfields): int {
+    int i = 0;
+    int n = list_len(&sfields);
+    while (i < n) {
+        StructField sf = sfields[i];
+        if (sf.struct_name == sname && sf.field_name == fname) {
+            return sf.index;
+        }
+        i++;
+    }
+    return -1;
+}
+
+// ====== lookup_field_type ====== //
+public function lookup_field_type(string sname, string fname, &list<StructField> sfields): string {
+    int i = 0;
+    int n = list_len(&sfields);
+    while (i < n) {
+        StructField sf = sfields[i];
+        if (sf.struct_name == sname && sf.field_name == fname) {
+            return sf.field_type;
+        }
+        i++;
+    }
+    return "int";
+}
+
+// ====== lookup_field_type_by_idx ====== //
+public function lookup_field_type_by_idx(string sname, int fidx, &list<StructField> sfields): string {
+    int i = 0;
+    int n = list_len(&sfields);
+    while (i < n) {
+        StructField sf = sfields[i];
+        if (sf.struct_name == sname && sf.index == fidx) {
+            return sf.field_type;
+        }
+        i++;
+    }
+    return "int";
+}
+
+// ====== convert_call_argument ====== //
+public function convert_call_argument(ExprRes value, string expected_type, &let EmitState state, &let list<string> lines): ExprRes {
+    if (expected_type != "float" || value.hpl_type != "double") { return value; }
+    string converted = next_reg(&let state);
+    emit(&let lines, str_concat("  ", str_concat(converted, str_concat(" = fptrunc double ", str_concat(value.val, " to float")))));
+    return ExprRes(converted, "float");
+}
+
+// ====== check_condition_type ====== //
+public function void check_condition_type(string source, &list<Token> tokens, &let EmitState state, TypeAssignment condition) {
+    if (state.errors != condition.previous_errors || condition.actual_type == "bool") { return; }
+    int saved_position = state.pos;
+    let state.pos = condition.value_position;
+    report_err(source, &tokens, &let state, str_concat("E0207 la condizione richiede bool, ottenuto ", condition.actual_type));
+    print("Usa un valore bool oppure un confronto.\n");
+    if (condition.value_position < list_len(&tokens)) { print_assignment_source(source, tokens[condition.value_position]); }
+    let state.pos = saved_position;
+}
+
+// ====== lookup_function_signature ====== //
+public function lookup_function_signature(string name, &list<FuncSig> functions): FuncSig {
+    int index = 0;
+    while (index < list_len(&functions)) {
+        FuncSig signature = functions[index];
+        if (signature.name == name) { return signature; }
+        index++;
+    }
+    return FuncSig(name, "int", 0, -1);
+}
+
+// ====== read_parameter_type ====== //
+public function read_parameter_type(string source, &list<Token> tokens, &let EmitState state): string {
+    bool is_reference = consume(source, &tokens, &let state, "&");
+    consume(source, &tokens, &let state, "let");
+    string parameter_type = read_type_text(source, &tokens, &let state);
+    let state.pos = state.pos + 1;
+    if (consume(source, &tokens, &let state, "[")) {
+        string length = cur_text(source, &tokens, &state);
+        let state.pos = state.pos + 1;
+        expect(source, &tokens, &let state, "]");
+        let parameter_type = str_concat("arr:", str_concat(length, str_concat(":", parameter_type)));
+    }
+    if (parameter_type == "int" && consume(source, &tokens, &let state, ":")) {
+        let parameter_type = read_type_text(source, &tokens, &let state);
+    }
+    consume(source, &tokens, &let state, ",");
+    if (is_reference) { return str_concat("ref:", parameter_type); }
+    return parameter_type;
+}
+
+// ====== check_call_arity ====== //
+public function void check_call_arity(string source, &list<Token> tokens, &let EmitState state, TypeAssignment call) {
+    if (call.expected_type == call.actual_type) { return; }
+    string message = str_concat("E0214 argomenti attesi ", str_concat(call.expected_type, str_concat(", ottenuti ", call.actual_type)));
+    if (call.expected_type == "-1") { let message = "E0213 funzione non definita"; }
+    int saved_position = state.pos;
+    let state.pos = call.value_position;
+    report_err(source, &tokens, &let state, message);
+    print("Controlla il nome della funzione e gli argomenti della chiamata.\n");
+    print_assignment_source(source, tokens[call.value_position]);
+    let state.pos = saved_position;
+}
+
+// ====== has_var ====== //
+public function has_var(string name, &list<VarInfo> locals): bool {
+    int i = list_len(&locals) - 1;
+    while (i >= 0) {
+        VarInfo v = locals[i];
+        if (v.name == name) {
+            return true;
+        }
+        let i = i - 1;
+    }
+    return false;
+}
+
+// ====== is_long_int_const ====== //
+public function is_long_int_const(string s): bool {
+    int n = str_len(s);
+    if (n == 0 || n > 19) {
+        return false;
+    }
+    int i = 0;
+    if (i32(str_byte_at(s, 0)) == 45) {
+        if (n == 1) { return false; }
+        let i = 1;
+    }
+    while (i < n) {
+        int b = i32(str_byte_at(s, i));
+        if (b < 48 || b > 57) {
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+// ====== is_int_const ====== //
+public function is_int_const(string s): bool {
+    int n = str_len(s);
+    if (n == 0 || n > 9) {
+        return false;
+    }
+    int i = 0;
+    if (i32(str_byte_at(s, 0)) == 45) {
+        if (n == 1) { return false; }
+        let i = 1;
+    }
+    while (i < n) {
+        int b = i32(str_byte_at(s, i));
+        if (b < 48 || b > 57) {
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+// ====== parse_int_const ====== //
+public function parse_int_const(string s): int {
+    int n = str_len(s);
+    int i = 0;
+    int neg = 0;
+    if (i32(str_byte_at(s, 0)) == 45) {
+        let neg = 1;
+        let i = 1;
+    }
+    int acc = 0;
+    while (i < n) {
+        int d = i32(str_byte_at(s, i)) - 48;
+        let acc = acc * 10 + d;
+        i++;
+    }
+    if (neg == 1) {
+        return 0 - acc;
+    }
+    return acc;
+}
+
+// ====== decode_int_literal ====== //
+public function decode_int_literal(string raw): string {
+    int n = str_len(raw);
+    if (n > 2 && i32(str_byte_at(raw, 0)) == 48) {
+        int p1 = i32(str_byte_at(raw, 1));
+        if (p1 == 120 || p1 == 88) {
+            int acc = 0;
+            int i = 2;
+            while (i < n) {
+                int b = i32(str_byte_at(raw, i));
+                int d = 0;
+                if (b >= 48 && b <= 57) { let d = b - 48; }
+                else if (b >= 65 && b <= 70) { let d = b - 55; }
+                else if (b >= 97 && b <= 102) { let d = b - 87; }
+                let acc = acc * 16 + d;
+                i++;
+            }
+            return int_to_str(acc);
+        }
+        if (p1 == 98 || p1 == 66) {
+            int acc = 0;
+            int i = 2;
+            while (i < n) {
+                int d = i32(str_byte_at(raw, i)) - 48;
+                let acc = acc * 2 + d;
+                i++;
+            }
+            return int_to_str(acc);
+        }
+    }
+    return raw;
+}
+
+// ====== decode_char_lit ====== //
+public function decode_char_lit(string raw): int {
+    int n = str_len(raw);
+    if (n < 3) { return 0; }
+    int b1 = i32(str_byte_at(raw, 1));
+    if (b1 == 92 && n >= 4) {
+        int b2 = i32(str_byte_at(raw, 2));
+        if (b2 == 110) { return 10; }
+        if (b2 == 48) { return 0; }
+        return b2;
+    }
+    return b1;
+}
+
+// ====== lookup_var ====== //
+public function lookup_var(string name, &list<VarInfo> locals): VarInfo {
+    int i = list_len(&locals) - 1;
+    while (i >= 0) {
+        VarInfo v = locals[i];
+        if (v.name == name) {
+            return v;
+        }
+        let i = i - 1;
+    }
+    return VarInfo(name, "int", 0, str_concat("%var_", name), 0);
+}
+
+// ====== str_contains ====== //
+public function str_contains(string haystack, string needle): bool {
+    int hlen = str_len(haystack);
+    int nlen = str_len(needle);
+    if (nlen == 0) {
+        return true;
+    }
+    if (nlen > hlen) {
+        return false;
+    }
+    int i = 0;
+    int limit = hlen - nlen;
+    while (i <= limit) {
+        if (str_slice(haystack, i, i + nlen) == needle) {
+            return true;
+        }
+        i++;
+    }
+    return false;
+}
+
+// ====== is_moved_slot ====== //
+public function is_moved_slot(string slot, &EmitState st): bool {
+    string marker = str_concat(",", str_concat(slot, ","));
+    return str_contains(st.moved_vars, marker);
+}
+
+// ====== mark_moved_slot ====== //
+public function void mark_moved_slot(string slot, &let EmitState st) {
+    if (is_moved_slot(slot, &st)) {
+        return;
+    }
+    string marker = str_concat(",", str_concat(slot, ","));
+    let st.moved_vars = str_concat(st.moved_vars, marker);
+}
+
+// ====== clear_moved_slot ====== //
+public function void clear_moved_slot(string slot, &let EmitState st) {
+    string marker = str_concat(",", str_concat(slot, ","));
+    int hlen = str_len(st.moved_vars);
+    int mlen = str_len(marker);
+    if (mlen > hlen) {
+        return;
+    }
+    string out = "";
+    int i = 0;
+    while (i < hlen) {
+        if (i + mlen <= hlen && str_slice(st.moved_vars, i, i + mlen) == marker) {
+            let i = i + mlen;
+        } else {
+            let out = str_concat(out, str_slice(st.moved_vars, i, i + 1));
+            i++;
+        }
+    }
+    let st.moved_vars = out;
+}
+
+// ====== var_addr ====== //
+public function var_addr(VarInfo v, &let EmitState st, &let list<string> lines): string {
+    if (v.is_ref == 1) {
+        string ptr_reg = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(ptr_reg, str_concat(" = load ptr, ptr ", v.slot))));
+        return ptr_reg;
+    }
+    return v.slot;
+}
+
+// ====== emit_sizeof ====== //
+public function emit_sizeof(string lty, &let EmitState st, &let list<string> lines): string {
+    string gep = next_reg(&let st);
+    string sz = next_reg(&let st);
+    emit(&let lines, str_concat("  ", str_concat(gep, str_concat(" = getelementptr ", str_concat(lty, ", ptr null, i32 1")))));
+    emit(&let lines, str_concat("  ", str_concat(sz, str_concat(" = ptrtoint ptr ", str_concat(gep, " to i64")))));
+    return sz;
+}
+
+// ====== encode_llvm_string ====== //
+public function encode_llvm_string(string raw, &let list<int> out_len): string {
+    int n = str_len(raw);
+    int i = 1;
+    int end = n - 1;
+    string acc = "";
+    int bytes = 0;
+    while (i < end) {
+        int b = i32(str_byte_at(raw, i));
+        if (b == 92 && i + 1 < end) {
+            int nxt = i32(str_byte_at(raw, i + 1));
+            if (nxt == 110) {
+                let acc = str_concat(acc, "\\0A");
+                bytes++;
+                let i = i + 2;
+                continue;
+            }
+            if (nxt == 34) {
+                let acc = str_concat(acc, "\\22");
+                bytes++;
+                let i = i + 2;
+                continue;
+            }
+            if (nxt == 92) {
+                let acc = str_concat(acc, "\\5C");
+                bytes++;
+                let i = i + 2;
+                continue;
+            }
+        }
+        let acc = str_concat(acc, str_slice(raw, i, i + 1));
+        bytes++;
+        i++;
+    }
+    let acc = str_concat(acc, "\\00");
+    bytes++;
+    list_push(&let out_len, bytes);
+    return acc;
+}
+
+// ====== intern_string ====== //
+public function intern_string(string raw, &let list<string> globals): string {
+    int id = list_len(&globals);
+    list<int> lens = list_new();
+    string encoded = encode_llvm_string(raw, &let lens);
+    int total = lens[0];
+    string gname = str_concat("@.str.", int_to_str(id));
+    string decl = str_concat(gname, " = private unnamed_addr constant [");
+    let decl = str_concat(decl, int_to_str(total));
+    let decl = str_concat(decl, " x i8] c\"");
+    let decl = str_concat(decl, encoded);
+    let decl = str_concat(decl, "\"");
+    list_push(&let globals, decl);
+    return gname;
+}
+
+
+// ====== skip_braces ====== //
+public function void skip_braces(string source, &list<Token> tokens, &let EmitState st) {
+    if (!consume(source, &tokens, &let st, "{")) {
+        return;
+    }
+    int depth = 1;
+    int total = list_len(&tokens);
+    while (st.pos < total && depth > 0) {
+        string c = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        if (c == "{") { depth++; }
+        if (c == "}") { let depth = depth - 1; }
+    }
+}

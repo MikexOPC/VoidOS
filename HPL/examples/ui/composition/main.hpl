@@ -1,0 +1,17 @@
+#use "layout.hpls";
+#use "sidebar.hpl";
+#use "chat.hpl";
+
+// ====== main ====== //
+int main() {
+    int messages = 0;
+    window("HPL Chat", 1000, 640 -> 1920, 1080) {
+        Container layout {
+            Sidebar sidebar {
+                width: 240px;
+            }
+            Chat chat {}
+        }
+    }
+    return 0;
+}

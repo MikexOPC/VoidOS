@@ -1,0 +1,967 @@
+#use "lexer_lib.hpl";
+#use "hplc_types.hpl";
+#use "hplc_expr.hpl";
+#use "hplc_ui.hpl";
+
+// ====== emit_print ====== //
+public function void emit_print(string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &list<VarInfo> locals) {
+    let st.pos = st.pos + 1;
+    expect(source, &tokens, &let st, "(");
+    string raw_fmt = cur_text(source, &tokens, &st);
+    let st.pos = st.pos + 1;
+    string gname = intern_string(raw_fmt, &let globals);
+    string args_ir = str_concat("ptr ", gname);
+    while (consume(source, &tokens, &let st, ",")) {
+        ExprRes val = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        if (val.hpl_type == "string") {
+            let args_ir = str_concat(args_ir, str_concat(", ptr ", val.val));
+        } else if (val.hpl_type == "double") {
+            let args_ir = str_concat(args_ir, str_concat(", double ", val.val));
+        } else if (val.hpl_type == "float") {
+            string ext = next_reg(&let st);
+            emit(&let lines, str_concat("  ", str_concat(ext, str_concat(" = fpext float ", str_concat(val.val, " to double")))));
+            let args_ir = str_concat(args_ir, str_concat(", double ", ext));
+        } else if (val.hpl_type == "i64") {
+            let args_ir = str_concat(args_ir, str_concat(", i64 ", val.val));
+        } else {
+            let args_ir = str_concat(args_ir, str_concat(", i32 ", val.val));
+        }
+    }
+    expect(source, &tokens, &let st, ")");
+    expect(source, &tokens, &let st, ";");
+    emit(&let lines, str_concat("  call i32 (ptr, ...) @printf(", str_concat(args_ir, ")")));
+}
+
+// ====== emit_drop_local ====== //
+public function void emit_drop_local(VarInfo v, &let EmitState st, &let list<string> lines, &list<StructField> sfields) {
+    if (v.is_ref != 0) {
+        return;
+    }
+    if (v.hpl_type == "buffer") {
+        emit(&let lines, str_concat("  call void @hpl_buffer_free(ptr ", str_concat(v.slot, ")")));
+        return;
+    }
+    if (is_list_type(v.hpl_type)) {
+        string elem_lty = llvm_type(list_elem_type(v.hpl_type), &sfields);
+        string sz = emit_sizeof(elem_lty, &let st, &let lines);
+        emit(&let lines, str_concat("  call void @hpl_list_free(ptr ", str_concat(v.slot, str_concat(", i64 ", str_concat(sz, ")")))));
+    }
+}
+
+// ====== emit_block ====== //
+public function void emit_block(string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &let list<VarInfo> locals, int depth) {
+    if (depth > 64) {
+        let st.errors = st.errors + 1;
+        return;
+    }
+    int saved_locals = list_len(&locals);
+    expect(source, &tokens, &let st, "{");
+    while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != "}") {
+        int before = st.pos;
+        emit_stmt(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        if (st.pos == before) {
+            let st.pos = st.pos + 1;
+        }
+    }
+    expect(source, &tokens, &let st, "}");
+    while (list_len(&locals) > saved_locals) {
+        VarInfo popped = list_pop(&let locals);
+        if (st.has_ret == 0) {
+            emit_drop_local(popped, &let st, &let lines, &sfields);
+        }
+    }
+}
+
+// ====== is_decl_start ====== //
+public function is_decl_start(string source, &list<Token> tokens, &EmitState st, &list<EnumEntry> enums, &list<StructField> sfields): bool {
+    string cur = cur_text(source, &tokens, &st);
+    if (cur == "const" || cur == "int" || cur == "bool" || cur == "string") { return true; }
+    if ((cur == "float" || cur == "double" || cur == "buffer") && peek_text(source, &tokens, &st, 1) != "(") { return true; }
+    if (cur == "list" && peek_text(source, &tokens, &st, 1) == "<") { return true; }
+    if (is_enum_type(cur, &enums) && peek_text(source, &tokens, &st, 1) != ".") { return true; }
+    if (is_struct_type(cur, &sfields) && peek_text(source, &tokens, &st, 1) != "(") { return true; }
+    return false;
+}
+
+// ====== emit_ui_anim_start ====== //
+public function void emit_ui_anim_start(string aname, &list<UiAnimDef> anims, &list<UiNode> nodes, &list<UiStyleRule> rules, &let EmitState st, &let list<string> lines) {
+    int aidx = find_anim_def(aname, &anims);
+    if (aidx < 0) {
+        let st.errors = st.errors + 1;
+        return;
+    }
+    UiAnimDef a = anims[aidx];
+    if (a.has_width == 1) {
+        emit(&let lines, str_concat("  call void @hpl_ui_anim_start(i32 ", str_concat(int_to_str(a.slot), str_concat(", i32 ", str_concat(int_to_str(a.target_width), str_concat(", i32 ", str_concat(int_to_str(a.duration_ms), ")")))))));
+    }
+    if (a.has_height == 1) {
+        emit(&let lines, str_concat("  call void @hpl_ui_anim_start(i32 ", str_concat(int_to_str(a.slot + 1), str_concat(", i32 ", str_concat(int_to_str(a.target_height), str_concat(", i32 ", str_concat(int_to_str(a.duration_ms), ")")))))));
+    }
+    if (a.has_radius == 1) {
+        emit(&let lines, str_concat("  call void @hpl_ui_anim_start(i32 ", str_concat(int_to_str(a.slot + 2), str_concat(", i32 ", str_concat(int_to_str(a.target_radius), str_concat(", i32 ", str_concat(int_to_str(a.duration_ms), ")")))))));
+    }
+}
+
+// ====== emit_ui_onclick_block ====== //
+public function void emit_ui_onclick_block(int onclick_pos, &list<UiAnimDef> anims, &list<UiNode> nodes, &list<UiStyleRule> rules, string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &let list<VarInfo> locals, int depth) {
+    int saved_pos = st.pos;
+    int saved_ret = st.has_ret;
+    let st.pos = onclick_pos;
+    expect(source, &tokens, &let st, "{");
+    int total = list_len(&tokens);
+    while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+        if (cur_text(source, &tokens, &st) == "animation") {
+            let st.pos = st.pos + 1;
+            if (consume(source, &tokens, &let st, ":")) {
+                string aname = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                expect(source, &tokens, &let st, "(");
+                expect(source, &tokens, &let st, ")");
+                expect(source, &tokens, &let st, ";");
+                emit_ui_anim_start(aname, &anims, &nodes, &rules, &let st, &let lines);
+                continue;
+            }
+            if (consume(source, &tokens, &let st, "{")) {
+                while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+                    string aname = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    expect(source, &tokens, &let st, "(");
+                    expect(source, &tokens, &let st, ")");
+                    expect(source, &tokens, &let st, ";");
+                    emit_ui_anim_start(aname, &anims, &nodes, &rules, &let st, &let lines);
+                }
+                expect(source, &tokens, &let st, "}");
+                continue;
+            }
+        }
+        emit_stmt(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+    }
+    expect(source, &tokens, &let st, "}");
+    let st.pos = saved_pos;
+    let st.has_ret = saved_ret;
+}
+
+// ====== ui_node_size_val ====== //
+public function ui_node_size_val(int node_idx, bool is_w, &list<UiNode> nodes, &list<UiStyleRule> rules, &list<UiAnimDef> anims, &let EmitState st, &let list<string> lines): string {
+    UiNode u = nodes[node_idx];
+    string prop = "height";
+    int fixed = u.height;
+    if (is_w) {
+        let prop = "width";
+        let fixed = u.width;
+    }
+    int ridx = find_style_rule(u.id, &rules);
+    if (fixed == 0 && ridx >= 0) {
+        UiStyleRule r = rules[ridx];
+        if (is_w) { let fixed = r.width; } else { let fixed = r.height; }
+    }
+    int aslot = find_target_anim_slot(u.id, prop, &anims);
+    if (aslot >= 0) {
+        string reg = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(reg, str_concat(" = call i32 @hpl_ui_anim_get(i32 ", str_concat(int_to_str(aslot), ")")))));
+        return reg;
+    }
+    if (fixed > 0) {
+        return int_to_str(fixed);
+    }
+    return "";
+}
+
+// ====== emit_ui_node_ir ====== //
+public function void emit_ui_node_ir(int node_idx, string rx, string ry, string rw, string rh, &list<UiNode> nodes, &list<UiStyleRule> rules, &list<UiAnimDef> anims, string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &let list<VarInfo> locals, int depth) {
+    UiNode u = nodes[node_idx];
+    int ridx = find_style_rule(u.id, &rules);
+    int bg = 0;
+    int hover_bg = 0;
+    int border = 0;
+    int bc = 0;
+    int hover_bc = 0;
+    int radius = 0;
+    int shadow = 0;
+    int pad = 0;
+    int gap = 0;
+    int is_row = 0;
+    bool has_container_style = false;
+    if (ridx >= 0) {
+        UiStyleRule r = rules[ridx];
+        let has_container_style = r.has_bg == 1 || r.border > 0 || r.shadow > 0;
+        if (r.has_bg == 1) { let bg = r.bg; }
+        let hover_bg = bg;
+        if (r.has_hover_bg == 1) { let hover_bg = r.hover_bg; }
+        let border = r.border;
+        if (r.has_bc == 1) { let bc = r.border_color; }
+        let hover_bc = bc;
+        if (r.has_hover_bc == 1) { let hover_bc = r.hover_border_color; }
+        let radius = r.border_radius;
+        let shadow = r.shadow;
+        let pad = r.padding;
+        let gap = r.gap;
+        let is_row = r.direction_row;
+    }
+    string rad_v = int_to_str(radius);
+    int rslot = find_target_anim_slot(u.id, "radius", &anims);
+    if (rslot >= 0) {
+        let rad_v = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(rad_v, str_concat(" = call i32 @hpl_ui_anim_get(i32 ", str_concat(int_to_str(rslot), ")")))));
+    }
+    if (u.kind == "Rectangle" || (u.kind == "Container" && has_container_style)) {
+        if (shadow > 0) {
+            string sh_ir = str_concat("  call void @hpl_ui_shadow(i32 ", rx);
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", ry));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rw));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rh));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rad_v));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", str_concat(int_to_str(shadow), ")")));
+            emit(&let lines, sh_ir);
+        }
+        string rc_ir = str_concat("  call void @hpl_ui_rect(i32 ", rx);
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", ry));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", rw));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", rh));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", int_to_str(bg)));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", int_to_str(border)));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", int_to_str(bc)));
+        let rc_ir = str_concat(rc_ir, str_concat(", i32 ", str_concat(rad_v, ")")));
+        emit(&let lines, rc_ir);
+    } else if (u.kind == "Button") {
+        if (shadow > 0) {
+            string sh_ir = str_concat("  call void @hpl_ui_shadow(i32 ", rx);
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", ry));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rw));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rh));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rad_v));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", str_concat(int_to_str(shadow), ")")));
+            emit(&let lines, sh_ir);
+        }
+        string clk = next_reg(&let st);
+        string bt_ir = str_concat("  ", str_concat(clk, str_concat(" = call i32 @hpl_ui_button(i32 ", int_to_str(u.btn_id))));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", rx));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", ry));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", rw));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", rh));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", int_to_str(bg)));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", int_to_str(hover_bg)));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", int_to_str(border)));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", int_to_str(bc)));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", int_to_str(hover_bc)));
+        let bt_ir = str_concat(bt_ir, str_concat(", i32 ", str_concat(rad_v, ")")));
+        emit(&let lines, bt_ir);
+        if (u.has_onclick == 1) {
+            string cond = next_reg(&let st);
+            string then_l = next_lbl(&let st, "btn_clk_");
+            string end_l = next_lbl(&let st, "btn_end_");
+            emit(&let lines, str_concat("  ", str_concat(cond, str_concat(" = icmp ne i32 ", str_concat(clk, ", 0")))));
+            emit(&let lines, str_concat("  br i1 ", str_concat(cond, str_concat(", label %", str_concat(then_l, str_concat(", label %", end_l))))));
+            emit(&let lines, str_concat(then_l, ":"));
+            emit_ui_onclick_block(u.onclick_pos, &anims, &nodes, &rules, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            emit(&let lines, str_concat("  br label %", end_l));
+            emit(&let lines, str_concat(end_l, ":"));
+        }
+    } else if (u.kind == "Text") {
+        string txt_g = intern_string(u.text_value, &let globals);
+        string fnt_g = intern_string(u.text_font, &let globals);
+        if (u.has_text_arg == 1) {
+            int saved_pos = st.pos;
+            let st.pos = u.text_arg_pos;
+            ExprRes arg_v = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+            let st.pos = saved_pos;
+            string ti_ir = str_concat("  call void @hpl_ui_text_int(i32 ", rx);
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", ry));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rw));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rh));
+            let ti_ir = str_concat(ti_ir, str_concat(", ptr ", txt_g));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", arg_v.val));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.text_color)));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.text_align)));
+            let ti_ir = str_concat(ti_ir, str_concat(", ptr ", fnt_g));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.text_size)));
+            let ti_ir = str_concat(ti_ir, str_concat(", i32 ", str_concat(int_to_str(u.text_weight), ")")));
+            emit(&let lines, ti_ir);
+        } else {
+            string tx_ir = str_concat("  call void @hpl_ui_text(i32 ", rx);
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", ry));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", rw));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", rh));
+            let tx_ir = str_concat(tx_ir, str_concat(", ptr ", txt_g));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", int_to_str(u.text_color)));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", int_to_str(u.text_align)));
+            let tx_ir = str_concat(tx_ir, str_concat(", ptr ", fnt_g));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", int_to_str(u.text_size)));
+            let tx_ir = str_concat(tx_ir, str_concat(", i32 ", str_concat(int_to_str(u.text_weight), ")")));
+            emit(&let lines, tx_ir);
+        }
+        return;
+    }
+
+    int pad2 = pad * 2;
+    string in_x = next_reg(&let st);
+    string in_y = next_reg(&let st);
+    string in_w = next_reg(&let st);
+    string in_h = next_reg(&let st);
+    emit(&let lines, str_concat("  ", str_concat(in_x, str_concat(" = add i32 ", str_concat(rx, str_concat(", ", int_to_str(pad)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_y, str_concat(" = add i32 ", str_concat(ry, str_concat(", ", int_to_str(pad)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_w, str_concat(" = sub i32 ", str_concat(rw, str_concat(", ", int_to_str(pad2)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_h, str_concat(" = sub i32 ", str_concat(rh, str_concat(", ", int_to_str(pad2)))))));
+
+    int child_count = 0;
+    int flex_count = 0;
+    string fixed_sum = "0";
+    int n_nodes = list_len(&nodes);
+    int ci = 0;
+    while (ci < n_nodes) {
+        UiNode ch = nodes[ci];
+        if (ch.parent_idx == node_idx) {
+            child_count++;
+            string sv = ui_node_size_val(ci, is_row == 1, &nodes, &rules, &anims, &let st, &let lines);
+            if (sv == "") {
+                flex_count++;
+            } else {
+                string ns = next_reg(&let st);
+                emit(&let lines, str_concat("  ", str_concat(ns, str_concat(" = add i32 ", str_concat(fixed_sum, str_concat(", ", sv))))));
+                let fixed_sum = ns;
+            }
+        }
+        ci++;
+    }
+    if (child_count == 0) {
+        return;
+    }
+    int total_gap = 0;
+    if (child_count > 1) { let total_gap = gap * (child_count - 1); }
+    string avail = in_h;
+    if (is_row == 1) { let avail = in_w; }
+    string rem1 = next_reg(&let st);
+    string rem2 = next_reg(&let st);
+    emit(&let lines, str_concat("  ", str_concat(rem1, str_concat(" = sub i32 ", str_concat(avail, str_concat(", ", int_to_str(total_gap)))))));
+    emit(&let lines, str_concat("  ", str_concat(rem2, str_concat(" = sub i32 ", str_concat(rem1, str_concat(", ", fixed_sum))))));
+    string flex_sz = "0";
+    if (flex_count > 0) {
+        string raw_flex = next_reg(&let st);
+        string is_neg = next_reg(&let st);
+        let flex_sz = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(raw_flex, str_concat(" = sdiv i32 ", str_concat(rem2, str_concat(", ", int_to_str(flex_count)))))));
+        emit(&let lines, str_concat("  ", str_concat(is_neg, str_concat(" = icmp slt i32 ", str_concat(raw_flex, ", 0")))));
+        emit(&let lines, str_concat("  ", str_concat(flex_sz, str_concat(" = select i1 ", str_concat(is_neg, str_concat(", i32 0, i32 ", raw_flex))))));
+    }
+    string cursor = in_y;
+    if (is_row == 1) { let cursor = in_x; }
+    let ci = 0;
+    while (ci < n_nodes) {
+        UiNode ch = nodes[ci];
+        if (ch.parent_idx == node_idx) {
+            string sz = ui_node_size_val(ci, is_row == 1, &nodes, &rules, &anims, &let st, &let lines);
+            if (sz == "") { let sz = flex_sz; }
+            if (is_row == 1) {
+                emit_ui_node_ir(ci, cursor, in_y, sz, in_h, &nodes, &rules, &anims, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            } else {
+                emit_ui_node_ir(ci, in_x, cursor, in_w, sz, &nodes, &rules, &anims, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            }
+            string c1 = next_reg(&let st);
+            string c2 = next_reg(&let st);
+            emit(&let lines, str_concat("  ", str_concat(c1, str_concat(" = add i32 ", str_concat(cursor, str_concat(", ", sz))))));
+            emit(&let lines, str_concat("  ", str_concat(c2, str_concat(" = add i32 ", str_concat(c1, str_concat(", ", int_to_str(gap)))))));
+            let cursor = c2;
+        }
+        ci++;
+    }
+}
+
+// ====== emit_ui_window ====== //
+public function void emit_ui_window(string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &let list<VarInfo> locals, int depth) {
+    let st.has_ui = 1;
+    let st.pos = st.pos + 1;
+    expect(source, &tokens, &let st, "(");
+    string title_raw = cur_text(source, &tokens, &st);
+    let st.pos = st.pos + 1;
+    expect(source, &tokens, &let st, ",");
+    UiDimension dimension = UiDimension(ExprRes("", ""), st.pos, st.errors);
+    ExprRes w_res = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+    let dimension.expression = w_res;
+    check_ui_dimension(source, &tokens, &let st, dimension);
+    expect(source, &tokens, &let st, ",");
+    let dimension = UiDimension(ExprRes("", ""), st.pos, st.errors);
+    ExprRes h_res = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+    let dimension.expression = h_res;
+    check_ui_dimension(source, &tokens, &let st, dimension);
+    string maximized_width = "";
+    string maximized_height = "";
+    if (consume(source, &tokens, &let st, "->")) {
+        let dimension = UiDimension(ExprRes("", ""), st.pos, st.errors);
+        ExprRes width = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let dimension.expression = width;
+        check_ui_dimension(source, &tokens, &let st, dimension);
+        expect(source, &tokens, &let st, ",");
+        let dimension = UiDimension(ExprRes("", ""), st.pos, st.errors);
+        ExprRes height = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let dimension.expression = height;
+        check_ui_dimension(source, &tokens, &let st, dimension);
+        let maximized_width = width.val;
+        let maximized_height = height.val;
+    }
+    expect(source, &tokens, &let st, ")");
+    expect(source, &tokens, &let st, "{");
+
+    list<UiStyleRule> rules = list_new();
+    list<UiAnimDef> anims = list_new();
+    parse_hpls_styles(st.hpls_source, &let rules, &let anims);
+
+    list<UiNode> nodes = list_new();
+    list_push(&let nodes, UiNode("Container", "__window_root", -1, 0, 0, 16777215, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, 0, 0));
+    int total = list_len(&tokens);
+    while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+        string item = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        if (item == "Container" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+            ui_parse_node(item, 0, source, &tokens, &let st, &let nodes);
+        } else {
+            report_err(source, &tokens, &let st, "E1402 elemento o componente UI non definito");
+        }
+    }
+    expect(source, &tokens, &let st, "}");
+
+    int wi = 0;
+    int wlen = list_len(&nodes);
+    while (wi < wlen) {
+        UiNode wn = nodes[wi];
+        int wr_idx = find_style_rule(wn.id, &rules);
+        if (wr_idx >= 0) {
+            UiStyleRule wsr = rules[wr_idx];
+            if (wn.width > 0 && wsr.width > 0) {
+                print("HPLC_WARN W1401: width dichiarata sia in .hpl che in .hpls per #%s (prevale .hpl)\n", wn.id);
+            }
+            if (wn.height > 0 && wsr.height > 0) {
+                print("HPLC_WARN W1401: height dichiarata sia in .hpl che in .hpls per #%s (prevale .hpl)\n", wn.id);
+            }
+        }
+        wi++;
+    }
+
+    string title_g = intern_string(title_raw, &let globals);
+    emit(&let lines, str_concat("  call void @hpl_ui_open(ptr ", str_concat(title_g, str_concat(", i32 ", str_concat(w_res.val, str_concat(", i32 ", str_concat(h_res.val, ")")))))));
+    if (maximized_width != "") {
+        emit(&let lines, str_concat("  call void @hpl_ui_maximized_size(i32 ", str_concat(maximized_width, str_concat(", i32 ", str_concat(maximized_height, ")")))));
+    }
+
+    int ai = 0;
+    int alen = list_len(&anims);
+    while (ai < alen) {
+        UiAnimDef a = anims[ai];
+        int ridx = find_style_rule(a.target_id, &rules);
+        int init_w = 0;
+        int init_h = 0;
+        int init_r = 0;
+        if (ridx >= 0) {
+            UiStyleRule sr = rules[ridx];
+            let init_w = sr.width;
+            let init_h = sr.height;
+            let init_r = sr.border_radius;
+        }
+        int ni = 0;
+        int nlen = list_len(&nodes);
+        while (ni < nlen) {
+            UiNode nd = nodes[ni];
+            if (nd.id == a.target_id) {
+                if (nd.width > 0) { let init_w = nd.width; }
+                if (nd.height > 0) { let init_h = nd.height; }
+            }
+            ni++;
+        }
+        if (a.has_width == 1) {
+            emit(&let lines, str_concat("  call void @hpl_ui_anim_init(i32 ", str_concat(int_to_str(a.slot), str_concat(", i32 ", str_concat(int_to_str(init_w), ")")))));
+        }
+        if (a.has_height == 1) {
+            emit(&let lines, str_concat("  call void @hpl_ui_anim_init(i32 ", str_concat(int_to_str(a.slot + 1), str_concat(", i32 ", str_concat(int_to_str(init_h), ")")))));
+        }
+        if (a.has_radius == 1) {
+            emit(&let lines, str_concat("  call void @hpl_ui_anim_init(i32 ", str_concat(int_to_str(a.slot + 2), str_concat(", i32 ", str_concat(int_to_str(init_r), ")")))));
+        }
+        ai++;
+    }
+
+    int win_bg = 0;
+    int wr = find_style_rule("window", &rules);
+    if (wr >= 0) {
+        UiStyleRule wrule = rules[wr];
+        if (wrule.has_bg == 1) { let win_bg = wrule.bg; }
+    }
+
+    string head_l = next_lbl(&let st, "ui_head_");
+    string body_l = next_lbl(&let st, "ui_body_");
+    string end_l = next_lbl(&let st, "ui_end_");
+    emit(&let lines, str_concat("  br label %", head_l));
+    emit(&let lines, str_concat(head_l, ":"));
+    string fr = next_reg(&let st);
+    string fcond = next_reg(&let st);
+    emit(&let lines, str_concat("  ", str_concat(fr, " = call i32 @hpl_ui_frame()")));
+    emit(&let lines, str_concat("  ", str_concat(fcond, str_concat(" = icmp ne i32 ", str_concat(fr, ", 0")))));
+    emit(&let lines, str_concat("  br i1 ", str_concat(fcond, str_concat(", label %", str_concat(body_l, str_concat(", label %", end_l))))));
+    emit(&let lines, str_concat(body_l, ":"));
+    emit(&let lines, str_concat("  call void @hpl_ui_clear(i32 ", str_concat(int_to_str(win_bg), ")")));
+    string live_w = next_reg(&let st);
+    string live_h = next_reg(&let st);
+    emit(&let lines, str_concat("  ", str_concat(live_w, " = call i32 @hpl_ui_width()")));
+    emit(&let lines, str_concat("  ", str_concat(live_h, " = call i32 @hpl_ui_height()")));
+    emit_ui_node_ir(0, "0", "0", live_w, live_h, &nodes, &rules, &anims, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+    emit(&let lines, "  call void @hpl_ui_present()");
+    emit(&let lines, str_concat("  br label %", head_l));
+    emit(&let lines, str_concat(end_l, ":"));
+    emit(&let lines, "  call void @hpl_ui_close()");
+    let st.has_ret = 0;
+}
+
+// ====== emit_stmt ====== //
+public function void emit_stmt(string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &let list<VarInfo> locals, int depth) {
+    string cur = cur_text(source, &tokens, &st);
+
+    if (cur == "{") {
+        emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        return;
+    }
+
+    if (is_decl_start(source, &tokens, &st, &enums, &sfields)) {
+        int is_const_decl = 0;
+        if (consume(source, &tokens, &let st, "const")) {
+            let is_const_decl = 1;
+        }
+        string hpl_ty = read_type_text(source, &tokens, &let st);
+        string name = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        string arr_len_s = "";
+        if (consume(source, &tokens, &let st, "[")) {
+            let arr_len_s = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, "]");
+        }
+        if (hpl_ty == "int" && consume(source, &tokens, &let st, ":")) {
+            let hpl_ty = read_type_text(source, &tokens, &let st);
+        }
+        if (str_len(arr_len_s) > 0) {
+            let hpl_ty = str_concat("arr:", str_concat(arr_len_s, str_concat(":", hpl_ty)));
+        }
+        expect(source, &tokens, &let st, "=");
+        TypeAssignment assignment = TypeAssignment(hpl_ty, "", st.pos, st.errors);
+        if (is_array_type(hpl_ty) && consume(source, &tokens, &let st, "[")) {
+            string arr_lty = llvm_type(hpl_ty, &sfields);
+            string elem_ty = array_elem_type(hpl_ty);
+            string elem_lty = llvm_type(elem_ty, &sfields);
+            string slot = next_reg(&let st);
+            emit(&let lines, str_concat("  ", str_concat(slot, str_concat(" = alloca ", arr_lty))));
+            let assignment.expected_type = elem_ty;
+            let assignment.value_position = st.pos;
+            ExprRes first = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+            let assignment.actual_type = first.hpl_type;
+            check_assignment_type(source, &tokens, &let st, assignment);
+            if (consume(source, &tokens, &let st, ";")) {
+                int count = parse_int_const(arr_len_s);
+                emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+                expect(source, &tokens, &let st, "]");
+                expect(source, &tokens, &let st, ";");
+                int idx_i = 0;
+                while (idx_i < count) {
+                    string ep = next_reg(&let st);
+                    emit(&let lines, str_concat("  ", str_concat(ep, str_concat(" = getelementptr inbounds ", str_concat(arr_lty, str_concat(", ptr ", str_concat(slot, str_concat(", i64 0, i64 ", int_to_str(idx_i)))))))));
+                    emit(&let lines, str_concat("  store ", str_concat(elem_lty, str_concat(" ", str_concat(first.val, str_concat(", ptr ", ep))))));
+                    idx_i++;
+                }
+            } else {
+                string ep0 = next_reg(&let st);
+                emit(&let lines, str_concat("  ", str_concat(ep0, str_concat(" = getelementptr inbounds ", str_concat(arr_lty, str_concat(", ptr ", str_concat(slot, ", i64 0, i64 0")))))));
+                emit(&let lines, str_concat("  store ", str_concat(elem_lty, str_concat(" ", str_concat(first.val, str_concat(", ptr ", ep0))))));
+                int idx_i = 1;
+                while (consume(source, &tokens, &let st, ",")) {
+                    let assignment.value_position = st.pos;
+                    let assignment.previous_errors = st.errors;
+                    ExprRes item = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+                    let assignment.actual_type = item.hpl_type;
+                    check_assignment_type(source, &tokens, &let st, assignment);
+                    string epi = next_reg(&let st);
+                    emit(&let lines, str_concat("  ", str_concat(epi, str_concat(" = getelementptr inbounds ", str_concat(arr_lty, str_concat(", ptr ", str_concat(slot, str_concat(", i64 0, i64 ", int_to_str(idx_i)))))))));
+                    emit(&let lines, str_concat("  store ", str_concat(elem_lty, str_concat(" ", str_concat(item.val, str_concat(", ptr ", epi))))));
+                    idx_i++;
+                }
+                expect(source, &tokens, &let st, "]");
+                expect(source, &tokens, &let st, ";");
+            }
+            list_push(&let locals, VarInfo(name, hpl_ty, 0, slot, is_const_decl));
+            return;
+        }
+        ExprRes val = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let assignment.actual_type = val.hpl_type;
+        check_assignment_type(source, &tokens, &let st, assignment);
+        expect(source, &tokens, &let st, ";");
+        string init_v = val.val;
+        if (hpl_ty == "float" && val.hpl_type == "double") {
+            string trunc_f = next_reg(&let st);
+            emit(&let lines, str_concat("  ", str_concat(trunc_f, str_concat(" = fptrunc double ", str_concat(init_v, " to float")))));
+            let init_v = trunc_f;
+        }
+        string lty = llvm_type(hpl_ty, &sfields);
+        string slot = next_reg(&let st);
+        list_push(&let locals, VarInfo(name, hpl_ty, 0, slot, is_const_decl));
+        emit(&let lines, str_concat("  ", str_concat(slot, str_concat(" = alloca ", lty))));
+        emit(&let lines, str_concat("  store ", str_concat(lty, str_concat(" ", str_concat(init_v, str_concat(", ptr ", slot))))));
+        return;
+    }
+
+    if (cur == "let") {
+        let st.pos = st.pos + 1;
+        string name = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        VarInfo v = lookup_var(name, &locals);
+        if (v.is_const == 1) {
+            let st.pos = st.pos - 1;
+            report_err(source, &tokens, &let st, str_concat("impossibile modificare la costante: ", name));
+            let st.pos = st.pos + 1;
+        }
+        string addr = var_addr(v, &let st, &let lines);
+        string tgt_addr = addr;
+        string tgt_ty = strip_ref(v.hpl_type);
+        bool did_chain = false;
+        while (cur_text(source, &tokens, &st) == "." || cur_text(source, &tokens, &st) == "[") {
+            let did_chain = true;
+            if (consume(source, &tokens, &let st, ".")) {
+                string fname = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                int fidx = lookup_field_index(tgt_ty, fname, &sfields);
+                string f_hpl = lookup_field_type(tgt_ty, fname, &sfields);
+                string sty = str_concat("%struct.", tgt_ty);
+                string fp = next_reg(&let st);
+                emit(&let lines, str_concat("  ", str_concat(fp, str_concat(" = getelementptr inbounds ", str_concat(sty, str_concat(", ptr ", str_concat(tgt_addr, str_concat(", i32 0, i32 ", int_to_str(fidx)))))))));
+                let tgt_addr = fp;
+                let tgt_ty = f_hpl;
+            } else {
+                expect(source, &tokens, &let st, "[");
+                ExprRes idx = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+                expect(source, &tokens, &let st, "]");
+                if (is_array_type(tgt_ty)) {
+                    string len_s = array_len_text(tgt_ty);
+                    string elem_ty = array_elem_type(tgt_ty);
+                    string arr_lty = llvm_type(tgt_ty, &sfields);
+                    emit(&let lines, str_concat("  call void @hpl_check_index(i32 ", str_concat(idx.val, str_concat(", i32 ", str_concat(len_s, ")")))));
+                    string idx64 = next_reg(&let st);
+                    string ep = next_reg(&let st);
+                    emit(&let lines, str_concat("  ", str_concat(idx64, str_concat(" = sext i32 ", str_concat(idx.val, " to i64")))));
+                    emit(&let lines, str_concat("  ", str_concat(ep, str_concat(" = getelementptr inbounds ", str_concat(arr_lty, str_concat(", ptr ", str_concat(tgt_addr, str_concat(", i64 0, i64 ", idx64))))))));
+                    let tgt_addr = ep;
+                    let tgt_ty = elem_ty;
+                } else {
+                    string elem_ty = list_elem_type(tgt_ty);
+                    string elem_lty = llvm_type(elem_ty, &sfields);
+                    string sz = emit_sizeof(elem_lty, &let st, &let lines);
+                    string ep = next_reg(&let st);
+                    emit(&let lines, str_concat("  ", str_concat(ep, str_concat(" = call ptr @hpl_list_elem_ptr(ptr ", str_concat(tgt_addr, str_concat(", i32 ", str_concat(idx.val, str_concat(", i64 ", str_concat(sz, ")")))))))));
+                    let tgt_addr = ep;
+                    let tgt_ty = elem_ty;
+                }
+            }
+        }
+        if (did_chain) {
+            expect(source, &tokens, &let st, "=");
+            TypeAssignment assignment = TypeAssignment(tgt_ty, "", st.pos, st.errors);
+            ExprRes val = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+            let assignment.actual_type = val.hpl_type;
+            check_assignment_type(source, &tokens, &let st, assignment);
+            expect(source, &tokens, &let st, ";");
+            string tgt_lty = llvm_type(tgt_ty, &sfields);
+            emit(&let lines, str_concat("  store ", str_concat(tgt_lty, str_concat(" ", str_concat(val.val, str_concat(", ptr ", tgt_addr))))));
+            return;
+        }
+        expect(source, &tokens, &let st, "=");
+        TypeAssignment assignment = TypeAssignment(tgt_ty, "", st.pos, st.errors);
+        ExprRes val = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let assignment.actual_type = val.hpl_type;
+        check_assignment_type(source, &tokens, &let st, assignment);
+        expect(source, &tokens, &let st, ";");
+        if (v.is_ref == 0 && (v.hpl_type == "buffer" || is_list_type(v.hpl_type))) {
+            if (!is_moved_slot(v.slot, &st)) {
+                emit_drop_local(v, &let st, &let lines, &sfields);
+            }
+            clear_moved_slot(v.slot, &let st);
+        }
+        string lty = llvm_type(v.hpl_type, &sfields);
+        emit(&let lines, str_concat("  store ", str_concat(lty, str_concat(" ", str_concat(val.val, str_concat(", ptr ", addr))))));
+        return;
+    }
+
+    if (peek_text(source, &tokens, &st, 1) == "++") {
+        string name = cur;
+        let st.pos = st.pos + 2;
+        expect(source, &tokens, &let st, ";");
+        VarInfo v = lookup_var(name, &locals);
+        if (v.is_const == 1) {
+            let st.pos = st.pos - 2;
+            report_err(source, &tokens, &let st, str_concat("impossibile modificare la costante: ", name));
+            let st.pos = st.pos + 2;
+        }
+        string addr = var_addr(v, &let st, &let lines);
+        string oldv = next_reg(&let st);
+        string newv = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(oldv, str_concat(" = load i32, ptr ", addr))));
+        emit(&let lines, str_concat("  ", str_concat(newv, str_concat(" = add i32 ", str_concat(oldv, ", 1")))));
+        emit(&let lines, str_concat("  store i32 ", str_concat(newv, str_concat(", ptr ", addr))));
+        return;
+    }
+
+    if (cur == "window") {
+        emit_ui_window(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth);
+        return;
+    }
+
+    if (cur == "print") {
+        emit_print(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals);
+        return;
+    }
+
+    if (cur == "return") {
+        let st.pos = st.pos + 1;
+        TypeAssignment result = TypeAssignment(st.cur_ret_type, "", st.pos, st.errors);
+        if (consume(source, &tokens, &let st, ";")) {
+            check_return_type(source, &tokens, &let st, result);
+            emit(&let lines, "  ret void");
+        } else {
+            ExprRes val = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+            let result.actual_type = val.hpl_type;
+            check_return_type(source, &tokens, &let st, result);
+            if (st.cur_ret_type == "float" && val.hpl_type == "double") {
+                string converted = next_reg(&let st);
+                emit(&let lines, str_concat("  ", str_concat(converted, str_concat(" = fptrunc double ", str_concat(val.val, " to float")))));
+                let val.val = converted;
+            }
+            expect(source, &tokens, &let st, ";");
+            string r_lty = llvm_type(st.cur_ret_type, &sfields);
+            emit(&let lines, str_concat("  ret ", str_concat(r_lty, str_concat(" ", val.val))));
+        }
+        let st.has_ret = 1;
+        return;
+    }
+
+    if (cur == "break") {
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, ";");
+        emit(&let lines, str_concat("  br label %", st.loop_end));
+        let st.has_ret = 1;
+        return;
+    }
+
+    if (cur == "continue") {
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, ";");
+        emit(&let lines, str_concat("  br label %", st.loop_head));
+        let st.has_ret = 1;
+        return;
+    }
+
+    if (cur == "if") {
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, "(");
+        TypeAssignment condition = TypeAssignment("bool", "", st.pos, st.errors);
+        ExprRes cond = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let condition.actual_type = cond.hpl_type;
+        check_condition_type(source, &tokens, &let st, condition);
+        expect(source, &tokens, &let st, ")");
+        if (cond.val == "1" && st.is_verifying == 0) {
+            let st.elided_branches = st.elided_branches + 1;
+            emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            while (consume(source, &tokens, &let st, "else")) {
+                if (consume(source, &tokens, &let st, "if")) {
+                    while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != "{") {
+                        let st.pos = st.pos + 1;
+                    }
+                    skip_braces(source, &tokens, &let st);
+                } else {
+                    skip_braces(source, &tokens, &let st);
+                    break;
+                }
+            }
+            return;
+        }
+        if (cond.val == "0" && st.is_verifying == 0) {
+            let st.elided_branches = st.elided_branches + 1;
+            skip_braces(source, &tokens, &let st);
+            if (consume(source, &tokens, &let st, "else")) {
+                if (cur_text(source, &tokens, &st) == "if") {
+                    emit_stmt(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+                } else {
+                    emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+                }
+            }
+            return;
+        }
+        string cond_b = next_reg(&let st);
+        string then_l = next_lbl(&let st, "then_");
+        string else_l = next_lbl(&let st, "else_");
+        string end_l = next_lbl(&let st, "endif_");
+        emit(&let lines, str_concat("  ", str_concat(cond_b, str_concat(" = icmp ne i32 ", str_concat(cond.val, ", 0")))));
+        emit(&let lines, str_concat("  br i1 ", str_concat(cond_b, str_concat(", label %", str_concat(then_l, str_concat(", label %", else_l))))));
+        emit(&let lines, str_concat(then_l, ":"));
+        string previous_moves = st.moved_vars;
+        let st.has_ret = 0;
+        emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        if (cond.val == "0") { let st.moved_vars = previous_moves; }
+        string selected_moves = st.moved_vars;
+        if (cond.val == "1") { let st.moved_vars = previous_moves; }
+        if (st.has_ret == 0) {
+            emit(&let lines, str_concat("  br label %", end_l));
+        }
+        emit(&let lines, str_concat(else_l, ":"));
+        let st.has_ret = 0;
+        if (consume(source, &tokens, &let st, "else")) {
+            if (cur_text(source, &tokens, &st) == "if") {
+                emit_stmt(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            } else {
+                emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            }
+        }
+        if (st.has_ret == 0) {
+            emit(&let lines, str_concat("  br label %", end_l));
+        }
+        emit(&let lines, str_concat(end_l, ":"));
+        if (cond.val == "1") { let st.moved_vars = selected_moves; }
+        let st.has_ret = 0;
+        return;
+    }
+
+    if (cur == "for") {
+        let st.pos = st.pos + 1;
+        int saved_locals = list_len(&locals);
+        expect(source, &tokens, &let st, "(");
+        emit_stmt(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        string head_l = next_lbl(&let st, "fhead_");
+        string body_l = next_lbl(&let st, "fbody_");
+        string step_l = next_lbl(&let st, "fstep_");
+        string end_l = next_lbl(&let st, "fend_");
+        string prev_head = st.loop_head;
+        string prev_end = st.loop_end;
+        let st.loop_head = step_l;
+        let st.loop_end = end_l;
+        emit(&let lines, str_concat("  br label %", head_l));
+        emit(&let lines, str_concat(head_l, ":"));
+        TypeAssignment condition = TypeAssignment("bool", "", st.pos, st.errors);
+        ExprRes cond = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let condition.actual_type = cond.hpl_type;
+        check_condition_type(source, &tokens, &let st, condition);
+        expect(source, &tokens, &let st, ";");
+        string cond_b = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(cond_b, str_concat(" = icmp ne i32 ", str_concat(cond.val, ", 0")))));
+        emit(&let lines, str_concat("  br i1 ", str_concat(cond_b, str_concat(", label %", str_concat(body_l, str_concat(", label %", end_l))))));
+        int upd_pos = st.pos;
+        while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != ")") {
+            let st.pos = st.pos + 1;
+        }
+        expect(source, &tokens, &let st, ")");
+        emit(&let lines, str_concat(body_l, ":"));
+        let st.has_ret = 0;
+        emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        int after_body = st.pos;
+        if (st.has_ret == 0) {
+            emit(&let lines, str_concat("  br label %", step_l));
+        }
+        emit(&let lines, str_concat(step_l, ":"));
+        let st.pos = upd_pos;
+        if (peek_text(source, &tokens, &st, 1) == "++") {
+            string uname = cur_text(source, &tokens, &st);
+            VarInfo uv = lookup_var(uname, &locals);
+            string uaddr = var_addr(uv, &let st, &let lines);
+            string uold = next_reg(&let st);
+            string unew = next_reg(&let st);
+            emit(&let lines, str_concat("  ", str_concat(uold, str_concat(" = load i32, ptr ", uaddr))));
+            emit(&let lines, str_concat("  ", str_concat(unew, str_concat(" = add i32 ", str_concat(uold, ", 1")))));
+            emit(&let lines, str_concat("  store i32 ", str_concat(unew, str_concat(", ptr ", uaddr))));
+        } else if (consume(source, &tokens, &let st, "let")) {
+            string uname = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, "=");
+            ExprRes uval = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+            VarInfo uv = lookup_var(uname, &locals);
+            string uaddr = var_addr(uv, &let st, &let lines);
+            emit(&let lines, str_concat("  store i32 ", str_concat(uval.val, str_concat(", ptr ", uaddr))));
+        }
+        emit(&let lines, str_concat("  br label %", head_l));
+        emit(&let lines, str_concat(end_l, ":"));
+        let st.pos = after_body;
+        let st.loop_head = prev_head;
+        let st.loop_end = prev_end;
+        let st.has_ret = 0;
+        while (list_len(&locals) > saved_locals) {
+            list_pop(&let locals);
+        }
+        return;
+    }
+
+    if (cur == "while") {
+        let st.pos = st.pos + 1;
+        string head_l = next_lbl(&let st, "whead_");
+        string body_l = next_lbl(&let st, "wbody_");
+        string end_l = next_lbl(&let st, "wend_");
+        string prev_head = st.loop_head;
+        string prev_end = st.loop_end;
+        let st.loop_head = head_l;
+        let st.loop_end = end_l;
+        emit(&let lines, str_concat("  br label %", head_l));
+        emit(&let lines, str_concat(head_l, ":"));
+        expect(source, &tokens, &let st, "(");
+        TypeAssignment condition = TypeAssignment("bool", "", st.pos, st.errors);
+        ExprRes cond = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        let condition.actual_type = cond.hpl_type;
+        check_condition_type(source, &tokens, &let st, condition);
+        expect(source, &tokens, &let st, ")");
+        string cond_b = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(cond_b, str_concat(" = icmp ne i32 ", str_concat(cond.val, ", 0")))));
+        emit(&let lines, str_concat("  br i1 ", str_concat(cond_b, str_concat(", label %", str_concat(body_l, str_concat(", label %", end_l))))));
+        emit(&let lines, str_concat(body_l, ":"));
+        let st.has_ret = 0;
+        emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        if (st.has_ret == 0) {
+            emit(&let lines, str_concat("  br label %", head_l));
+        }
+        emit(&let lines, str_concat(end_l, ":"));
+        let st.loop_head = prev_head;
+        let st.loop_end = prev_end;
+        let st.has_ret = 0;
+        return;
+    }
+
+    if (cur == "when") {
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, "(");
+        ExprRes target = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+        expect(source, &tokens, &let st, ")");
+        expect(source, &tokens, &let st, "{");
+        string end_l = next_lbl(&let st, "when_end_");
+        while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != "}") {
+            bool is_wild = consume(source, &tokens, &let st, "_");
+            string pat_val = "0";
+            if (!is_wild) {
+                ExprRes pat = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+                let pat_val = pat.val;
+            }
+            expect(source, &tokens, &let st, "->");
+            string arm_l = next_lbl(&let st, "when_arm_");
+            string next_l = next_lbl(&let st, "when_next_");
+            if (is_wild) {
+                emit(&let lines, str_concat("  br label %", arm_l));
+            } else {
+                string cmp = next_reg(&let st);
+                emit(&let lines, str_concat("  ", str_concat(cmp, str_concat(" = icmp eq i32 ", str_concat(target.val, str_concat(", ", pat_val))))));
+                emit(&let lines, str_concat("  br i1 ", str_concat(cmp, str_concat(", label %", str_concat(arm_l, str_concat(", label %", next_l))))));
+            }
+            emit(&let lines, str_concat(arm_l, ":"));
+            let st.has_ret = 0;
+            emit_block(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            if (st.has_ret == 0) {
+                emit(&let lines, str_concat("  br label %", end_l));
+            }
+            emit(&let lines, str_concat(next_l, ":"));
+            consume(source, &tokens, &let st, ",");
+        }
+        expect(source, &tokens, &let st, "}");
+        emit(&let lines, str_concat("  br label %", end_l));
+        emit(&let lines, str_concat(end_l, ":"));
+        let st.has_ret = 0;
+        return;
+    }
+
+    emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, 0);
+    expect(source, &tokens, &let st, ";");
+}
+

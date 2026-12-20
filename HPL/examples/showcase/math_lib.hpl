@@ -1,0 +1,10 @@
+// Modulo locale importato con #use.
+// Solo cio che ha "public" e visibile dagli altri file.
+
+public struct Contatore {
+    int valore;
+}
+
+public function doppio(int numero): int {
+    return numero * 2;
+}

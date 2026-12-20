@@ -1,0 +1,8 @@
+int main() {
+    int total: i64 = 0;
+    for (int index: i64 = 0; index < 200000; index++) {
+        let total = total + index;
+    }
+    print("%d\n", total);
+    return 0;
+}

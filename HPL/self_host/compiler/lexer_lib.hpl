@@ -1,0 +1,299 @@
+public enum TokenKind {
+    Keyword,
+    Identifier,
+    Integer,
+    Float,
+    Char,
+    RawString,
+    Symbol,
+    Error,
+}
+
+public struct Token {
+    TokenKind kind;
+    int start;
+    int end;
+    int line;
+    int col;
+}
+
+// ====== is_whitespace ====== //
+function is_whitespace(int b): bool {
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+// ====== is_digit ====== //
+function is_digit(int b): bool {
+    return b >= 48 && b <= 57;
+}
+
+// ====== is_alpha ====== //
+function is_alpha(int b): bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// ====== is_ident_part ====== //
+function is_ident_part(int b): bool {
+    return is_alpha(b) || is_digit(b);
+}
+
+// ====== is_hex_digit ====== //
+function is_hex_digit(int b): bool {
+    return is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+}
+
+// ====== is_double_symbol ====== //
+function is_double_symbol(int a, int b): bool {
+    if (a == 43 && b == 43) { return true; }
+    if (a == 61 && b == 61) { return true; }
+    if (a == 33 && b == 61) { return true; }
+    if (a == 60 && b == 61) { return true; }
+    if (a == 62 && b == 61) { return true; }
+    if (a == 38 && b == 38) { return true; }
+    if (a == 124 && b == 124) { return true; }
+    if (a == 60 && b == 60) { return true; }
+    if (a == 62 && b == 62) { return true; }
+    if (a == 45 && b == 62) { return true; }
+    return false;
+}
+
+// ====== is_single_symbol ====== //
+function is_single_symbol(int b): bool {
+    if (b == 43 || b == 45 || b == 42 || b == 47 || b == 37 || b == 61) { return true; }
+    if (b == 60 || b == 62 || b == 40 || b == 41 || b == 91 || b == 93) { return true; }
+    if (b == 123 || b == 125 || b == 59 || b == 58 || b == 44) { return true; }
+    if (b == 38 || b == 35 || b == 46 || b == 33 || b == 126 || b == 124 || b == 94) { return true; }
+    return false;
+}
+
+// ====== is_keyword ====== //
+function is_keyword(string text): bool {
+    if (text == "int" || text == "bool" || text == "const" || text == "let") { return true; }
+    if (text == "function" || text == "void" || text == "if" || text == "else") { return true; }
+    if (text == "while" || text == "for" || text == "break" || text == "continue") { return true; }
+    if (text == "return" || text == "true" || text == "false" || text == "public") { return true; }
+    if (text == "struct" || text == "enum" || text == "when") { return true; }
+    return false;
+}
+
+// ====== kind_name ====== //
+public function kind_name(TokenKind k): string {
+    when (k) {
+        TokenKind.Keyword -> { return "Keyword"; }
+        TokenKind.Identifier -> { return "Identifier"; }
+        TokenKind.Integer -> { return "Integer"; }
+        TokenKind.Float -> { return "Float"; }
+        TokenKind.Char -> { return "Char"; }
+        TokenKind.RawString -> { return "RawString"; }
+        TokenKind.Symbol -> { return "Symbol"; }
+        TokenKind.Error -> { return "Error"; }
+    }
+}
+
+// ====== tokenize ====== //
+public function tokenize(string source): list<Token> {
+    list<Token> tokens = list_new();
+    int total = str_len(source);
+    int pos = 0;
+    int line = 1;
+    int col = 1;
+
+    while (pos < total) {
+        int b = i32(str_byte_at(source, pos));
+
+        if (is_whitespace(b)) {
+            if (b == 10) {
+                line++;
+                let col = 1;
+            } else {
+                col++;
+            }
+            pos++;
+            continue;
+        }
+
+        if (b == 47 && pos + 1 < total) {
+            int next_b = i32(str_byte_at(source, pos + 1));
+            if (next_b == 47) {
+                let pos = pos + 2;
+                let col = col + 2;
+                while (pos < total && i32(str_byte_at(source, pos)) != 10) {
+                    pos++;
+                    col++;
+                }
+                continue;
+            }
+            if (next_b == 42) {
+                let pos = pos + 2;
+                let col = col + 2;
+                while (pos + 1 < total) {
+                    int c0 = i32(str_byte_at(source, pos));
+                    int c1 = i32(str_byte_at(source, pos + 1));
+                    if (c0 == 42 && c1 == 47) {
+                        let pos = pos + 2;
+                        let col = col + 2;
+                        break;
+                    }
+                    if (c0 == 10) {
+                        line++;
+                        let col = 1;
+                    } else {
+                        col++;
+                    }
+                    pos++;
+                }
+                continue;
+            }
+        }
+
+        int start_pos = pos;
+        int start_line = line;
+        int start_col = col;
+
+        if (is_alpha(b)) {
+            while (pos < total && is_ident_part(i32(str_byte_at(source, pos)))) {
+                pos++;
+                col++;
+            }
+            string lexeme = str_slice(source, start_pos, pos);
+            if (is_keyword(lexeme)) {
+                list_push(&let tokens, Token(TokenKind.Keyword, start_pos, pos, start_line, start_col));
+            } else {
+                list_push(&let tokens, Token(TokenKind.Identifier, start_pos, pos, start_line, start_col));
+            }
+            continue;
+        }
+
+        if (is_digit(b)) {
+            bool is_float = false;
+            if (b == 48 && pos + 1 < total) {
+                int p1 = i32(str_byte_at(source, pos + 1));
+                if (p1 == 120 || p1 == 88) {
+                    let pos = pos + 2;
+                    let col = col + 2;
+                    while (pos < total && is_hex_digit(i32(str_byte_at(source, pos)))) {
+                        pos++;
+                        col++;
+                    }
+                    list_push(&let tokens, Token(TokenKind.Integer, start_pos, pos, start_line, start_col));
+                    continue;
+                }
+                if (p1 == 98 || p1 == 66) {
+                    let pos = pos + 2;
+                    let col = col + 2;
+                    while (pos < total) {
+                        int d = i32(str_byte_at(source, pos));
+                        if (d != 48 && d != 49) {
+                            break;
+                        }
+                        pos++;
+                        col++;
+                    }
+                    list_push(&let tokens, Token(TokenKind.Integer, start_pos, pos, start_line, start_col));
+                    continue;
+                }
+            }
+            while (pos < total && is_digit(i32(str_byte_at(source, pos)))) {
+                pos++;
+                col++;
+            }
+            if (pos + 1 < total && i32(str_byte_at(source, pos)) == 46 && is_digit(i32(str_byte_at(source, pos + 1)))) {
+                let is_float = true;
+                pos++;
+                col++;
+                while (pos < total && is_digit(i32(str_byte_at(source, pos)))) {
+                    pos++;
+                    col++;
+                }
+            }
+            if (is_float) {
+                list_push(&let tokens, Token(TokenKind.Float, start_pos, pos, start_line, start_col));
+            } else {
+                list_push(&let tokens, Token(TokenKind.Integer, start_pos, pos, start_line, start_col));
+            }
+            continue;
+        }
+
+        if (b == 34) {
+            pos++;
+            col++;
+            bool closed = false;
+            while (pos < total) {
+                int c = i32(str_byte_at(source, pos));
+                if (c == 92 && pos + 1 < total) {
+                    let pos = pos + 2;
+                    let col = col + 2;
+                    continue;
+                }
+                if (c == 34) {
+                    pos++;
+                    col++;
+                    let closed = true;
+                    break;
+                }
+                if (c == 10) {
+                    break;
+                }
+                pos++;
+                col++;
+            }
+            if (closed) {
+                list_push(&let tokens, Token(TokenKind.RawString, start_pos, pos, start_line, start_col));
+            } else {
+                list_push(&let tokens, Token(TokenKind.Error, start_pos, pos, start_line, start_col));
+            }
+            continue;
+        }
+
+        if (b == 39) {
+            pos++;
+            col++;
+            bool closed = false;
+            while (pos < total) {
+                int c = i32(str_byte_at(source, pos));
+                if (c == 92 && pos + 1 < total) {
+                    let pos = pos + 2;
+                    let col = col + 2;
+                    continue;
+                }
+                if (c == 39) {
+                    pos++;
+                    col++;
+                    let closed = true;
+                    break;
+                }
+                if (c == 10) {
+                    break;
+                }
+                pos++;
+                col++;
+            }
+            if (closed) {
+                list_push(&let tokens, Token(TokenKind.Char, start_pos, pos, start_line, start_col));
+            } else {
+                list_push(&let tokens, Token(TokenKind.Error, start_pos, pos, start_line, start_col));
+            }
+            continue;
+        }
+
+        if (pos + 1 < total && is_double_symbol(b, i32(str_byte_at(source, pos + 1)))) {
+            let pos = pos + 2;
+            let col = col + 2;
+            list_push(&let tokens, Token(TokenKind.Symbol, start_pos, pos, start_line, start_col));
+            continue;
+        }
+
+        if (is_single_symbol(b)) {
+            pos++;
+            col++;
+            list_push(&let tokens, Token(TokenKind.Symbol, start_pos, pos, start_line, start_col));
+            continue;
+        }
+
+        pos++;
+        col++;
+        list_push(&let tokens, Token(TokenKind.Error, start_pos, pos, start_line, start_col));
+    }
+
+    return tokens;
+}

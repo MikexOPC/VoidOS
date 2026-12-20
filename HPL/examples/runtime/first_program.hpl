@@ -1,0 +1,12 @@
+function somma(int primo, int secondo): int {
+    return primo + secondo;
+}
+int main() {
+    print("Ciao da %s!\n", "HPL");
+    int risultato = somma(20, 22);
+    print("Risultato: %d\n", risultato);
+    for (int indice = 1; indice <= 3; indice++) {
+        print("Passo %d\n", indice);
+    }
+    return 0;
+}

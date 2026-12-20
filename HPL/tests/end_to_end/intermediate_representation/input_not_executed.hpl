@@ -1,0 +1,7 @@
+int main() {
+    print("Non eseguire questo output");
+    int numero = 0;
+    getline(&let numero);
+    parse_int("testo invalido");
+    int divisione = 1 / 0;
+}

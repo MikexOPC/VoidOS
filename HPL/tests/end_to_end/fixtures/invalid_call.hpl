@@ -1,0 +1,5 @@
+function void saluta(int valore) {}
+int main() {
+    inesistente();
+    saluta();
+}

@@ -1,0 +1,37 @@
+{
+  "Scope": "Check self-hosted, processo incluso, tre ripetizioni, prima baseline senza confronto storico",
+  "Results": [
+    {
+      "SourceBytes": 1059,
+      "MedianMilliseconds": 60.969,
+      "Calls": 100,
+      "Milliseconds": [
+        197.7136,
+        60.969,
+        56.5076
+      ]
+    },
+    {
+      "SourceBytes": 10059,
+      "MedianMilliseconds": 233.6358,
+      "Calls": 1000,
+      "Milliseconds": [
+        233.6358,
+        247.4047,
+        122.6376
+      ]
+    },
+    {
+      "SourceBytes": 50059,
+      "MedianMilliseconds": 1524.2432,
+      "Calls": 5000,
+      "Milliseconds": [
+        1776.1861,
+        1524.2432,
+        1487.1903
+      ]
+    }
+  ],
+  "DateUtc": "2026-12-19T21:04:43.1667482Z",
+  "CompilerSha256": "715A545F3B189B0CC2D1F4B9EA6FF9CF747899C5738D64C14C944D38E30CFA4A"
+}

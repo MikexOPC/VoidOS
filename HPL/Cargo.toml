@@ -1,0 +1,105 @@
+[package]
+name = "language_compiler"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "hplc"
+path = "src/main.rs"
+
+[[bench]]
+name = "lexer_throughput"
+path = "benchmarks/lexer_throughput.rs"
+harness = false
+
+[[bench]]
+name = "parser_throughput"
+path = "benchmarks/parser_throughput.rs"
+harness = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bench]]
+name = "semantic_throughput"
+path = "benchmarks/semantic_throughput.rs"
+harness = false
+
+[profile.release]
+overflow-checks = true
+
+[[bench]]
+name = "return_throughput"
+path = "benchmarks/return_throughput.rs"
+harness = false
+
+[[bench]]
+name = "call_throughput"
+path = "benchmarks/call_throughput.rs"
+harness = false
+
+[[bench]]
+name = "runtime_throughput"
+path = "benchmarks/runtime_throughput.rs"
+harness = false
+
+[[bench]]
+name = "input_throughput"
+path = "benchmarks/input_output/input_throughput.rs"
+harness = false
+
+[[bench]]
+name = "conversion_throughput"
+path = "benchmarks/conversions/conversion_throughput.rs"
+harness = false
+
+[[bench]]
+name = "integer_text_throughput"
+path = "benchmarks/input_output/integer_text_throughput.rs"
+harness = false
+
+[[bench]]
+name = "typed_input_throughput"
+path = "benchmarks/input_output/typed_input_throughput.rs"
+harness = false
+
+[[bench]]
+name = "lowering_throughput"
+path = "benchmarks/intermediate_representation/lowering_throughput.rs"
+harness = false
+
+[[bench]]
+name = "engine_throughput"
+path = "benchmarks/ir_execution/engine_throughput.rs"
+harness = false
+
+[[bench]]
+name = "modules_throughput"
+path = "benchmarks/modules/throughput.rs"
+harness = false
+
+[[bench]]
+name = "control_flow_throughput"
+path = "benchmarks/intermediate_representation/control_flow_throughput.rs"
+harness = false
+
+[[bench]]
+name = "flow_engine_throughput"
+path = "benchmarks/ir_execution/flow_engine_throughput.rs"
+harness = false
+
+[[bench]]
+name = "buffer_throughput"
+path = "benchmarks/ir_execution/buffer_throughput.rs"
+harness = false
+
+[[bench]]
+name = "array_throughput"
+path = "benchmarks/ir_execution/array_throughput.rs"
+harness = false
+
+[[bench]]
+name = "native_throughput"
+path = "benchmarks/code_generator/native_throughput.rs"
+harness = false

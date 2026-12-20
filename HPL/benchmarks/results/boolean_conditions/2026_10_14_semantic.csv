@@ -1,0 +1,4 @@
+source_bytes,iterations,parse_microseconds,check_microseconds
+2005,50,4321,7042
+20905,50,55799,79034
+218905,50,425008,791320

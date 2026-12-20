@@ -1,0 +1,12 @@
+struct Contenitore {
+    buffer dati;
+}
+
+function void consuma(Contenitore c) {
+}
+
+int main() {
+    Contenitore c = Contenitore(buffer_new(4));
+    consuma(c);
+    print("%d\n", buffer_len(&c.dati));
+}

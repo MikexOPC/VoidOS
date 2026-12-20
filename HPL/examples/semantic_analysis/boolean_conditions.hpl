@@ -1,0 +1,16 @@
+bool disponibile = true;
+function void controlla(bool pronto) {
+    if (pronto && disponibile) {
+        print("pronto\n");
+    }
+}
+
+int main() {
+    for (int indice = 0; indice < 3; indice++) {
+        if (indice == 1 || false) {
+            controlla(true);
+        }
+    }
+    return 0;
+}
+

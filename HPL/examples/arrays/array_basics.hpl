@@ -1,0 +1,44 @@
+struct Punto {
+    int x;
+    int y;
+}
+
+struct Riga {
+    int valori[3];
+}
+
+function somma(&int dati[4]): int {
+    int totale = 0;
+    for (int i = 0; i < 4; i++) {
+        let totale = totale + dati[i];
+    }
+    return totale;
+}
+
+function void azzera_primo(&let int dati[4]) {
+    let dati[0] = 0;
+}
+
+function crea_base(): int[4] {
+    return [10, 20, 30, 40];
+}
+
+int main() {
+    int dati[4] = crea_base();
+    let dati[0] = 5;
+    int copia[4] = dati;
+    azzera_primo(&let copia);
+
+    int zeri[4] = [0; 4];
+    let zeri[3] = 2;
+
+    Riga riga = Riga([1, 2, 3]);
+    let riga.valori[1] = 4;
+
+    Punto punti[2] = [Punto(1, 2), Punto(3, 4)];
+    let punti[1].x = 6;
+
+    int risultato = somma(&dati) - somma(&copia) + zeri[3] + riga.valori[1] + punti[1].x;
+    print("%d\n", risultato);
+    return risultato;
+}

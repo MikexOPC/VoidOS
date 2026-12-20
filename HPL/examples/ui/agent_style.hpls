@@ -1,0 +1,115 @@
+// Stile Fase 2: layout row/column, gap, window background e :hover
+
+window {
+    background: #0F172A;
+}
+
+#root {
+    direction: row;
+    padding: 12px;
+    gap: 12px;
+}
+
+#sidebar {
+    background: #1E293B;
+    border: 1px;
+    border_color: #334155;
+    border_radius: 10px;
+    shadow: 14px;
+    padding: 12px;
+    gap: 10px;
+
+    animation close_sidebar {
+        duration: 250ms;
+        width: 0px;
+    }
+
+    animation open_sidebar {
+        duration: 250ms;
+        width: 240px;
+    }
+}
+
+#main_panel {
+    background: #111827;
+    border: 1px;
+    border_color: #1F2937;
+    border_radius: 10px;
+    padding: 14px;
+    gap: 12px;
+}
+
+#header {
+    background: #1E293B;
+    border_radius: 8px;
+    padding: 10px;
+}
+
+#card {
+    background: #0B1220;
+    border: 1px;
+    border_color: #1E293B;
+    border_radius: 8px;
+    shadow: 12px;
+    padding: 14px;
+
+    animation round_card {
+        duration: 200ms;
+        border_radius: 18px;
+    }
+}
+
+#actions {
+    direction: row;
+    padding: 0px;
+    gap: 12px;
+}
+
+#new_chat {
+    background: #2563EB;
+    border: 1px;
+    border_color: #3B82F6;
+    border_radius: 8px;
+}
+
+#new_chat:hover {
+    background: #1D4ED8;
+    border_color: #93C5FD;
+}
+
+#chat_item {
+    background: #0F172A;
+    border: 1px;
+    border_color: #334155;
+    border_radius: 8px;
+}
+
+#chat_item:hover {
+    background: #1E293B;
+    border_color: #64748B;
+}
+
+#run_btn {
+    background: #10B981;
+    border: 1px;
+    border_color: #34D399;
+    border_radius: 8px;
+    shadow: 8px;
+}
+
+#run_btn:hover {
+    background: #059669;
+    border_color: #A7F3D0;
+}
+
+#clear_btn {
+    background: #334155;
+    border: 1px;
+    border_color: #475569;
+    border_radius: 8px;
+}
+
+#clear_btn:hover {
+    background: #475569;
+    border_color: #94A3B8;
+}

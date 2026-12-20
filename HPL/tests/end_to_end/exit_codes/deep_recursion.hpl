@@ -1,0 +1,10 @@
+function descend(int level): int {
+    if (level == 0) {
+        return 0;
+    }
+    return descend(level - 1);
+}
+int main() {
+    print("%d\n", descend(200));
+    return 0;
+}

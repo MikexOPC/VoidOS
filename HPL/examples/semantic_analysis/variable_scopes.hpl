@@ -1,0 +1,13 @@
+int globale = 10;
+function calcolo(int parametro): int {
+    return parametro + globale;
+}
+int main() {
+    const int numero = 1;
+    {
+        int numero = 2;
+        let numero = 3;
+        print("%d\n", numero);
+    }
+    return numero;
+}

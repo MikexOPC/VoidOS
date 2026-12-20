@@ -1,0 +1,644 @@
+#use "lexer_lib.hpl";
+#use "hplc_types.hpl";
+
+const int UI_COMPONENT_MAXIMUM_DEPTH = 64;
+const int UI_COMPONENT_MAXIMUM_BYTES = 1048576;
+const int UI_COMPONENT_MAXIMUM_DEFINITIONS = 64;
+const int UI_WINDOW_MAXIMUM_DIMENSION = 4096;
+
+public struct UiDimension {
+    ExprRes expression;
+    int position;
+    int previous_errors;
+}
+
+// ====== check_ui_dimension ====== //
+public function void check_ui_dimension(string source, &list<Token> tokens, &let EmitState state, UiDimension dimension) {
+    if (state.errors != dimension.previous_errors) { return; }
+    bool is_valid = dimension.expression.hpl_type == "int" || dimension.expression.hpl_type == "i32";
+    if (is_long_int_const(dimension.expression.val)) {
+        if (!is_int_const(dimension.expression.val)) { let is_valid = false; }
+        if (is_int_const(dimension.expression.val)) {
+            int amount = parse_int_const(dimension.expression.val);
+            if (amount < 1 || amount > UI_WINDOW_MAXIMUM_DIMENSION) { let is_valid = false; }
+        }
+    }
+    if (is_valid) { return; }
+    int saved = state.pos;
+    let state.pos = dimension.position;
+    report_err(source, &tokens, &let state, "E1403 dimensioni della finestra non valide");
+    print("Usa interi compresi tra 1 e 4096 per ciascun asse.\n");
+    if (dimension.position < list_len(&tokens)) { print_assignment_source(source, tokens[dimension.position]); }
+    let state.pos = saved;
+}
+
+public struct UiComponent {
+    string name;
+    string body;
+}
+
+// ====== find_ui_component ====== //
+public function find_ui_component(string name, &list<UiComponent> components): int {
+    int index = 0;
+    while (index < list_len(&components)) {
+        UiComponent component = components[index];
+        if (component.name == name) { return index; }
+        index++;
+    }
+    return -1;
+}
+
+// ====== find_ui_component_end ====== //
+public function find_ui_component_end(string source, &list<Token> tokens, int opening, &let EmitState state): int {
+    int index = opening;
+    int nesting = 0;
+    while (index < list_len(&tokens)) {
+        string text = tok_text(source, &tokens, index);
+        if (text == "{") { nesting++; }
+        if (text == "}") { let nesting = nesting - 1; }
+        if (nesting == 0) { return index; }
+        if (nesting > UI_COMPONENT_MAXIMUM_DEPTH) { break; }
+        index++;
+    }
+    let state.pos = opening;
+    report_err(source, &tokens, &let state, "E1402 componente UI non chiuso o troppo annidato");
+    return -1;
+}
+
+// ====== read_ui_component ====== //
+public function read_ui_component(string source, &list<Token> tokens, &let list<UiComponent> components, &let EmitState state): int {
+    int index = state.pos;
+    if (index == 0 || tok_text(source, &tokens, index - 1) != "public") { report_err(source, &tokens, &let state, "E1402 atteso public component"); return -1; }
+    if (tok_text(source, &tokens, index + 2) != "{") { report_err(source, &tokens, &let state, "E1402 atteso corpo del componente"); return -1; }
+    int closing = find_ui_component_end(source, &tokens, index + 2, &let state);
+    if (closing < 0) { return -1; }
+    string name = tok_text(source, &tokens, index + 1);
+    Token name_token = tokens[index + 1];
+    if (name_token.kind != TokenKind.Identifier) { report_err(source, &tokens, &let state, "E1402 nome UI non valido"); return -1; }
+    if (name == "Container" || name == "Rectangle" || name == "Button" || name == "Text" || name == "Image") { report_err(source, &tokens, &let state, "E1402 nome UI riservato"); return -1; }
+    if (find_ui_component(name, &components) >= 0) { report_err(source, &tokens, &let state, "E1402 componente UI duplicato"); return -1; }
+    if (list_len(&components) >= UI_COMPONENT_MAXIMUM_DEFINITIONS) { report_err(source, &tokens, &let state, "E1402 troppe definizioni UI"); return -1; }
+    Token opening = tokens[index + 2];
+    Token end = tokens[closing];
+    list_push(&let components, UiComponent(name, str_slice(source, opening.end, end.start)));
+    return closing;
+}
+
+// ====== collect_ui_components ====== //
+public function collect_ui_components(string source, &list<Token> tokens, &let list<UiComponent> components, &let EmitState state): string {
+    string output = "";
+    int cursor = 0;
+    int index = 0;
+    int nesting = 0;
+    while (index + 2 < list_len(&tokens)) {
+        string text = tok_text(source, &tokens, index);
+        if (text == "{") { nesting++; }
+        if (text == "}") { let nesting = nesting - 1; }
+        if (nesting != 0 || text != "component") { index++; continue; }
+        if (tok_text(source, &tokens, index + 2) != "{" && (index == 0 || tok_text(source, &tokens, index - 1) != "public")) { index++; continue; }
+        let state.pos = index;
+        int closing = read_ui_component(source, &tokens, &let components, &let state);
+        if (closing < 0) { return source; }
+        Token begin = tokens[index - 1];
+        Token closing_token = tokens[closing];
+        let output = str_concat(output, str_concat(str_slice(source, cursor, begin.start), "\n"));
+        let cursor = closing_token.end;
+        let index = closing + 1;
+    }
+    return str_concat(output, str_slice(source, cursor, str_len(source)));
+}
+
+// ====== append_ui_component_text ====== //
+public function append_ui_component_text(string output, string addition, &let EmitState state): string {
+    if (str_len(output) + str_len(addition) > UI_COMPONENT_MAXIMUM_BYTES) {
+        let state.errors = state.errors + 1;
+        print("HPLC_ERR E1402 limite di espansione UI superato\n");
+        return "";
+    }
+    return str_concat(output, addition);
+}
+
+// ====== expand_ui_component_pass ====== //
+public function expand_ui_component_pass(string source, &list<UiComponent> components, &let EmitState state): string {
+    list<Token> tokens = tokenize(source);
+    string output = "";
+    int cursor = 0;
+    int index = 0;
+    while (index + 2 < list_len(&tokens)) {
+        int component_index = find_ui_component(tok_text(source, &tokens, index), &components);
+        if (component_index < 0 || tok_text(source, &tokens, index + 2) != "{") { index++; continue; }
+        int closing = find_ui_component_end(source, &tokens, index + 2, &let state);
+        if (closing < 0) { return source; }
+        UiComponent component = components[component_index];
+        Token begin = tokens[index];
+        Token opening = tokens[index + 2];
+        Token end = tokens[closing];
+        string instance = tok_text(source, &tokens, index + 1);
+        let output = append_ui_component_text(output, str_slice(source, cursor, begin.start), &let state);
+        let output = append_ui_component_text(output, str_concat("Container ", str_concat(instance, str_concat(" {\n", component.body))), &let state);
+        let output = append_ui_component_text(output, str_concat(str_slice(source, opening.end, end.start), "\n}"), &let state);
+        if (state.errors > 0) { return ""; }
+        let cursor = end.end;
+        let index = closing + 1;
+    }
+    return append_ui_component_text(output, str_slice(source, cursor, str_len(source)), &let state);
+}
+
+// ====== validate_ui_component_depth ====== //
+public function void validate_ui_component_depth(string source, &let EmitState state) {
+    list<Token> tokens = tokenize(source);
+    int nesting = 0;
+    int index = 0;
+    while (index < list_len(&tokens)) {
+        string text = tok_text(source, &tokens, index);
+        if (text == "{") { nesting++; }
+        if (text == "}") { let nesting = nesting - 1; }
+        if (nesting > UI_COMPONENT_MAXIMUM_DEPTH) {
+            let state.pos = index;
+            report_err(source, &tokens, &let state, "E1402 componente UI troppo annidato");
+            let state.pos = 0;
+            return;
+        }
+        index++;
+    }
+}
+
+// ====== expand_ui_components ====== //
+public function expand_ui_components(string source, &let EmitState state): string {
+    if (str_len(source) > UI_COMPONENT_MAXIMUM_BYTES) { let state.errors = state.errors + 1; print("HPLC_ERR E1402 sorgente UI oltre il limite\n"); return ""; }
+    list<Token> tokens = tokenize(source);
+    list<UiComponent> components = list_new();
+    string current = collect_ui_components(source, &tokens, &let components, &let state);
+    let state.pos = 0;
+    if (state.errors > 0 || list_len(&components) == 0) { return current; }
+    int iteration = 0;
+    while (iteration < UI_COMPONENT_MAXIMUM_DEPTH) {
+        string expanded = expand_ui_component_pass(current, &components, &let state);
+        if (expanded == current || state.errors > 0) { validate_ui_component_depth(expanded, &let state); let state.pos = 0; return expanded; }
+        if (str_len(expanded) > UI_COMPONENT_MAXIMUM_BYTES) { break; }
+        let current = expanded;
+        iteration++;
+    }
+    let state.errors = state.errors + 1;
+    print("HPLC_ERR E1402 espansione UI ricorsiva o limite superato\n");
+    let state.pos = 0;
+    return "";
+}
+
+public struct UiStyleRule {
+    string id;
+    int has_bg;
+    int bg;
+    int has_hover_bg;
+    int hover_bg;
+    int border;
+    int has_bc;
+    int border_color;
+    int has_hover_bc;
+    int hover_border_color;
+    int border_radius;
+    int shadow;
+    int width;
+    int height;
+    int padding;
+    int gap;
+    int direction_row;
+}
+
+public struct UiAnimDef {
+    string name;
+    string target_id;
+    int slot;
+    int duration_ms;
+    int has_width;
+    int target_width;
+    int has_height;
+    int target_height;
+    int has_radius;
+    int target_radius;
+}
+
+public struct UiNode {
+    string kind;
+    string id;
+    int parent_idx;
+    int width;
+    int height;
+    int text_color;
+    string text_value;
+    string text_font;
+    int text_size;
+    int text_weight;
+    int text_align;
+    int text_arg_pos;
+    int has_text_arg;
+    int onclick_pos;
+    int has_onclick;
+    int btn_id;
+    int x_val_reg;
+}
+
+// ====== ends_with_hpls ====== //
+public function ends_with_hpls(string path): bool {
+    int n = str_len(path);
+    if (n < 5) {
+        return false;
+    }
+    return str_slice(path, n - 5, n) == ".hpls";
+}
+
+// ====== hex_digit_val ====== //
+public function hex_digit_val(int b): int {
+    if (b >= 48 && b <= 57) { return b - 48; }
+    if (b >= 65 && b <= 70) { return b - 55; }
+    if (b >= 97 && b <= 102) { return b - 87; }
+    return 0;
+}
+
+// ====== parse_hex_color ====== //
+public function parse_hex_color(string s): int {
+    int n = str_len(s);
+    int i = 0;
+    if (n > 0 && i32(str_byte_at(s, 0)) == 35) {
+        let i = 1;
+    }
+    int digits_len = n - i;
+    if (digits_len == 3) {
+        int r = hex_digit_val(i32(str_byte_at(s, i)));
+        int g = hex_digit_val(i32(str_byte_at(s, i + 1)));
+        int b = hex_digit_val(i32(str_byte_at(s, i + 2)));
+        return (r * 17) * 65536 + (g * 17) * 256 + (b * 17);
+    }
+    int acc = 0;
+    int count = 0;
+    while (i < n && count < 6) {
+        int ch = i32(str_byte_at(s, i));
+        bool is_hex = (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
+        if (!is_hex) {
+            break;
+        }
+        let acc = acc * 16 + hex_digit_val(ch);
+        count++;
+        i++;
+    }
+    return acc;
+}
+
+// ====== parse_dim_int ====== //
+public function parse_dim_int(string s): int {
+    int n = str_len(s);
+    int i = 0;
+    int acc = 0;
+    while (i < n) {
+        int b = i32(str_byte_at(s, i));
+        if (b >= 48 && b <= 57) {
+            let acc = acc * 10 + (b - 48);
+            i++;
+        } else {
+            break;
+        }
+    }
+    return acc;
+}
+
+// ====== parse_font_weight ====== //
+public function parse_font_weight(string s): int {
+    if (s == "bold") { return 700; }
+    if (s == "semibold") { return 600; }
+    if (s == "medium") { return 500; }
+    if (s == "light") { return 300; }
+    return 400;
+}
+
+// ====== parse_text_align ====== //
+public function parse_text_align(string s): int {
+    if (s == "center") { return 1; }
+    if (s == "right") { return 2; }
+    return 0;
+}
+
+// ====== find_style_rule ====== //
+public function find_style_rule(string id, &list<UiStyleRule> rules): int {
+    int i = 0;
+    int n = list_len(&rules);
+    while (i < n) {
+        UiStyleRule r = rules[i];
+        if (r.id == id) {
+            return i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+// ====== ensure_style_rule ====== //
+public function ensure_style_rule(string id, &let list<UiStyleRule> rules): int {
+    int idx = find_style_rule(id, &rules);
+    if (idx >= 0) {
+        return idx;
+    }
+    list_push(&let rules, UiStyleRule(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    return list_len(&rules) - 1;
+}
+
+// ====== find_anim_def ====== //
+public function find_anim_def(string name, &list<UiAnimDef> anims): int {
+    int i = 0;
+    int n = list_len(&anims);
+    while (i < n) {
+        UiAnimDef a = anims[i];
+        if (a.name == name) {
+            return i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+// ====== find_target_anim_slot ====== //
+public function find_target_anim_slot(string target_id, string prop, &list<UiAnimDef> anims): int {
+    int i = 0;
+    int n = list_len(&anims);
+    while (i < n) {
+        UiAnimDef a = anims[i];
+        if (a.target_id == target_id) {
+            if (prop == "width" && a.has_width == 1) { return a.slot; }
+            if (prop == "height" && a.has_height == 1) { return a.slot + 1; }
+            if (prop == "radius" && a.has_radius == 1) { return a.slot + 2; }
+        }
+        i++;
+    }
+    return -1;
+}
+
+// ====== hpls_skip_ws ====== //
+public function hpls_skip_ws(string src, int pos): int {
+    int n = str_len(src);
+    while (pos < n) {
+        int b = i32(str_byte_at(src, pos));
+        if (b == 32 || b == 9 || b == 10 || b == 13) {
+            pos++;
+        } else if (b == 47 && pos + 1 < n && i32(str_byte_at(src, pos + 1)) == 47) {
+            while (pos < n && i32(str_byte_at(src, pos)) != 10) {
+                pos++;
+            }
+        } else {
+            break;
+        }
+    }
+    return pos;
+}
+
+// ====== hpls_read_word ====== //
+public function hpls_read_word(string src, int pos): string {
+    int n = str_len(src);
+    int start = pos;
+    while (pos < n) {
+        int b = i32(str_byte_at(src, pos));
+        bool ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 35 || b == 45;
+        if (ok) {
+            pos++;
+        } else {
+            break;
+        }
+    }
+    return str_slice(src, start, pos);
+}
+
+// ====== hpls_apply_prop ====== //
+public function void hpls_apply_prop(int ridx, bool is_hover, string key, string val, &let list<UiStyleRule> rules) {
+    UiStyleRule r = rules[ridx];
+    if (is_hover) {
+        if (key == "background") {
+            let r.has_hover_bg = 1;
+            let r.hover_bg = parse_hex_color(val);
+        } else if (key == "border_color") {
+            let r.has_hover_bc = 1;
+            let r.hover_border_color = parse_hex_color(val);
+        }
+        let rules[ridx] = r;
+        return;
+    }
+    if (key == "background") {
+        let r.has_bg = 1;
+        let r.bg = parse_hex_color(val);
+    } else if (key == "border") {
+        int bv = parse_dim_int(val);
+        if (bv > 64) { let bv = 64; }
+        let r.border = bv;
+    } else if (key == "border_color") {
+        let r.has_bc = 1;
+        let r.border_color = parse_hex_color(val);
+    } else if (key == "border_radius") {
+        int rv = parse_dim_int(val);
+        if (rv > 256) { let rv = 256; }
+        let r.border_radius = rv;
+    } else if (key == "shadow") {
+        int sv = parse_dim_int(val);
+        if (sv > 32) { let sv = 32; }
+        let r.shadow = sv;
+    } else if (key == "width") {
+        let r.width = parse_dim_int(val);
+    } else if (key == "height") {
+        let r.height = parse_dim_int(val);
+    } else if (key == "padding") {
+        int pv = parse_dim_int(val);
+        if (pv > 256) { let pv = 256; }
+        let r.padding = pv;
+    } else if (key == "gap") {
+        int gv = parse_dim_int(val);
+        if (gv > 256) { let gv = 256; }
+        let r.gap = gv;
+    } else if (key == "direction") {
+        if (val == "row") { let r.direction_row = 1; } else { let r.direction_row = 0; }
+    }
+    let rules[ridx] = r;
+}
+
+// ====== parse_hpls_styles ====== //
+public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules, &let list<UiAnimDef> anims) {
+    int n = str_len(src);
+    int pos = 0;
+    int next_slot = 0;
+    while (pos < n) {
+        let pos = hpls_skip_ws(src, pos);
+        if (pos >= n) { break; }
+        string sel = hpls_read_word(src, pos);
+        let pos = hpls_skip_ws(src, pos + str_len(sel));
+        if (str_len(sel) == 0) {
+            pos++;
+            continue;
+        }
+        bool is_hover = false;
+        if (pos < n && i32(str_byte_at(src, pos)) == 58) {
+            let pos = hpls_skip_ws(src, pos + 1);
+            string pseudo = hpls_read_word(src, pos);
+            let pos = hpls_skip_ws(src, pos + str_len(pseudo));
+            if (pseudo == "hover") {
+                let is_hover = true;
+            }
+        }
+        string clean_id = sel;
+        if (str_len(sel) > 0 && i32(str_byte_at(sel, 0)) == 35) {
+            let clean_id = str_slice(sel, 1, str_len(sel));
+        }
+        if (pos >= n || i32(str_byte_at(src, pos)) != 123) {
+            pos++;
+            continue;
+        }
+        let pos = pos + 1;
+        int ridx = ensure_style_rule(clean_id, &let rules);
+        while (pos < n) {
+            let pos = hpls_skip_ws(src, pos);
+            if (pos >= n || i32(str_byte_at(src, pos)) == 125) {
+                if (pos < n) { pos++; }
+                break;
+            }
+            string key = hpls_read_word(src, pos);
+            let pos = hpls_skip_ws(src, pos + str_len(key));
+            if (key == "animation") {
+                string aname = hpls_read_word(src, pos);
+                let pos = hpls_skip_ws(src, pos + str_len(aname));
+                if (pos < n && i32(str_byte_at(src, pos)) == 123) {
+                    let pos = pos + 1;
+                    int use_slot = next_slot;
+                    int ei = 0;
+                    int elen = list_len(&anims);
+                    bool found_slot = false;
+                    while (ei < elen) {
+                        UiAnimDef existing = anims[ei];
+                        if (existing.target_id == clean_id) {
+                            let use_slot = existing.slot;
+                            let found_slot = true;
+                            break;
+                        }
+                        ei++;
+                    }
+                    if (!found_slot) {
+                        let next_slot = next_slot + 3;
+                    }
+                    UiAnimDef adef = UiAnimDef(aname, clean_id, use_slot, 200, 0, 0, 0, 0, 0, 0);
+                    while (pos < n) {
+                        let pos = hpls_skip_ws(src, pos);
+                        if (pos >= n || i32(str_byte_at(src, pos)) == 125) {
+                            if (pos < n) { pos++; }
+                            break;
+                        }
+                        string ak = hpls_read_word(src, pos);
+                        let pos = hpls_skip_ws(src, pos + str_len(ak));
+                        if (pos < n && i32(str_byte_at(src, pos)) == 58) {
+                            let pos = hpls_skip_ws(src, pos + 1);
+                        }
+                        string av = hpls_read_word(src, pos);
+                        let pos = hpls_skip_ws(src, pos + str_len(av));
+                        if (pos < n && i32(str_byte_at(src, pos)) == 59) { pos++; }
+                        if (ak == "duration") { let adef.duration_ms = parse_dim_int(av); }
+                        else if (ak == "width") { let adef.has_width = 1; let adef.target_width = parse_dim_int(av); }
+                        else if (ak == "height") { let adef.has_height = 1; let adef.target_height = parse_dim_int(av); }
+                        else if (ak == "border_radius") { let adef.has_radius = 1; let adef.target_radius = parse_dim_int(av); }
+                    }
+                    list_push(&let anims, adef);
+                }
+                continue;
+            }
+            if (pos < n && i32(str_byte_at(src, pos)) == 58) {
+                let pos = hpls_skip_ws(src, pos + 1);
+            }
+            string val = hpls_read_word(src, pos);
+            let pos = hpls_skip_ws(src, pos + str_len(val));
+            if (pos < n && i32(str_byte_at(src, pos)) == 59) {
+                pos++;
+            }
+            hpls_apply_prop(ridx, is_hover, key, val, &let rules);
+        }
+    }
+}
+
+// ====== ui_read_dim_tok ====== //
+public function ui_read_dim_tok(string source, &list<Token> tokens, &let EmitState st): int {
+    string raw = cur_text(source, &tokens, &st);
+    let st.pos = st.pos + 1;
+    if (cur_text(source, &tokens, &st) == "px" || cur_text(source, &tokens, &st) == "ms") {
+        let st.pos = st.pos + 1;
+    }
+    return parse_dim_int(raw);
+}
+
+// ====== ui_parse_node ====== //
+public function void ui_parse_node(string kind, int parent_idx, string source, &list<Token> tokens, &let EmitState st, &let list<UiNode> nodes) {
+    string id = "";
+    string cur = cur_text(source, &tokens, &st);
+    if (cur != "{") {
+        let id = cur;
+        let st.pos = st.pos + 1;
+    }
+    int bid = list_len(&nodes);
+    UiNode node = UiNode(kind, id, parent_idx, 0, 0, 16777215, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, bid, 0);
+    int my_idx = list_len(&nodes);
+    list_push(&let nodes, node);
+    expect(source, &tokens, &let st, "{");
+    int total = list_len(&tokens);
+    while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+        string item = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        if (item == "Container" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+            ui_parse_node(item, my_idx, source, &tokens, &let st, &let nodes);
+            continue;
+        }
+        if (item == "OnClick") {
+            UiNode u = nodes[my_idx];
+            let u.has_onclick = 1;
+            let u.onclick_pos = st.pos;
+            let nodes[my_idx] = u;
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (cur_text(source, &tokens, &st) == "{" || peek_text(source, &tokens, &st, 1) == "{") {
+            report_err(source, &tokens, &let st, "E1402 elemento o componente UI non definito");
+            if (cur_text(source, &tokens, &st) != "{") { let st.pos = st.pos + 1; }
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (consume(source, &tokens, &let st, ":")) {
+            UiNode u = nodes[my_idx];
+            if (item == "width") {
+                let u.width = ui_read_dim_tok(source, &tokens, &let st);
+            } else if (item == "height") {
+                let u.height = ui_read_dim_tok(source, &tokens, &let st);
+            } else if (item == "text") {
+                let u.text_value = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                if (consume(source, &tokens, &let st, ",")) {
+                    let u.has_text_arg = 1;
+                    let u.text_arg_pos = st.pos;
+                    while (st.pos < total && cur_text(source, &tokens, &st) != ";") {
+                        let st.pos = st.pos + 1;
+                    }
+                }
+            } else if (item == "text_color") {
+                consume(source, &tokens, &let st, "#");
+                string hex_txt = "";
+                while (st.pos < total && cur_text(source, &tokens, &st) != ";") {
+                    let hex_txt = str_concat(hex_txt, cur_text(source, &tokens, &st));
+                    let st.pos = st.pos + 1;
+                }
+                let u.text_color = parse_hex_color(hex_txt);
+            } else if (item == "text_font") {
+                let u.text_font = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+            } else if (item == "text_size") {
+                let u.text_size = ui_read_dim_tok(source, &tokens, &let st);
+            } else if (item == "text_weight") {
+                let u.text_weight = parse_font_weight(cur_text(source, &tokens, &st));
+                let st.pos = st.pos + 1;
+            } else if (item == "text_align") {
+                let u.text_align = parse_text_align(cur_text(source, &tokens, &st));
+                let st.pos = st.pos + 1;
+            }
+            let nodes[my_idx] = u;
+            consume(source, &tokens, &let st, ";");
+            continue;
+        }
+    }
+    expect(source, &tokens, &let st, "}");
+}

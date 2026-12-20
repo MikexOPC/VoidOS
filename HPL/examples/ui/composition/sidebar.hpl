@@ -1,0 +1,17 @@
+public component Sidebar {
+    Text {
+        text: "Conversazioni";
+        height: 48px;
+        text_color: #FFFFFF;
+    }
+    Button new_chat {
+        height: 44px;
+        Text {
+            text: "Nuova chat";
+            text_color: #FFFFFF;
+        }
+        OnClick {
+            let messages = 0;
+        }
+    }
+}

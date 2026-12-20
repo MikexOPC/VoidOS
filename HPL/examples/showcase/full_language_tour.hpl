@@ -1,0 +1,153 @@
+// Tour completo della sintassi HPL funzionante oggi.
+// Eseguibile con: cargo run --offline -- run-ir examples/showcase/full_language_tour.hpl
+
+// 1. Moduli locali (#use importa funzioni e struct public da un altro file)
+#use "math_lib.hpl";
+
+// 2. Variabili globali e costanti (const impedisce modifiche)
+const int FATTORE = 2;
+int globale[2] = [3, 4];
+
+// 3. Struct copiabile (tutti i campi sono copiabili)
+struct Punto {
+    int x;
+    int y;
+}
+
+// Struct che contiene un array a lunghezza fissa
+struct Riga {
+    int valori[3];
+}
+
+// Struct non copiabile perche contiene un buffer (si sposta invece di copiarsi)
+struct Pacchetto {
+    int id;
+    buffer dati;
+}
+
+// 4. Funzione ricorsiva che restituisce un int (i32)
+function fattoriale(int n): int {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * fattoriale(n - 1);
+}
+
+// Funzione senza valore di ritorno (void)
+function void saluta(string nome) {
+    print("Ciao %s! Avanzamento: 100%%\n", nome);
+}
+
+// Funzione che legge un array in prestito condiviso (&) senza copiarlo
+function somma_array(&int dati[4]): int {
+    int totale = 0;
+    for (int i = 0; i < 4; i++) {
+        let totale = totale + dati[i];
+    }
+    return totale;
+}
+
+// Funzione che modifica un array in prestito esclusivo (&let)
+function void raddoppia_primo(&let int dati[4]) {
+    let dati[0] = dati[0] * 2;
+}
+
+// Funzione che restituisce un array a lunghezza fissa
+function crea_base(): int[4] {
+    return [10, 20, 30, 40];
+}
+
+// Funzione che legge il campo buffer di una struct prestata
+function primo_byte(&Pacchetto p): int {
+    return i32(buffer_get(&p.dati, 0));
+}
+
+// 5. Punto di ingresso unico: int main()
+int main() {
+    // Tipi interi (int = i32) e conversioni numeriche esplicite
+    int base = 5;
+    int byte_val: u8 = u8(7);
+    int medio: i16 = i16(12);
+    int grande: i64 = i64(base) + 100;
+    int senza_segno: u32 = u32(9);
+    int enorme: u64 = u64(20);
+
+    // Riassegnazione con let (non cambia il tipo)
+    let base = doppio(base) + FATTORE;
+
+    // Parsing rigoroso da testo a intero
+    int letto = parse_int("42");
+    int letto_lungo: i64 = parse_i64("1000");
+
+    // Booleani, confronti e operatori logici con cortocircuito
+    bool ok = (base > 0) && (letto == 42 || false);
+
+    // Stringhe UTF-8 condivise: cambiare "copia" non modifica "originale"
+    string originale = "Mike";
+    string copia = originale;
+    let copia = "Altro";
+    saluta(originale);
+
+    // Controllo di flusso: if / else if / else, while con continue e break
+    int somma_ciclo = 0;
+    int k = 0;
+    while (k < 6) {
+        k++;
+        if (k == 2) {
+            continue;
+        } else if (k == 5) {
+            break;
+        } else {
+            let somma_ciclo = somma_ciclo + k;
+        }
+    }
+
+    // Blocco interno con shadowing (questa "base" vale solo nel blocco)
+    {
+        int base = 999;
+        let somma_ciclo = somma_ciclo + (base - 999);
+    }
+
+    // Struct dal modulo importato e struct locali
+    Contatore cont = Contatore(1);
+    let cont.valore = cont.valore + 2;
+
+    Punto p = Punto(1, 2);
+    let p.x = 5;
+
+    // Buffer posseduto: si modifica con &let, si copia solo con buffer_copy, si sposta per valore
+    buffer buf = buffer_new(4);
+    buffer_set(&let buf, 0, byte_val);
+    buffer copia_buf = buffer_copy(&buf);
+    Pacchetto pacchetto = Pacchetto(1, buf);
+    // Qui "buf" e stato spostato dentro "pacchetto"; "copia_buf" resta valido
+    int byte_letto = primo_byte(&pacchetto) + buffer_len(&copia_buf);
+
+    // Array a lunghezza fissa: lista completa, ripetizione [0; 4], modifica singola
+    int dati[4] = crea_base();
+    let dati[0] = 5;
+    int copia_dati[4] = dati;
+    raddoppia_primo(&let copia_dati);
+    int zeri[4] = [0; 4];
+    let zeri[3] = 2;
+
+    // Array dentro struct e struct dentro array
+    Riga riga = Riga([1, 2, 3]);
+    let riga.valori[1] = 8;
+    Punto punti[2] = [Punto(1, 2), Punto(3, 4)];
+    let punti[1].y = 9;
+
+    // Input da tastiera (commentato per eseguire questo esempio senza attesa):
+    // string riga_input = getline();
+    // int numero_input = 0;
+    // getline(&let numero_input);
+
+    print("base=%d fat=%d ok_ciclo=%d\n", base, fattoriale(4), somma_ciclo);
+    print("array=%d copia=%d byte=%d\n", somma_array(&dati), somma_array(&copia_dati), byte_letto);
+    print("extra=%d %d %d\n", i32(grande) + i32(medio) + i32(senza_segno) + i32(enorme), i32(letto_lungo), globale[0] + cont.valore);
+
+    if (ok) {
+        return zeri[3] + riga.valori[1] + punti[1].y + p.x;
+    }
+    return 1;
+}

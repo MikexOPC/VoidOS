@@ -1,0 +1,4 @@
+count,repetitions,text_bytes,parse_microseconds,run_microseconds
+100,10,102,1,1112
+1000,10,1002,13,4702
+10000,10,10002,138,46629

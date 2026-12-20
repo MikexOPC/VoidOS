@@ -1,0 +1,8 @@
+function void consuma(buffer dati) {
+}
+
+int main() {
+    buffer dati = buffer_new(4);
+    consuma(dati);
+    print("%d\n", buffer_len(&dati));
+}

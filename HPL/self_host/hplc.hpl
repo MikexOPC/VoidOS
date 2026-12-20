@@ -1,0 +1,602 @@
+#use "compiler/lexer_lib.hpl";
+#use "compiler/hplc_types.hpl";
+#use "compiler/hplc_expr.hpl";
+#use "compiler/hplc_ui.hpl";
+#use "compiler/hplc_stmt.hpl";
+
+// ====== prescan_program ====== //
+function void prescan_program(string source, &list<Token> tokens, &let list<EnumEntry> enums, &let list<StructField> sfields, &let list<FuncSig> funcs, &let list<string> type_decls, &let list<VarInfo> glob_vars, &let list<string> glob_decls) {
+    EmitState st = EmitState(0, 0, 0, 0, 0, "", "", "void", 0, 0, "", 0, "", 0);
+    int total = list_len(&tokens);
+    while (st.pos < total) {
+        consume(source, &tokens, &let st, "public");
+        string cur = cur_text(source, &tokens, &st);
+        if (cur == "enum") {
+            let st.pos = st.pos + 1;
+            string ename = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            consume(source, &tokens, &let st, "{");
+            int disc = 0;
+            while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+                string vname = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                list_push(&let enums, EnumEntry(ename, vname, disc));
+                disc++;
+                consume(source, &tokens, &let st, ",");
+            }
+            consume(source, &tokens, &let st, "}");
+            continue;
+        }
+        if (cur == "struct") {
+            let st.pos = st.pos + 1;
+            string sname = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            consume(source, &tokens, &let st, "{");
+            int fidx = 0;
+            string fields_ir = "";
+            while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+                string fty = read_type_text(source, &tokens, &let st);
+                string fname = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                if (consume(source, &tokens, &let st, "[")) {
+                    string alen = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    expect(source, &tokens, &let st, "]");
+                    let fty = str_concat("arr:", str_concat(alen, str_concat(":", fty)));
+                }
+                if (fty == "int" && consume(source, &tokens, &let st, ":")) {
+                    let fty = read_type_text(source, &tokens, &let st);
+                }
+                consume(source, &tokens, &let st, ";");
+                list_push(&let sfields, StructField(sname, fname, fty, fidx));
+                string flty = llvm_type(fty, &sfields);
+                if (fidx > 0) {
+                    let fields_ir = str_concat(fields_ir, ", ");
+                }
+                let fields_ir = str_concat(fields_ir, flty);
+                fidx++;
+            }
+            consume(source, &tokens, &let st, "}");
+            string tdecl = str_concat("%struct.", str_concat(sname, str_concat(" = type { ", str_concat(fields_ir, " }"))));
+            list_push(&let type_decls, tdecl);
+            continue;
+        }
+        if (cur == "function") {
+            let st.pos = st.pos + 1;
+            bool is_void = consume(source, &tokens, &let st, "void");
+            string fname = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, "(");
+            int parameter_position = st.pos;
+            int parameter_count = 0;
+            while (st.pos < total && cur_text(source, &tokens, &st) != ")") {
+                read_parameter_type(source, &tokens, &let st);
+                parameter_count++;
+            }
+            consume(source, &tokens, &let st, ")");
+            string ret_ty = "void";
+            if (!is_void && consume(source, &tokens, &let st, ":")) {
+                let ret_ty = read_type_text(source, &tokens, &let st);
+                if (consume(source, &tokens, &let st, "[")) {
+                    string rlen = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    expect(source, &tokens, &let st, "]");
+                    let ret_ty = str_concat("arr:", str_concat(rlen, str_concat(":", ret_ty)));
+                }
+            }
+            list_push(&let funcs, FuncSig(fname, ret_ty, parameter_position, parameter_count));
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (cur == "int" && peek_text(source, &tokens, &st, 1) == "main") {
+            let st.pos = st.pos + 2;
+            while (st.pos < total && cur_text(source, &tokens, &st) != "{") {
+                let st.pos = st.pos + 1;
+            }
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (cur == "const" || cur == "int" || cur == "bool" || cur == "string" || cur == "float" || cur == "double" || cur == "char") {
+            int g_const = 0;
+            if (consume(source, &tokens, &let st, "const")) {
+                let g_const = 1;
+            }
+            string g_ty = read_type_text(source, &tokens, &let st);
+            string g_name = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            string g_arr_len = "";
+            if (consume(source, &tokens, &let st, "[")) {
+                let g_arr_len = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+                expect(source, &tokens, &let st, "]");
+                let g_ty = str_concat("arr:", str_concat(g_arr_len, str_concat(":", g_ty)));
+            }
+            if (g_ty == "int" && consume(source, &tokens, &let st, ":")) {
+                let g_ty = read_type_text(source, &tokens, &let st);
+            }
+            string g_init = "0";
+            if (consume(source, &tokens, &let st, "=")) {
+                if (is_array_type(g_ty) && consume(source, &tokens, &let st, "[")) {
+                    string elem_lty = llvm_type(array_elem_type(g_ty), &sfields);
+                    string items_ir = "";
+                    int gi_cnt = 0;
+                    while (st.pos < total && cur_text(source, &tokens, &st) != "]") {
+                        string iv = cur_text(source, &tokens, &st);
+                        let st.pos = st.pos + 1;
+                        if (gi_cnt > 0) {
+                            let items_ir = str_concat(items_ir, ", ");
+                        }
+                        let items_ir = str_concat(items_ir, str_concat(elem_lty, str_concat(" ", iv)));
+                        gi_cnt++;
+                        consume(source, &tokens, &let st, ",");
+                    }
+                    consume(source, &tokens, &let st, "]");
+                    let g_init = str_concat("[", str_concat(items_ir, "]"));
+                } else {
+                    string raw_iv = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    if (raw_iv == "true") {
+                        let g_init = "1";
+                    } else if (raw_iv == "false") {
+                        let g_init = "0";
+                    } else if (raw_iv == "-") {
+                        let g_init = str_concat("-", cur_text(source, &tokens, &st));
+                        let st.pos = st.pos + 1;
+                    } else {
+                        let g_init = raw_iv;
+                    }
+                }
+            }
+            consume(source, &tokens, &let st, ";");
+            string g_slot = str_concat("@hpl_glob_", g_name);
+            string g_lty = llvm_type(g_ty, &sfields);
+            if (g_ty == "string") {
+                let g_init = "null";
+            }
+            list_push(&let glob_vars, VarInfo(g_name, g_ty, 0, g_slot, g_const));
+            list_push(&let glob_decls, str_concat(g_slot, str_concat(" = global ", str_concat(g_lty, str_concat(" ", g_init)))));
+            continue;
+        }
+        let st.pos = st.pos + 1;
+    }
+}
+
+// ====== compile_program ====== //
+function compile_program(string source, &list<Token> tokens, &let EmitState st): string {
+    list<string> body_lines = list_new();
+    list<string> globals = list_new();
+    list<string> type_decls = list_new();
+    list<EnumEntry> enums = list_new();
+    list<StructField> sfields = list_new();
+    list<FuncSig> funcs = list_new();
+    list<VarInfo> glob_vars = list_new();
+    list<string> glob_decls = list_new();
+    prescan_program(source, &tokens, &let enums, &let sfields, &let funcs, &let type_decls, &let glob_vars, &let glob_decls);
+    int total = list_len(&tokens);
+
+    while (st.pos < total) {
+        consume(source, &tokens, &let st, "public");
+        string cur = cur_text(source, &tokens, &st);
+
+        if (cur == "enum" || cur == "struct") {
+            let st.pos = st.pos + 2;
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+
+        if (cur == "function") {
+            let st.pos = st.pos + 1;
+            bool is_void = consume(source, &tokens, &let st, "void");
+            string name = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, "(");
+            list<VarInfo> locals = list_new();
+            int gi = 0;
+            int glen = list_len(&glob_vars);
+            while (gi < glen) {
+                list_push(&let locals, glob_vars[gi]);
+                gi++;
+            }
+            string params_ir = "";
+            if (!consume(source, &tokens, &let st, ")")) {
+                int pcount = 0;
+                while (st.pos < total) {
+                    int is_ref = 0;
+                    if (consume(source, &tokens, &let st, "&")) {
+                        consume(source, &tokens, &let st, "let");
+                        let is_ref = 1;
+                    }
+                    string pty = read_type_text(source, &tokens, &let st);
+                    string pname = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    if (consume(source, &tokens, &let st, "[")) {
+                        string alen = cur_text(source, &tokens, &st);
+                        let st.pos = st.pos + 1;
+                        expect(source, &tokens, &let st, "]");
+                        let pty = str_concat("arr:", str_concat(alen, str_concat(":", pty)));
+                    }
+                    if (pty == "int" && consume(source, &tokens, &let st, ":")) {
+                        let pty = read_type_text(source, &tokens, &let st);
+                    }
+                    string pslot = str_concat("%var_", pname);
+                    list_push(&let locals, VarInfo(pname, pty, is_ref, pslot, 0));
+                    string plty = llvm_type(pty, &sfields);
+                    if (is_ref == 1) { let plty = "ptr"; }
+                    if (pcount > 0) { let params_ir = str_concat(params_ir, ", "); }
+                    let params_ir = str_concat(params_ir, str_concat(plty, str_concat(" %arg_", pname)));
+                    pcount++;
+                    if (!consume(source, &tokens, &let st, ",")) {
+                        break;
+                    }
+                }
+                expect(source, &tokens, &let st, ")");
+            }
+            string ret_hpl = "void";
+            if (!is_void) {
+                expect(source, &tokens, &let st, ":");
+                let ret_hpl = read_type_text(source, &tokens, &let st);
+                if (consume(source, &tokens, &let st, "[")) {
+                    string rlen = cur_text(source, &tokens, &st);
+                    let st.pos = st.pos + 1;
+                    expect(source, &tokens, &let st, "]");
+                    let ret_hpl = str_concat("arr:", str_concat(rlen, str_concat(":", ret_hpl)));
+                }
+            }
+            string ret_lty = llvm_type(ret_hpl, &sfields);
+            let st.cur_ret_type = ret_hpl;
+            string header = str_concat("define ", str_concat(ret_lty, str_concat(" @hpl_", str_concat(name, str_concat("(", str_concat(params_ir, ") {"))))));
+            emit(&let body_lines, header);
+            emit(&let body_lines, "entry:");
+            int pi = glen;
+            int plen = list_len(&locals);
+            while (pi < plen) {
+                VarInfo pv = locals[pi];
+                string slot_ty = llvm_type(pv.hpl_type, &sfields);
+                if (pv.is_ref == 1) { let slot_ty = "ptr"; }
+                emit(&let body_lines, str_concat("  %var_", str_concat(pv.name, str_concat(" = alloca ", slot_ty))));
+                emit(&let body_lines, str_concat("  store ", str_concat(slot_ty, str_concat(" %arg_", str_concat(pv.name, str_concat(", ptr %var_", pv.name))))));
+                pi++;
+            }
+            let st.has_ret = 0;
+            let st.moved_vars = "";
+            emit_block(source, &tokens, &let st, &let body_lines, &let globals, &enums, &sfields, &funcs, &let locals, 0);
+            if (st.has_ret == 0) {
+                if (is_void) {
+                    emit(&let body_lines, "  ret void");
+                } else {
+                    emit(&let body_lines, "  unreachable");
+                }
+            }
+            emit(&let body_lines, "}");
+            continue;
+        }
+
+        if (cur == "int" && peek_text(source, &tokens, &st, 1) == "main") {
+            let st.pos = st.pos + 2;
+            expect(source, &tokens, &let st, "(");
+            expect(source, &tokens, &let st, ")");
+            list<VarInfo> locals = list_new();
+            int gi = 0;
+            int glen = list_len(&glob_vars);
+            while (gi < glen) {
+                list_push(&let locals, glob_vars[gi]);
+                gi++;
+            }
+            let st.cur_ret_type = "int";
+            emit(&let body_lines, "define i32 @main(i32 %argc, ptr %argv) {");
+            emit(&let body_lines, "entry:");
+            emit(&let body_lines, "  call void @hpl_args_init(i32 %argc, ptr %argv)");
+            let st.has_ret = 0;
+            let st.moved_vars = "";
+            emit_block(source, &tokens, &let st, &let body_lines, &let globals, &enums, &sfields, &funcs, &let locals, 0);
+            if (st.has_ret == 0) {
+                emit(&let body_lines, "  ret i32 0");
+            }
+            emit(&let body_lines, "}");
+            continue;
+        }
+
+        if (cur == "const" || cur == "int" || cur == "bool" || cur == "string" || cur == "float" || cur == "double" || cur == "char") {
+            while (st.pos < total && cur_text(source, &tokens, &st) != ";") {
+                let st.pos = st.pos + 1;
+            }
+            consume(source, &tokens, &let st, ";");
+            continue;
+        }
+
+        let st.errors = st.errors + 1;
+        let st.pos = st.pos + 1;
+    }
+
+    string out = "; HPL Self-Hosted Compiler v0.6 LLVM IR\n%hpl.buffer = type { ptr, i32 }\n%hpl.list = type { ptr, i32, i32 }\ndeclare i32 @printf(ptr, ...)\ndeclare void @hpl_trap()\ndeclare void @hpl_check_index(i32, i32)\ndeclare void @hpl_args_init(i32, ptr)\ndeclare i32 @hpl_arg_count()\ndeclare ptr @hpl_arg_get(i32)\ndeclare ptr @hpl_getline()\ndeclare i64 @hpl_parse_signed(ptr, i64, i64)\ndeclare i64 @hpl_parse_unsigned(ptr, i64)\ndeclare ptr @hpl_char_to_utf8(i32)\ndeclare i32 @hpl_str_len(ptr)\ndeclare i32 @hpl_str_byte_at(ptr, i32)\ndeclare ptr @hpl_str_slice(ptr, i32, i32)\ndeclare ptr @hpl_str_concat(ptr, ptr)\ndeclare ptr @hpl_int_to_str(i32)\ndeclare i32 @hpl_str_eq(ptr, ptr)\ndeclare i32 @hpl_file_exists(ptr)\ndeclare ptr @hpl_file_read(ptr)\ndeclare i32 @hpl_file_write(ptr, ptr)\ndeclare i32 @hpl_sys_exec(ptr)\ndeclare void @hpl_buffer_new(ptr, i32)\ndeclare i32 @hpl_buffer_len(ptr)\ndeclare i32 @hpl_buffer_get(ptr, i32)\ndeclare void @hpl_buffer_set(ptr, i32, i32)\ndeclare void @hpl_buffer_copy(ptr, ptr)\ndeclare void @hpl_buffer_free(ptr)\ndeclare void @hpl_list_new(ptr)\ndeclare i32 @hpl_list_len(ptr)\ndeclare ptr @hpl_list_push_slot(ptr, i64)\ndeclare ptr @hpl_list_elem_ptr(ptr, i32, i64)\ndeclare ptr @hpl_list_pop_ptr(ptr, i64)\ndeclare void @hpl_list_free(ptr, i64)\n";
+    if (st.has_ui == 1) {
+        let out = str_concat(out, "declare i32 @hpl_ui_width()\ndeclare i32 @hpl_ui_height()\ndeclare void @hpl_ui_open(ptr, i32, i32)\ndeclare void @hpl_ui_maximized_size(i32, i32)\ndeclare i32 @hpl_ui_frame()\ndeclare void @hpl_ui_clear(i32)\ndeclare void @hpl_ui_shadow(i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_rect(i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare i32 @hpl_ui_button(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_text(i32, i32, i32, i32, ptr, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_text_int(i32, i32, i32, i32, ptr, i32, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_anim_init(i32, i32)\ndeclare i32 @hpl_ui_anim_get(i32)\ndeclare void @hpl_ui_anim_start(i32, i32, i32)\ndeclare void @hpl_ui_present()\ndeclare void @hpl_ui_close()\n");
+    }
+    int td = 0;
+    int td_len = list_len(&type_decls);
+    while (td < td_len) {
+        let out = str_concat(out, str_concat(type_decls[td], "\n"));
+        td++;
+    }
+    int gd = 0;
+    int gd_len = list_len(&glob_decls);
+    while (gd < gd_len) {
+        let out = str_concat(out, str_concat(glob_decls[gd], "\n"));
+        gd++;
+    }
+    int g = 0;
+    int g_len = list_len(&globals);
+    while (g < g_len) {
+        let out = str_concat(out, str_concat(globals[g], "\n"));
+        g++;
+    }
+    int l = 0;
+    int l_len = list_len(&body_lines);
+    while (l < l_len) {
+        let out = str_concat(out, str_concat(body_lines[l], "\n"));
+        l++;
+    }
+    return out;
+}
+
+// ====== compile_checked_program ====== //
+function compile_checked_program(string source, &let EmitState state): string {
+    string expanded = expand_ui_components(source, &let state);
+    if (state.errors > 0) { return ""; }
+    list<Token> tokens = tokenize(expanded);
+    if (state.is_verifying == 1) { return compile_program(expanded, &tokens, &let state); }
+    EmitState verification = EmitState(0, 0, 0, 0, 0, "", "", "void", 0, 0, "", 0, state.hpls_source, 1);
+    compile_program(expanded, &tokens, &let verification);
+    if (verification.errors > 0) {
+        let state.errors = verification.errors;
+        return "";
+    }
+    return compile_program(expanded, &tokens, &let state);
+}
+
+// ====== dir_of_path ====== //
+function dir_of_path(string path): string {
+    int i = str_len(path) - 1;
+    while (i >= 0) {
+        int b = i32(str_byte_at(path, i));
+        if (b == 47 || b == 92) {
+            return str_slice(path, 0, i + 1);
+        }
+        let i = i - 1;
+    }
+    return "";
+}
+
+// ====== strip_leading_uses ====== //
+function strip_leading_uses(string source): string {
+    int n = str_len(source);
+    int pos = 0;
+    while (pos < n) {
+        while (pos < n && (i32(str_byte_at(source, pos)) == 32 || i32(str_byte_at(source, pos)) == 9 || i32(str_byte_at(source, pos)) == 10 || i32(str_byte_at(source, pos)) == 13)) {
+            pos++;
+        }
+        if (pos + 5 <= n && str_slice(source, pos, pos + 5) == "#use ") {
+            while (pos < n && i32(str_byte_at(source, pos)) != 10) {
+                pos++;
+            }
+            if (pos < n) {
+                pos++;
+            }
+        } else {
+            break;
+        }
+    }
+    if (pos == 0) {
+        return source;
+    }
+    return str_slice(source, pos, n);
+}
+
+// ====== skip_ws_and_comments ====== //
+function skip_ws_and_comments(string source, int pos): int {
+    int n = str_len(source);
+    while (pos < n) {
+        int b = i32(str_byte_at(source, pos));
+        if (b == 32 || b == 9 || b == 10 || b == 13) {
+            pos++;
+        } else if (b == 47 && pos + 1 < n && i32(str_byte_at(source, pos + 1)) == 47) {
+            while (pos < n && i32(str_byte_at(source, pos)) != 10) {
+                pos++;
+            }
+        } else {
+            break;
+        }
+    }
+    return pos;
+}
+
+// ====== collect_hpls_uses ====== //
+function collect_hpls_uses(string input_path, string source): string {
+    string dir = dir_of_path(input_path);
+    int n = str_len(source);
+    int pos = skip_ws_and_comments(source, 0);
+    string hpls = "";
+    while (pos + 6 < n && str_slice(source, pos, pos + 5) == "#use ") {
+        int q1 = pos + 5;
+        while (q1 < n && i32(str_byte_at(source, q1)) != 34) {
+            q1++;
+        }
+        int q2 = q1 + 1;
+        while (q2 < n && i32(str_byte_at(source, q2)) != 34) {
+            q2++;
+        }
+        if (q2 >= n) {
+            break;
+        }
+        string rel = str_slice(source, q1 + 1, q2);
+        string dep_path = str_concat(dir, rel);
+        if (ends_with_hpls(rel) && file_exists(dep_path)) {
+            let hpls = str_concat(hpls, str_concat(file_read(dep_path), "\n"));
+        }
+        let pos = q2 + 1;
+        while (pos < n && i32(str_byte_at(source, pos)) != 10) {
+            pos++;
+        }
+        if (pos < n) {
+            pos++;
+        }
+        let pos = skip_ws_and_comments(source, pos);
+    }
+    return hpls;
+}
+
+// ====== expand_uses ====== //
+function expand_uses(string input_path, string source): string {
+    string dir = dir_of_path(input_path);
+    int n = str_len(source);
+    int pos = skip_ws_and_comments(source, 0);
+    string prefix = "";
+    while (pos + 6 < n && str_slice(source, pos, pos + 5) == "#use ") {
+        int q1 = pos + 5;
+        while (q1 < n && i32(str_byte_at(source, q1)) != 34) {
+            q1++;
+        }
+        int q2 = q1 + 1;
+        while (q2 < n && i32(str_byte_at(source, q2)) != 34) {
+            q2++;
+        }
+        if (q2 >= n) {
+            break;
+        }
+        string rel = str_slice(source, q1 + 1, q2);
+        string dep_path = str_concat(dir, rel);
+        if (!ends_with_hpls(rel) && file_exists(dep_path)) {
+            string dep_src = strip_leading_uses(file_read(dep_path));
+            let prefix = str_concat(prefix, str_concat(dep_src, "\n"));
+        }
+        let pos = q2 + 1;
+        while (pos < n && i32(str_byte_at(source, pos)) != 10) {
+            pos++;
+        }
+        if (pos < n) {
+            pos++;
+        }
+        let pos = skip_ws_and_comments(source, pos);
+    }
+    if (pos == 0) {
+        return source;
+    }
+    return str_concat(prefix, str_slice(source, pos, n));
+}
+
+// ====== main ====== //
+int main() {
+    if (arg_count() < 3) {
+        print("Uso: hplc_self [lex|check|build] <input.hpl> [output.exe]\n");
+        return 1;
+    }
+    string first_arg = arg_get(1);
+    if (first_arg == "lex") {
+        string lex_path = arg_get(2);
+        if (!file_exists(lex_path)) {
+            print("Errore: file non trovato: %s\n", lex_path);
+            return 1;
+        }
+        string lex_src = file_read(lex_path);
+        list<Token> lex_tokens = tokenize(lex_src);
+        int lex_errs = 0;
+        int ti = 0;
+        int tlen = list_len(&lex_tokens);
+        while (ti < tlen) {
+            Token tk = lex_tokens[ti];
+            if (tk.kind == TokenKind.Error) {
+                lex_errs++;
+            }
+            ti++;
+        }
+        print("TOKENS:%d ERR:%d\n", tlen, lex_errs);
+        if (lex_errs > 0) {
+            return 1;
+        }
+        return 0;
+    }
+    if (first_arg == "check") {
+        string chk_path = arg_get(2);
+        if (!file_exists(chk_path)) {
+            print("Errore: file non trovato: %s\n", chk_path);
+            return 1;
+        }
+        string chk_raw = file_read(chk_path);
+        string chk_hpls = collect_hpls_uses(chk_path, chk_raw);
+        string chk_src = expand_uses(chk_path, chk_raw);
+        EmitState chk_st = EmitState(0, 0, 0, 0, 0, "", "", "void", 0, 0, "", 0, chk_hpls, 1);
+        compile_checked_program(chk_src, &let chk_st);
+        if (chk_st.errors > 0) {
+            print("Compilazione fallita: %d errori\n", chk_st.errors);
+            return 1;
+        }
+        print("CHECK OK\n");
+        return 0;
+    }
+    bool emit_only = false;
+    bool show_stats = false;
+    int arg_i = 1;
+    if (first_arg == "build") {
+        arg_i++;
+        if (arg_count() < 4) {
+            print("Uso: hplc_self build <input.hpl> <output.exe>\n");
+            return 1;
+        }
+    }
+    if (arg_get(arg_i) == "--stats" && arg_count() >= arg_i + 3) {
+        let show_stats = true;
+        arg_i++;
+    }
+    if (arg_get(arg_i) == "--emit-llvm" && arg_count() >= arg_i + 3) {
+        let emit_only = true;
+        arg_i++;
+    }
+    string input_path = arg_get(arg_i);
+    string output_path = arg_get(arg_i + 1);
+    if (!file_exists(input_path)) {
+        print("Errore: file non trovato: %s\n", input_path);
+        return 1;
+    }
+    string raw_source = file_read(input_path);
+    string hpls_source = collect_hpls_uses(input_path, raw_source);
+    string source = expand_uses(input_path, raw_source);
+    EmitState st = EmitState(0, 0, 0, 0, 0, "", "", "void", 0, 0, "", 0, hpls_source, 0);
+    string llvm_ir = compile_checked_program(source, &let st);
+    if (st.errors > 0) {
+        print("Compilazione fallita: %d errori\n", st.errors);
+        return 1;
+    }
+    if (show_stats) {
+        print("OPT folded=%d dead_branches=%d\n", st.folded, st.elided_branches);
+    }
+    if (emit_only) {
+        if (!file_write(output_path, llvm_ir)) {
+            return 1;
+        }
+        return 0;
+    }
+    string ll_path = str_concat(output_path, ".ll");
+    if (!file_write(ll_path, llvm_ir)) {
+        print("Errore scrittura IR: %s\n", ll_path);
+        return 1;
+    }
+    string clang = "clang";
+    if (file_exists("C:\\msys64\\ucrt64\\bin\\clang.exe")) {
+        let clang = "C:\\msys64\\ucrt64\\bin\\clang.exe";
+    }
+    string cmd = str_concat(clang, " -O2 -Wno-override-module \"");
+    let cmd = str_concat(cmd, ll_path);
+    let cmd = str_concat(cmd, "\" \"self_host/runtime/runtime_min.c\"");
+    if (st.has_ui == 1) {
+        let cmd = str_concat(cmd, " \"self_host/runtime/ui_runtime.c\" \"self_host/runtime/hpl_ttf.c\" -lgdi32 -luser32 -ldwmapi");
+    }
+    let cmd = str_concat(cmd, " -o \"");
+    let cmd = str_concat(cmd, output_path);
+    let cmd = str_concat(cmd, "\"");
+    int rc = sys_exec(cmd);
+    if (rc != 0) {
+        print("Errore clang: codice %d\n", rc);
+        return 1;
+    }
+    return 0;
+}

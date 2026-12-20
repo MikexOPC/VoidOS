@@ -1,0 +1,5 @@
+#use "calcoli.hpl";
+
+int main() {
+    print("Risultato: %d\n", doppio(21));
+}

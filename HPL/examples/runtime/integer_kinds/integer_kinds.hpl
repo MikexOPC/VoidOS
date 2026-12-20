@@ -1,0 +1,12 @@
+int main() {
+    int byte: u8 = 255;
+    int small: i16 = -32768;
+    int normal = 2147483647;
+    int unsigned_normal: u32 = 4294967295;
+    int wide: i64 = -9223372036854775808;
+    int widest: u64 = 18446744073709551615;
+    print("%d %d %d %d %d %d\n", byte, small, normal, unsigned_normal, wide, widest);
+    int remaining: u64 = widest - u64(byte);
+    print("%d\n", remaining);
+    return 0;
+}

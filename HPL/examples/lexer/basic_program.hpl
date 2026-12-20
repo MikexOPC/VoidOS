@@ -1,0 +1,5 @@
+int main() {
+    int numero = 100;
+    let numero = numero + 1;
+    return 0;
+}

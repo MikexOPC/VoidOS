@@ -1,0 +1,92 @@
+token_stream = { whitespace | line_comment | block_comment | token } ;
+token = identifier | float_literal | integer_literal | char_literal | raw_string | symbol ;
+identifier = identifier_start, { identifier_part } ;
+identifier_start = ascii_letter | "_" ;
+identifier_part = identifier_start | decimal_digit ;
+integer_literal = decimal_digit, { decimal_digit } ;
+float_literal = decimal_digit, { decimal_digit }, ".", decimal_digit, { decimal_digit } ;
+char_literal = "'", ( char_character | escaped_character ), "'" ;
+char_character = ? UTF-8 scalar except apostrophe, backslash, CR, LF, NUL ? ;
+raw_string = '"', { string_character | escaped_character }, '"' ;
+escaped_character = "\", non_newline_character ;
+string_character = ? UTF-8 character except quote, backslash, CR, LF, NUL ? ;
+non_newline_character = ? UTF-8 character except CR, LF, NUL ? ;
+whitespace = " " | "\t" | "\r" | "\n" ;
+line_comment = "//", { ? character except CR and LF ? } ;
+block_comment = "/*", { ? character sequence not containing */ ? }, "*/" ;
+ascii_letter = "A".."Z" | "a".."z" ;
+decimal_digit = "0".."9" ;
+symbol = "++" | "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<<" | ">>" | "->"
+       | "+" | "-" | "*" | "/" | "%" | "=" | "<" | ">" | "&" | "|" | "^" | "!" | "~"
+       | "(" | ")" | "{" | "}" | "[" | "]" | ";" | ":" | "," | "#" | "." ;
+
+program = { use_directive }, { main_declaration | [ "public" ], ( function_declaration
+                            | struct_declaration | enum_declaration ) | "public", component_declaration | variable_declaration, ";" } ;
+use_directive = "#", "use", raw_string, ";" ;
+main_declaration = "int", "main", "(", ")", block ;
+struct_declaration = "struct", identifier, "{", field, { field }, "}" ;
+enum_declaration = "enum", identifier, "{", identifier, { ",", identifier }, [ "," ], "}" ;
+field = binding, ";" ;
+function_declaration = "function", ( "void", identifier, parameters
+                     | identifier, parameters, ":", return_type ), block ;
+return_type = type_name, [ "[", integer_literal, "]" ] ;
+parameters = "(", [ parameter, { ",", parameter } ], ")" ;
+parameter = [ reference_marker ], binding ;
+reference_marker = "&", "let" | "&" ;
+binding = "int", identifier, [ array_size ], [ ":", type_name ]
+        | other_declaration_type, identifier, [ array_size ]
+        | user_type, identifier, [ array_size ] ;
+array_size = "[", integer_literal, "]" ;
+user_type = ? identifier that is not a reserved keyword, followed by an identifier ? ;
+other_declaration_type = "bool" | "string" | "char" | "float" | "double" | "buffer" ;
+type_name = ? identifier that is not a reserved keyword, or int or bool or string ? ;
+variable_declaration = [ "const" ], binding, "=", expression ;
+block = "{", { statement }, "}" ;
+statement = variable_declaration, ";" | assignment, ";" | increment, ";"
+          | call_statement, ";" | "return", [ expression ], ";"
+          | "break", ";" | "continue", ";" | block
+          | if_statement | while_statement | for_statement | when_statement | window_statement ;
+when_statement = "when", "(", expression, ")", "{", when_arm, { when_arm }, "}" ;
+when_arm = when_pattern, "->", block ;
+when_pattern = "_" | identifier, ".", identifier | [ "-" ], integer_literal ;
+assignment = "let", access_path, "=", expression ;
+increment = identifier, "++" ;
+if_statement = "if", "(", expression, ")", block,
+               [ "else", ( if_statement | block ) ] ;
+while_statement = "while", "(", expression, ")", block ;
+for_statement = "for", "(", ( variable_declaration | assignment ), ";",
+                expression, ";", ( assignment | increment ), ")", block ;
+expression = logical_or ;
+logical_or = logical_and, { "||", logical_and } ;
+logical_and = equality, { "&&", equality } ;
+equality = comparison, { ( "==" | "!=" ), comparison } ;
+comparison = bitwise_or, { ( "<" | ">" | "<=" | ">=" ), bitwise_or } ;
+bitwise_or = bitwise_xor, { "|", bitwise_xor } ;
+bitwise_xor = bitwise_and, { "^", bitwise_and } ;
+bitwise_and = shift, { "&", shift } ;
+shift = addition, { ( "<<" | ">>" ), addition } ;
+addition = multiplication, { ( "+" | "-" ), multiplication } ;
+multiplication = unary, { ( "*" | "/" | "%" ), unary } ;
+unary = ( "-" | "!" | "~" ), unary | primary ;
+primary = float_literal | integer_literal | char_literal | "true" | "false" | raw_string | array_literal
+        | access_path | call | "(", expression, ")" ;
+array_literal = "[", expression, ( ";", integer_literal | { ",", expression } ), "]" ;
+call = ( identifier | "int" | "bool" | "float" | "double" ), "(", [ argument, { ",", argument } ], ")" ;
+argument = expression | mutable_access | shared_access ;
+mutable_access = "&", "let", field_access ;
+shared_access = "&", field_access ;
+field_access = identifier, { ".", identifier } ;
+access_path = identifier, { ".", identifier | "[", expression, "]" } ;
+call_statement = call | "(", call_statement, ")" ;
+component_declaration = "component", identifier, "{", { ui_member }, "}" ;
+window_statement = "window", "(", raw_string, ",", expression, ",", expression,
+                   [ "->", expression, ",", expression ], ")", "{", { ui_element }, "}" ;
+ui_element = ( "Container" | "Rectangle" | "Button" | "Text" | "Image" ),
+             [ identifier ], "{", { ui_member }, "}"
+           | identifier, identifier, "{", { ui_member }, "}" ;
+ui_member = ui_element | ui_property | "OnClick", "{", { statement | ui_animation_start }, "}" ;
+ui_property = identifier, ":", ui_value, ";" ;
+ui_value = expression, [ ",", expression ] | integer_literal, "px" | "#", hex_digit, { hex_digit } ;
+hex_digit = decimal_digit | "a".."f" | "A".."F" ;
+ui_animation_start = "animation", ( ":", identifier, "(", ")", ";"
+                   | "{", { identifier, "(", ")", ";" }, "}" ) ;

@@ -1,0 +1,11 @@
+function identita(string testo): string {
+    return testo;
+}
+
+int main() {
+    string originale = "ciao";
+    string copia = originale;
+    string restituita = identita(originale);
+    let copia = "altro";
+    print("%s %s %s\n", originale, copia, restituita);
+}

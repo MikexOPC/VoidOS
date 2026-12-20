@@ -1,0 +1,4 @@
+lines,repetitions,tokenize_microseconds
+100,5,26904
+1000,5,202840
+10000,5,2022839

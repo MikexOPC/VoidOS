@@ -1,0 +1,4 @@
+source_bytes,input_bytes,line_count,repetitions,run_microseconds
+193,400,100,10,1140
+194,4000,1000,10,11864
+195,40000,10000,10,116630

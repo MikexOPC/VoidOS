@@ -1,0 +1,7 @@
+function pronto(): bool {
+    return 1;
+}
+int main() {
+    int numero = true;
+    int piccolo = 3000000000;
+}

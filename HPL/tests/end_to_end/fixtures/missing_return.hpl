@@ -1,0 +1,6 @@
+function numero(bool pronto): int {
+    if (pronto) {
+        return 1;
+    }
+}
+int main() {}

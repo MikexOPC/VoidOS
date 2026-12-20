@@ -1,0 +1,8 @@
+function somma(int primo, int secondo): int {
+    return primo + secondo;
+}
+
+int main() {
+    int risultato = somma(20, 22);
+    print("Risultato: %d\n", risultato);
+}

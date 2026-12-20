@@ -1,0 +1,3 @@
+case,repetitions,ir_microseconds,native_compile_microseconds,native_run_microseconds
+fib_20,5,106898,1044598,158879
+array_1024_x50,5,235364,631960,155138

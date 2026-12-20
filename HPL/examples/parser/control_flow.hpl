@@ -1,0 +1,29 @@
+function somma(int primo: i64, int secondo: i64): i64 {
+    return primo + secondo;
+}
+
+function void saluta() {
+    print("Ciao\n");
+    return;
+}
+
+int main() {
+    
+    const int limite = 10;
+    int numero = 0;
+
+    while (numero < limite) {
+        let numero = numero + 1;
+    }
+    for (int indice = 0; indice < limite; indice++) {
+        if (indice == 3) {
+            continue;
+        } else if (indice == 8) {
+            break;
+        } else {
+            print("%d\n", indice);
+        }
+    }
+    saluta();
+    return 0;
+}

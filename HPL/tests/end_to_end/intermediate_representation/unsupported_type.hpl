@@ -1,0 +1,3 @@
+int main() {
+    int numero: i128 = 1;
+}

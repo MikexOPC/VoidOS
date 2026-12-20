@@ -1,0 +1,14 @@
+function somma(int primo: i64, int secondo: i64): i64 {
+    return primo + secondo;
+}
+
+int main() {
+    for (int indice = 0; indice < 10; indice++) {
+        if (indice == 3) {
+            continue;
+        }
+        if (indice == 8) {
+            break;
+        }
+    }
+}

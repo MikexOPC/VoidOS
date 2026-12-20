@@ -1,0 +1,4 @@
+source_bytes,iterations,total_microseconds,statements_per_iteration
+1815,50,3804,101
+18015,50,47767,1001
+180015,50,438588,10001

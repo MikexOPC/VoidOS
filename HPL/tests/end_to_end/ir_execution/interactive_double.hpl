@@ -1,0 +1,10 @@
+function doppio(int numero): int {
+    return numero * 2;
+}
+
+int main() {
+    int numero = 0;
+    print("Numero? ");
+    getline(&let numero);
+    print("Doppio: %d\n", doppio(numero));
+}

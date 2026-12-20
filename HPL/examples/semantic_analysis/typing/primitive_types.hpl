@@ -1,0 +1,15 @@
+function numero(int valore: i64): i64 {
+    return valore + 1;
+}
+function pronto(bool stato): bool {
+    return stato == true;
+}
+int main() {
+    int grande: i64 = numero(40000);
+    int minimo = -32768;
+    bool stato = pronto(true);
+    if (stato && grande > 0) {
+        print("%d\n", minimo);
+    }
+    return 0;
+}

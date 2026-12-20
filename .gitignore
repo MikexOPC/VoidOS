@@ -44,3 +44,18 @@ __pycache__/
 SKILL.md
 REVIEW_INSTRUCTION.md
 test.txt
+!/SKILL.md
+!/REVIEW_INSTRUCTION.md
+!/test.txt
+AGENTS.md
+CLAUDE.md
+REVIEW_INSTRUCTION.md
+SKILL.md
+test.txt
+
+# HPL build artifacts
+HPL/target/
+HPL/build/
+HPL/output/
+HPL/extension/dist/
+HPL/*.exe

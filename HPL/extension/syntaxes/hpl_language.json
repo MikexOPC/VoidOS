@@ -1,0 +1,122 @@
+{
+  "name": "HPL",
+  "scopeName": "source.hpl",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#directives" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#hex_colors" },
+    { "include": "#component_declarations" },
+    { "include": "#component_instances" },
+    { "include": "#ui_components" },
+    { "include": "#ui_properties" },
+    { "include": "#function_declarations" },
+    { "include": "#struct_declarations" },
+    { "include": "#types" },
+    { "include": "#keywords" },
+    { "include": "#booleans" },
+    { "include": "#numbers" },
+    { "include": "#builtin_calls" },
+    { "include": "#function_calls" },
+    { "include": "#operators" },
+    { "include": "#punctuation" },
+    { "include": "#identifiers" }
+  ],
+  "repository": {
+    "comments": { "patterns": [
+      { "name": "comment.line.double-slash.hpl", "begin": "//", "end": "$" },
+      { "name": "comment.block.hpl", "begin": "/\\*", "end": "\\*/" }
+    ] },
+    "directives": {
+      "match": "(#use)\\b",
+      "captures": { "1": { "name": "keyword.control.directive.hpl" } }
+    },
+    "strings": {
+      "name": "string.quoted.double.hpl",
+      "begin": "\"",
+      "end": "\"|$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.hpl" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.hpl" } },
+      "patterns": [
+        { "name": "constant.character.escape.hpl", "match": "\\\\(?:n|\"|\\\\)" },
+        { "name": "invalid.illegal.escape.hpl", "match": "\\\\." },
+        { "name": "constant.other.placeholder.hpl", "match": "%(?:d|f|c|s|%)" }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.hpl",
+      "match": "'(?:\\\\(?:n|'|\\\\|0)|[^'\\\\\\r\\n])'"
+    },
+    "hex_colors": {
+      "name": "constant.other.color.rgb-value.hpl",
+      "match": "#[0-9A-Fa-f]{6}\\b"
+    },
+    "ui_components": {
+      "match": "\\b(window|Container|Rectangle|Button|Text|Image|OnClick|animation)\\b",
+      "captures": { "1": { "name": "support.class.ui.hpl" } }
+    },
+    "component_declarations": {
+      "match": "\\b(component)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\{)",
+      "captures": { "1": { "name": "storage.type.component.hpl" }, "2": { "name": "entity.name.type.component.hpl" } }
+    },
+    "component_instances": {
+      "match": "\\b([A-Z][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\{)",
+      "captures": { "1": { "name": "support.class.ui.hpl" }, "2": { "name": "entity.other.attribute-name.id.hpl" } }
+    },
+    "ui_properties": {
+      "match": "\\b(width|height|background|border|border_color|border_radius|shadow|padding|gap|direction|color|text|text_color|text_font|text_size|text_weight|text_align|text_width|image_path|image_width|image_height|image_align|image_radius)(?=\\s*:)",
+      "captures": { "1": { "name": "support.type.property-name.hpl" } }
+    },
+    "function_declarations": {
+      "match": "\\b(function)(\\s+)(?:(void)(\\s+))?([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+      "captures": {
+        "1": { "name": "storage.type.function.hpl" },
+        "3": { "name": "storage.type.hpl" },
+        "5": { "name": "entity.name.function.hpl" }
+      }
+    },
+    "struct_declarations": {
+      "match": "\\b(struct)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.struct.hpl" },
+        "3": { "name": "entity.name.type.struct.hpl" }
+      }
+    },
+    "types": {
+      "name": "storage.type.hpl",
+      "match": "\\b(?:int|i8|u8|i16|u16|i32|u32|i64|u64|bool|string|void|char|float|double|buffer|list)\\b"
+    },
+    "keywords": {
+      "name": "keyword.control.hpl",
+      "match": "\\b(?:if|else|while|for|when|break|continue|return|function|public|struct|enum)\\b"
+    },
+    "booleans": { "name": "constant.language.boolean.hpl", "match": "\\b(?:true|false)\\b" },
+    "numbers": { "patterns": [
+      { "match": "\\b([0-9]+)(px|ms)\\b", "captures": { "1": { "name": "constant.numeric.integer.hpl" }, "2": { "name": "keyword.other.unit.hpl" } } },
+      { "name": "constant.numeric.hex.hpl", "match": "\\b0[xX][0-9A-Fa-f]+\\b" },
+      { "name": "constant.numeric.binary.hpl", "match": "\\b0[bB][01]+\\b" },
+      { "name": "constant.numeric.float.hpl", "match": "\\b[0-9]+\\.[0-9]+\\b" },
+      { "name": "constant.numeric.integer.hpl", "match": "\\b[0-9]+\\b" }
+    ] },
+    "builtin_calls": {
+      "name": "support.function.hpl",
+      "match": "\\b(?:print|getline|parse_int|parse_i8|parse_u8|parse_i16|parse_u16|parse_i32|parse_u32|parse_i64|parse_u64|buffer_new|buffer_len|buffer_get|buffer_set|buffer_copy|list_new|list_push|list_pop|list_len|str_len|str_byte_at|str_slice|str_concat|int_to_str|arg_count|arg_get|file_exists|file_read|file_write|sys_exec|ui_open|ui_frame|ui_clear|ui_rect|ui_button|ui_text|ui_text_int|ui_shadow|ui_width|ui_height|ui_present|ui_close|ui_anim_init|ui_anim_start|ui_anim_get)(?=\\s*\\()"
+    },
+    "function_calls": {
+      "name": "entity.name.function.hpl",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    },
+    "operators": { "patterns": [
+      { "name": "storage.modifier.hpl", "match": "\\b(?:const|let)\\b" },
+      { "name": "keyword.operator.hpl", "match": "\\+\\+|==|!=|<=|>=|&&|\\|\\||<<|>>|->|[+*/%=<>!~&|^.-]" }
+    ] },
+    "punctuation": { "patterns": [
+      { "name": "punctuation.section.block.hpl", "match": "[{}]" },
+      { "name": "punctuation.section.parens.hpl", "match": "[()]" },
+      { "name": "punctuation.section.brackets.hpl", "match": "[\\[\\]]" },
+      { "name": "punctuation.separator.hpl", "match": "[;:,]" }
+    ] },
+    "identifiers": { "name": "variable.other.readwrite.hpl", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" }
+  }
+}

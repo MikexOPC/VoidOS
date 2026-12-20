@@ -1,0 +1,4 @@
+source_bytes,iterations,total_microseconds,tokens_per_iteration
+1800,50,1364,500
+18000,50,18046,5000
+180000,50,187160,50000

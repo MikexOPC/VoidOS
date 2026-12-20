@@ -1,0 +1,2 @@
+*.hpl linguist-detectable=true linguist-language=Rust
+*.hpls linguist-detectable=true linguist-language=CSS

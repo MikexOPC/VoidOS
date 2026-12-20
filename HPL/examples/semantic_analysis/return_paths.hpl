@@ -1,0 +1,15 @@
+function numero(bool pronto): int {
+    if (pronto) {
+        return 1;
+    } else {
+        return 2;
+    }
+}
+function attesa(): int {
+    while (true) {
+        continue;
+    }
+}
+int main() {
+    return 0;
+}

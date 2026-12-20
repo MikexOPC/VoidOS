@@ -1,0 +1,72 @@
+{
+  "Results": [
+    {
+      "Milliseconds": [
+        116.1142,
+        54.2304,
+        51.8157
+      ],
+      "CompilerSha256": "2B11F61B6DDC659FB30F7ED163B7C259A0259925BC3575ED6BD30DF20D268512",
+      "MedianMilliseconds": 54.2304,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\target\\debug\\hplc.exe",
+      "Instances": 1
+    },
+    {
+      "Milliseconds": [
+        48.1598,
+        44.9748,
+        51.2667
+      ],
+      "CompilerSha256": "1F3BDFA7C78EFB7D186D6B4CA9EDBDBCE7E0EFBE0F4284FF1BE352A2A371B153",
+      "MedianMilliseconds": 48.1598,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\build\\hplc_self.exe",
+      "Instances": 1
+    },
+    {
+      "Milliseconds": [
+        67.8774,
+        65.4627,
+        66.2119
+      ],
+      "CompilerSha256": "2B11F61B6DDC659FB30F7ED163B7C259A0259925BC3575ED6BD30DF20D268512",
+      "MedianMilliseconds": 66.2119,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\target\\debug\\hplc.exe",
+      "Instances": 5
+    },
+    {
+      "Milliseconds": [
+        69.1838,
+        62.7524,
+        55.5339
+      ],
+      "CompilerSha256": "1F3BDFA7C78EFB7D186D6B4CA9EDBDBCE7E0EFBE0F4284FF1BE352A2A371B153",
+      "MedianMilliseconds": 62.7524,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\build\\hplc_self.exe",
+      "Instances": 5
+    },
+    {
+      "Milliseconds": [
+        86.1074,
+        79.4444,
+        83.9558
+      ],
+      "CompilerSha256": "2B11F61B6DDC659FB30F7ED163B7C259A0259925BC3575ED6BD30DF20D268512",
+      "MedianMilliseconds": 83.9558,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\target\\debug\\hplc.exe",
+      "Instances": 20
+    },
+    {
+      "Milliseconds": [
+        55.8752,
+        50.5447,
+        49.4623
+      ],
+      "CompilerSha256": "1F3BDFA7C78EFB7D186D6B4CA9EDBDBCE7E0EFBE0F4284FF1BE352A2A371B153",
+      "MedianMilliseconds": 50.5447,
+      "Compiler": "C:\\Users\\Mike\\Desktop\\language\\build\\hplc_self.exe",
+      "Instances": 20
+    }
+  ],
+  "DateUtc": "2026-12-19T23:25:27.9417137Z",
+  "Scope": "Check inclusivo di avvio processo, tre ripetizioni, prima baseline UI"
+}

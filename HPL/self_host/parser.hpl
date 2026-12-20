@@ -1,0 +1,695 @@
+#use "compiler/lexer_lib.hpl";
+
+enum ExprKind {
+    Literal,
+    Name,
+    Unary,
+    Binary,
+    Call,
+    Field,
+    Index,
+    Borrow,
+    ArrayLit,
+}
+
+struct ExprNode {
+    ExprKind kind;
+    int tok;
+    int a;
+    int b;
+}
+
+enum StmtKind {
+    Block,
+    VarDecl,
+    Assign,
+    Increment,
+    If,
+    While,
+    For,
+    When,
+    Return,
+    Break,
+    Continue,
+    ExprCall,
+}
+
+struct StmtNode {
+    StmtKind kind;
+    int tok;
+    int a;
+    int b;
+}
+
+enum DeclKind {
+    Use,
+    EnumDecl,
+    StructDecl,
+    FuncDecl,
+    MainDecl,
+    GlobalVar,
+}
+
+struct DeclNode {
+    DeclKind kind;
+    int tok;
+    int body;
+}
+
+struct ParserState {
+    int pos;
+    int errors;
+    int functions;
+    int structs;
+    int enums;
+    int uses;
+    int globals;
+}
+
+// ====== tok_text ====== //
+function tok_text(string source, &list<Token> tokens, int idx): string {
+    if (idx < 0 || idx >= list_len(&tokens)) {
+        return "";
+    }
+    Token t = tokens[idx];
+    return str_slice(source, t.start, t.end);
+}
+
+// ====== cur_text ====== //
+function cur_text(string source, &list<Token> tokens, &ParserState st): string {
+    return tok_text(source, &tokens, st.pos);
+}
+
+// ====== peek_text ====== //
+function peek_text(string source, &list<Token> tokens, &ParserState st, int offset): string {
+    return tok_text(source, &tokens, st.pos + offset);
+}
+
+// ====== cur_is_ident ====== //
+function cur_is_ident(&list<Token> tokens, int idx): bool {
+    if (idx < 0 || idx >= list_len(&tokens)) {
+        return false;
+    }
+    Token t = tokens[idx];
+    when (t.kind) {
+        TokenKind.Identifier -> { return true; }
+        _ -> { return false; }
+    }
+}
+
+// ====== report_parse_error ====== //
+function void report_parse_error(string source, &list<Token> tokens, &let ParserState st, string msg) {
+    let st.errors = st.errors + 1;
+    if (st.pos < list_len(&tokens)) {
+        Token t = tokens[st.pos];
+        print("PARSE_ERR L%d:%d %s (trovato '%s')\n", t.line, t.col, msg, str_slice(source, t.start, t.end));
+    } else {
+        print("PARSE_ERR EOF %s\n", msg);
+    }
+}
+
+// ====== consume_text ====== //
+function consume_text(string source, &list<Token> tokens, &let ParserState st, string expected): bool {
+    if (cur_text(source, &tokens, &st) == expected) {
+        let st.pos = st.pos + 1;
+        return true;
+    }
+    return false;
+}
+
+// ====== expect_text ====== //
+function void expect_text(string source, &list<Token> tokens, &let ParserState st, string expected) {
+    if (!consume_text(source, &tokens, &let st, expected)) {
+        report_parse_error(source, &tokens, &let st, str_concat("atteso ", expected));
+    }
+}
+
+// ====== is_builtin_type ====== //
+function is_builtin_type(string text): bool {
+    if (text == "int" || text == "bool" || text == "string" || text == "char") { return true; }
+    if (text == "float" || text == "double" || text == "buffer") { return true; }
+    return false;
+}
+
+// ====== is_list_type_start ====== //
+function is_list_type_start(string source, &list<Token> tokens, &ParserState st): bool {
+    return cur_text(source, &tokens, &st) == "list" && peek_text(source, &tokens, &st, 1) == "<";
+}
+
+// ====== is_var_start ====== //
+function is_var_start(string source, &list<Token> tokens, &ParserState st): bool {
+    string cur = cur_text(source, &tokens, &st);
+    if (cur == "const") { return true; }
+    if (is_list_type_start(source, &tokens, &st)) { return true; }
+    if (is_builtin_type(cur) && peek_text(source, &tokens, &st, 1) != "(") { return true; }
+    if (cur_is_ident(&tokens, st.pos) && cur_is_ident(&tokens, st.pos + 1)) { return true; }
+    return false;
+}
+
+// ====== parse_type_name ====== //
+function void parse_type_name(string source, &list<Token> tokens, &let ParserState st, int depth) {
+    if (depth > 8) {
+        report_parse_error(source, &tokens, &let st, "tipo troppo annidato");
+        return;
+    }
+    if (is_list_type_start(source, &tokens, &st)) {
+        let st.pos = st.pos + 2;
+        parse_type_name(source, &tokens, &let st, depth + 1);
+        expect_text(source, &tokens, &let st, ">");
+    } else if (st.pos < list_len(&tokens)) {
+        let st.pos = st.pos + 1;
+    } else {
+        report_parse_error(source, &tokens, &let st, "atteso nome tipo");
+        return;
+    }
+    while (consume_text(source, &tokens, &let st, "[")) {
+        if (st.pos < list_len(&tokens)) {
+            let st.pos = st.pos + 1;
+        }
+        expect_text(source, &tokens, &let st, "]");
+    }
+}
+
+// ====== parse_binding ====== //
+function void parse_binding(string source, &list<Token> tokens, &let ParserState st) {
+    string base = cur_text(source, &tokens, &st);
+    if (is_list_type_start(source, &tokens, &st)) {
+        parse_type_name(source, &tokens, &let st, 0);
+    } else {
+        let st.pos = st.pos + 1;
+    }
+    if (!cur_is_ident(&tokens, st.pos)) {
+        report_parse_error(source, &tokens, &let st, "atteso identificatore");
+    } else {
+        let st.pos = st.pos + 1;
+    }
+    while (consume_text(source, &tokens, &let st, "[")) {
+        if (st.pos < list_len(&tokens)) {
+            let st.pos = st.pos + 1;
+        }
+        expect_text(source, &tokens, &let st, "]");
+    }
+    if (base == "int" && consume_text(source, &tokens, &let st, ":")) {
+        parse_type_name(source, &tokens, &let st, 0);
+    }
+}
+
+// ====== add_expr ====== //
+function add_expr(&let list<ExprNode> exprs, ExprKind k, int tok, int a, int b): int {
+    int id = list_len(&exprs);
+    list_push(&let exprs, ExprNode(k, tok, a, b));
+    return id;
+}
+
+// ====== add_stmt ====== //
+function add_stmt(&let list<StmtNode> stmts, StmtKind k, int tok, int a, int b): int {
+    int id = list_len(&stmts);
+    list_push(&let stmts, StmtNode(k, tok, a, b));
+    return id;
+}
+
+// ====== parse_primary ====== //
+function parse_primary(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, int depth): int {
+    if (depth > 64) {
+        report_parse_error(source, &tokens, &let st, "espressione troppo profonda");
+        return -1;
+    }
+    if (st.pos >= list_len(&tokens)) {
+        report_parse_error(source, &tokens, &let st, "attesa espressione");
+        return -1;
+    }
+    int tok = st.pos;
+    string cur = cur_text(source, &tokens, &st);
+
+    if (consume_text(source, &tokens, &let st, "(")) {
+        int inner = parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+        expect_text(source, &tokens, &let st, ")");
+        return inner;
+    }
+
+    if (consume_text(source, &tokens, &let st, "[")) {
+        int first = parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+        int count = 1;
+        if (consume_text(source, &tokens, &let st, ";")) {
+            let count = parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+        } else {
+            while (consume_text(source, &tokens, &let st, ",")) {
+                parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+                count++;
+            }
+        }
+        expect_text(source, &tokens, &let st, "]");
+        return add_expr(&let exprs, ExprKind.ArrayLit, tok, first, count);
+    }
+
+    Token t = tokens[tok];
+    when (t.kind) {
+        TokenKind.Integer -> {
+            let st.pos = st.pos + 1;
+            return add_expr(&let exprs, ExprKind.Literal, tok, -1, -1);
+        }
+        TokenKind.Float -> {
+            let st.pos = st.pos + 1;
+            return add_expr(&let exprs, ExprKind.Literal, tok, -1, -1);
+        }
+        TokenKind.Char -> {
+            let st.pos = st.pos + 1;
+            return add_expr(&let exprs, ExprKind.Literal, tok, -1, -1);
+        }
+        TokenKind.RawString -> {
+            let st.pos = st.pos + 1;
+            return add_expr(&let exprs, ExprKind.Literal, tok, -1, -1);
+        }
+        TokenKind.Identifier -> {
+            let st.pos = st.pos + 1;
+            return add_expr(&let exprs, ExprKind.Name, tok, -1, -1);
+        }
+        TokenKind.Keyword -> {
+            if (cur == "true" || cur == "false") {
+                let st.pos = st.pos + 1;
+                return add_expr(&let exprs, ExprKind.Literal, tok, -1, -1);
+            }
+            if (cur == "int" || cur == "bool") {
+                let st.pos = st.pos + 1;
+                return add_expr(&let exprs, ExprKind.Name, tok, -1, -1);
+            }
+            report_parse_error(source, &tokens, &let st, "keyword inattesa in espressione");
+            let st.pos = st.pos + 1;
+            return -1;
+        }
+        _ -> {
+            report_parse_error(source, &tokens, &let st, "token inatteso in espressione");
+            let st.pos = st.pos + 1;
+            return -1;
+        }
+    }
+}
+
+// ====== parse_postfix ====== //
+function parse_postfix(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, int depth): int {
+    int node = parse_primary(source, &tokens, &let st, &let exprs, depth + 1);
+    while (st.pos < list_len(&tokens)) {
+        int tok = st.pos;
+        if (consume_text(source, &tokens, &let st, "(")) {
+            int argc = 0;
+            if (!consume_text(source, &tokens, &let st, ")")) {
+                parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+                argc++;
+                while (consume_text(source, &tokens, &let st, ",")) {
+                    parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+                    argc++;
+                }
+                expect_text(source, &tokens, &let st, ")");
+            }
+            let node = add_expr(&let exprs, ExprKind.Call, tok, node, argc);
+            continue;
+        }
+        if (consume_text(source, &tokens, &let st, ".")) {
+            int field_tok = st.pos;
+            if (!cur_is_ident(&tokens, st.pos)) {
+                report_parse_error(source, &tokens, &let st, "atteso nome campo");
+            } else {
+                let st.pos = st.pos + 1;
+            }
+            let node = add_expr(&let exprs, ExprKind.Field, field_tok, node, -1);
+            continue;
+        }
+        if (consume_text(source, &tokens, &let st, "[")) {
+            int idx_expr = parse_expr(source, &tokens, &let st, &let exprs, depth + 1);
+            expect_text(source, &tokens, &let st, "]");
+            let node = add_expr(&let exprs, ExprKind.Index, tok, node, idx_expr);
+            continue;
+        }
+        break;
+    }
+    return node;
+}
+
+// ====== parse_unary ====== //
+function parse_unary(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, int depth): int {
+    int tok = st.pos;
+    if (consume_text(source, &tokens, &let st, "&")) {
+        int is_mut = 0;
+        if (consume_text(source, &tokens, &let st, "let")) {
+            let is_mut = 1;
+        }
+        int target = parse_postfix(source, &tokens, &let st, &let exprs, depth + 1);
+        return add_expr(&let exprs, ExprKind.Borrow, tok, target, is_mut);
+    }
+    string cur = cur_text(source, &tokens, &st);
+    if (cur == "-" || cur == "!" || cur == "~") {
+        let st.pos = st.pos + 1;
+        int operand = parse_unary(source, &tokens, &let st, &let exprs, depth + 1);
+        return add_expr(&let exprs, ExprKind.Unary, tok, operand, -1);
+    }
+    return parse_postfix(source, &tokens, &let st, &let exprs, depth + 1);
+}
+
+// ====== bin_precedence ====== //
+function bin_precedence(string op): int {
+    if (op == "||") { return 1; }
+    if (op == "&&") { return 2; }
+    if (op == "|") { return 3; }
+    if (op == "^") { return 4; }
+    if (op == "&") { return 5; }
+    if (op == "==" || op == "!=") { return 6; }
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") { return 7; }
+    if (op == "<<" || op == ">>") { return 8; }
+    if (op == "+" || op == "-") { return 9; }
+    if (op == "*" || op == "/" || op == "%") { return 10; }
+    return 0;
+}
+
+// ====== parse_binary ====== //
+function parse_binary(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, int min_prec, int depth): int {
+    int left = parse_unary(source, &tokens, &let st, &let exprs, depth + 1);
+    while (st.pos < list_len(&tokens)) {
+        string op = cur_text(source, &tokens, &st);
+        int prec = bin_precedence(op);
+        if (prec == 0 || prec < min_prec) {
+            break;
+        }
+        int op_tok = st.pos;
+        let st.pos = st.pos + 1;
+        int right = parse_binary(source, &tokens, &let st, &let exprs, prec + 1, depth + 1);
+        let left = add_expr(&let exprs, ExprKind.Binary, op_tok, left, right);
+    }
+    return left;
+}
+
+// ====== parse_expr ====== //
+function parse_expr(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, int depth): int {
+    return parse_binary(source, &tokens, &let st, &let exprs, 1, depth);
+}
+
+// ====== parse_var_stmt ====== //
+function parse_var_stmt(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, &let list<StmtNode> stmts): int {
+    int tok = st.pos;
+    consume_text(source, &tokens, &let st, "const");
+    parse_binding(source, &tokens, &let st);
+    expect_text(source, &tokens, &let st, "=");
+    int init = parse_expr(source, &tokens, &let st, &let exprs, 0);
+    expect_text(source, &tokens, &let st, ";");
+    return add_stmt(&let stmts, StmtKind.VarDecl, tok, init, -1);
+}
+
+// ====== parse_assign_stmt ====== //
+function parse_assign_stmt(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, &let list<StmtNode> stmts, bool expect_semi): int {
+    int tok = st.pos;
+    expect_text(source, &tokens, &let st, "let");
+    if (cur_is_ident(&tokens, st.pos)) {
+        let st.pos = st.pos + 1;
+    } else {
+        report_parse_error(source, &tokens, &let st, "atteso nome destinazione");
+    }
+    while (st.pos < list_len(&tokens)) {
+        if (consume_text(source, &tokens, &let st, ".")) {
+            if (cur_is_ident(&tokens, st.pos)) {
+                let st.pos = st.pos + 1;
+            }
+            continue;
+        }
+        if (consume_text(source, &tokens, &let st, "[")) {
+            parse_expr(source, &tokens, &let st, &let exprs, 0);
+            expect_text(source, &tokens, &let st, "]");
+            continue;
+        }
+        break;
+    }
+    expect_text(source, &tokens, &let st, "=");
+    int val = parse_expr(source, &tokens, &let st, &let exprs, 0);
+    if (expect_semi) {
+        expect_text(source, &tokens, &let st, ";");
+    }
+    return add_stmt(&let stmts, StmtKind.Assign, tok, val, -1);
+}
+
+// ====== parse_block ====== //
+function parse_block(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, &let list<StmtNode> stmts, int depth): int {
+    int tok = st.pos;
+    expect_text(source, &tokens, &let st, "{");
+    int count = 0;
+    while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != "}") {
+        int before = st.pos;
+        parse_stmt(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+        count++;
+        if (st.pos == before) {
+            let st.pos = st.pos + 1;
+        }
+    }
+    expect_text(source, &tokens, &let st, "}");
+    return add_stmt(&let stmts, StmtKind.Block, tok, count, -1);
+}
+
+// ====== parse_stmt ====== //
+function parse_stmt(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, &let list<StmtNode> stmts, int depth): int {
+    if (depth > 64) {
+        report_parse_error(source, &tokens, &let st, "blocchi troppo annidati");
+        return -1;
+    }
+    int tok = st.pos;
+    string cur = cur_text(source, &tokens, &st);
+
+    if (cur == "{") {
+        return parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+    }
+    if (cur == "if") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, "(");
+        int cond = parse_expr(source, &tokens, &let st, &let exprs, 0);
+        expect_text(source, &tokens, &let st, ")");
+        int then_b = parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+        if (consume_text(source, &tokens, &let st, "else")) {
+            if (cur_text(source, &tokens, &st) == "if") {
+                parse_stmt(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+            } else {
+                parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+            }
+        }
+        return add_stmt(&let stmts, StmtKind.If, tok, cond, then_b);
+    }
+    if (cur == "while") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, "(");
+        int cond = parse_expr(source, &tokens, &let st, &let exprs, 0);
+        expect_text(source, &tokens, &let st, ")");
+        int body = parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+        return add_stmt(&let stmts, StmtKind.While, tok, cond, body);
+    }
+    if (cur == "for") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, "(");
+        if (is_var_start(source, &tokens, &st)) {
+            parse_var_stmt(source, &tokens, &let st, &let exprs, &let stmts);
+        } else {
+            parse_assign_stmt(source, &tokens, &let st, &let exprs, &let stmts, true);
+        }
+        int cond = parse_expr(source, &tokens, &let st, &let exprs, 0);
+        expect_text(source, &tokens, &let st, ";");
+        if (cur_text(source, &tokens, &st) == "let") {
+            parse_assign_stmt(source, &tokens, &let st, &let exprs, &let stmts, false);
+        } else {
+            let st.pos = st.pos + 1;
+            expect_text(source, &tokens, &let st, "++");
+        }
+        expect_text(source, &tokens, &let st, ")");
+        int body = parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+        return add_stmt(&let stmts, StmtKind.For, tok, cond, body);
+    }
+    if (cur == "when") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, "(");
+        int target = parse_expr(source, &tokens, &let st, &let exprs, 0);
+        expect_text(source, &tokens, &let st, ")");
+        expect_text(source, &tokens, &let st, "{");
+        int arms = 0;
+        while (st.pos < list_len(&tokens) && cur_text(source, &tokens, &st) != "}") {
+            if (!consume_text(source, &tokens, &let st, "_")) {
+                parse_expr(source, &tokens, &let st, &let exprs, 0);
+            }
+            expect_text(source, &tokens, &let st, "->");
+            parse_block(source, &tokens, &let st, &let exprs, &let stmts, depth + 1);
+            consume_text(source, &tokens, &let st, ",");
+            arms++;
+        }
+        expect_text(source, &tokens, &let st, "}");
+        return add_stmt(&let stmts, StmtKind.When, tok, target, arms);
+    }
+    if (cur == "return") {
+        let st.pos = st.pos + 1;
+        int val = -1;
+        if (cur_text(source, &tokens, &st) != ";") {
+            let val = parse_expr(source, &tokens, &let st, &let exprs, 0);
+        }
+        expect_text(source, &tokens, &let st, ";");
+        return add_stmt(&let stmts, StmtKind.Return, tok, val, -1);
+    }
+    if (cur == "break") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, ";");
+        return add_stmt(&let stmts, StmtKind.Break, tok, -1, -1);
+    }
+    if (cur == "continue") {
+        let st.pos = st.pos + 1;
+        expect_text(source, &tokens, &let st, ";");
+        return add_stmt(&let stmts, StmtKind.Continue, tok, -1, -1);
+    }
+    if (cur == "let") {
+        return parse_assign_stmt(source, &tokens, &let st, &let exprs, &let stmts, true);
+    }
+    if (is_var_start(source, &tokens, &st)) {
+        return parse_var_stmt(source, &tokens, &let st, &let exprs, &let stmts);
+    }
+    if (cur_is_ident(&tokens, st.pos) && peek_text(source, &tokens, &st, 1) == "++") {
+        let st.pos = st.pos + 2;
+        expect_text(source, &tokens, &let st, ";");
+        return add_stmt(&let stmts, StmtKind.Increment, tok, -1, -1);
+    }
+    int call_expr = parse_expr(source, &tokens, &let st, &let exprs, 0);
+    expect_text(source, &tokens, &let st, ";");
+    return add_stmt(&let stmts, StmtKind.ExprCall, tok, call_expr, -1);
+}
+
+// ====== parse_params ====== //
+function void parse_params(string source, &list<Token> tokens, &let ParserState st) {
+    expect_text(source, &tokens, &let st, "(");
+    if (consume_text(source, &tokens, &let st, ")")) {
+        return;
+    }
+    while (st.pos < list_len(&tokens)) {
+        if (consume_text(source, &tokens, &let st, "&")) {
+            consume_text(source, &tokens, &let st, "let");
+        }
+        parse_binding(source, &tokens, &let st);
+        if (!consume_text(source, &tokens, &let st, ",")) {
+            break;
+        }
+    }
+    expect_text(source, &tokens, &let st, ")");
+}
+
+// ====== parse_program ====== //
+function parse_program(string source, &list<Token> tokens, &let ParserState st, &let list<ExprNode> exprs, &let list<StmtNode> stmts): list<DeclNode> {
+    list<DeclNode> decls = list_new();
+    int total = list_len(&tokens);
+    while (st.pos < total) {
+        int tok = st.pos;
+        int before = st.pos;
+        string cur = cur_text(source, &tokens, &st);
+
+        if (cur == "#") {
+            let st.pos = st.pos + 1;
+            expect_text(source, &tokens, &let st, "use");
+            if (st.pos < total) {
+                let st.pos = st.pos + 1;
+            }
+            expect_text(source, &tokens, &let st, ";");
+            let st.uses = st.uses + 1;
+            list_push(&let decls, DeclNode(DeclKind.Use, tok, -1));
+            continue;
+        }
+
+        consume_text(source, &tokens, &let st, "public");
+        let cur = cur_text(source, &tokens, &st);
+
+        if (cur == "enum") {
+            let st.pos = st.pos + 1;
+            if (cur_is_ident(&tokens, st.pos)) { let st.pos = st.pos + 1; }
+            expect_text(source, &tokens, &let st, "{");
+            while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+                let st.pos = st.pos + 1;
+                consume_text(source, &tokens, &let st, ",");
+            }
+            expect_text(source, &tokens, &let st, "}");
+            let st.enums = st.enums + 1;
+            list_push(&let decls, DeclNode(DeclKind.EnumDecl, tok, -1));
+            continue;
+        }
+
+        if (cur == "struct") {
+            let st.pos = st.pos + 1;
+            if (cur_is_ident(&tokens, st.pos)) { let st.pos = st.pos + 1; }
+            expect_text(source, &tokens, &let st, "{");
+            while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
+                parse_binding(source, &tokens, &let st);
+                expect_text(source, &tokens, &let st, ";");
+            }
+            expect_text(source, &tokens, &let st, "}");
+            let st.structs = st.structs + 1;
+            list_push(&let decls, DeclNode(DeclKind.StructDecl, tok, -1));
+            continue;
+        }
+
+        if (cur == "function") {
+            let st.pos = st.pos + 1;
+            bool is_void = consume_text(source, &tokens, &let st, "void");
+            if (cur_is_ident(&tokens, st.pos)) { let st.pos = st.pos + 1; }
+            parse_params(source, &tokens, &let st);
+            if (!is_void) {
+                expect_text(source, &tokens, &let st, ":");
+                parse_type_name(source, &tokens, &let st, 0);
+            }
+            int body = parse_block(source, &tokens, &let st, &let exprs, &let stmts, 0);
+            let st.functions = st.functions + 1;
+            list_push(&let decls, DeclNode(DeclKind.FuncDecl, tok, body));
+            continue;
+        }
+
+        if (cur == "int" && peek_text(source, &tokens, &st, 1) == "main") {
+            let st.pos = st.pos + 2;
+            expect_text(source, &tokens, &let st, "(");
+            expect_text(source, &tokens, &let st, ")");
+            int body = parse_block(source, &tokens, &let st, &let exprs, &let stmts, 0);
+            let st.functions = st.functions + 1;
+            list_push(&let decls, DeclNode(DeclKind.MainDecl, tok, body));
+            continue;
+        }
+
+        if (is_var_start(source, &tokens, &st)) {
+            int stmt_id = parse_var_stmt(source, &tokens, &let st, &let exprs, &let stmts);
+            let st.globals = st.globals + 1;
+            list_push(&let decls, DeclNode(DeclKind.GlobalVar, tok, stmt_id));
+            continue;
+        }
+
+        report_parse_error(source, &tokens, &let st, "dichiarazione top-level inattesa");
+        if (st.pos == before) {
+            let st.pos = st.pos + 1;
+        }
+    }
+    return decls;
+}
+
+// ====== main ====== //
+int main() {
+    string path = "self_host/parser.hpl";
+    if (arg_count() >= 2) {
+        let path = arg_get(1);
+    }
+    if (!file_exists(path)) {
+        print("Errore: file non trovato: %s\n", path);
+        return 1;
+    }
+    string source = file_read(path);
+    list<Token> tokens = tokenize(source);
+    list<ExprNode> exprs = list_new();
+    list<StmtNode> stmts = list_new();
+    ParserState st = ParserState(0, 0, 0, 0, 0, 0, 0);
+
+    list<DeclNode> decls = parse_program(source, &tokens, &let st, &let exprs, &let stmts);
+    print(
+        "AST DECL:%d FN:%d STRUCT:%d ENUM:%d USE:%d STMT:%d EXPR:%d ERR:%d\n",
+        list_len(&decls),
+        st.functions,
+        st.structs,
+        st.enums,
+        st.uses,
+        list_len(&stmts),
+        list_len(&exprs),
+        st.errors
+    );
+    if (st.errors > 0) {
+        return 1;
+    }
+    return 0;
+}

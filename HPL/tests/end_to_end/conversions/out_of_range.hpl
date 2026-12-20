@@ -1,0 +1,5 @@
+int main() {
+    print("prima\n");
+    int grande: i64 = 40000;
+    int piccolo: i16 = i16(grande);
+}

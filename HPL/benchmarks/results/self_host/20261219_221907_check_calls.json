@@ -1,0 +1,37 @@
+{
+  "CompilerSha256": "45A95E8C5156264453C37B42C7F2682D54806AE5B4D73E64528CE035042B82AB",
+  "DateUtc": "2026-12-19T22:19:07.1892203Z",
+  "Results": [
+    {
+      "MedianMilliseconds": 69.454,
+      "SourceBytes": 1059,
+      "Milliseconds": [
+        166.4794,
+        57.2669,
+        69.454
+      ],
+      "Calls": 100
+    },
+    {
+      "MedianMilliseconds": 97.4966,
+      "SourceBytes": 10059,
+      "Milliseconds": [
+        137.3213,
+        97.4966,
+        96.454
+      ],
+      "Calls": 1000
+    },
+    {
+      "MedianMilliseconds": 1260.4357,
+      "SourceBytes": 50059,
+      "Milliseconds": [
+        1269.9602,
+        1227.0992,
+        1260.4357
+      ],
+      "Calls": 5000
+    }
+  ],
+  "Scope": "Check self-hosted, processo incluso, tre ripetizioni, prima baseline senza confronto storico"
+}

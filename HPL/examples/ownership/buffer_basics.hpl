@@ -1,0 +1,29 @@
+function void riempi(&let buffer dati, int valore: u8) {
+    for (int indice = 0; indice < buffer_len(dati); indice++) {
+        buffer_set(dati, indice, valore);
+    }
+}
+
+function somma(&buffer dati): int {
+    int totale = 0;
+    for (int indice = 0; indice < buffer_len(dati); indice++) {
+        let totale = totale + i32(buffer_get(dati, indice));
+    }
+    return totale;
+}
+
+function crea(int dimensione): buffer {
+    buffer nuovo = buffer_new(dimensione);
+    return nuovo;
+}
+
+int main() {
+    buffer parole = crea(4);
+    riempi(&let parole, u8(7));
+    print("%d\n", somma(&parole));
+    buffer copia = buffer_copy(&parole);
+    buffer spostata = parole;
+    let parole = crea(1);
+    print("%d %d\n", somma(&copia), somma(&spostata));
+    return 0;
+}

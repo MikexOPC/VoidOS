@@ -1,0 +1,7 @@
+case,size,repetitions,ir_microseconds,flow_microseconds
+fill_and_sum,64,10,9040,12277
+fill_and_sum,256,10,23251,11379
+fill_and_sum,1024,10,63268,49756
+copy_and_pass,100,10,10520,13057
+copy_and_pass,500,10,98675,60272
+copy_and_pass,1000,10,135040,121483

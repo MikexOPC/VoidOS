@@ -1,0 +1,13 @@
+function void saluta(bool pronto) {
+    if (pronto) {
+        print("ciao\n");
+        return;
+    }
+}
+function numero(): int {
+    return 10;
+}
+int main() {
+    saluta(true);
+    return 0;
+}

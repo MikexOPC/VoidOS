@@ -1,0 +1,17 @@
+public component Chat {
+    Text {
+        text: "Messaggi inviati: %d", messages;
+        height: 64px;
+        text_color: #FFFFFF;
+    }
+    Button send_message {
+        height: 48px;
+        Text {
+            text: "Invia messaggio";
+            text_color: #FFFFFF;
+        }
+        OnClick {
+            let messages = messages + 1;
+        }
+    }
+}

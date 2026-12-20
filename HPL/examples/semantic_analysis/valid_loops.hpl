@@ -1,0 +1,9 @@
+int main() {
+    while (true) {
+        break;
+    }
+    for (int indice = 0; indice < 5; indice++) {
+        continue;
+    }
+    return 0;
+}

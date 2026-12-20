@@ -1,0 +1,24 @@
+window {
+    background: #10141C;
+}
+#layout {
+    direction: row;
+    gap: 16px;
+    padding: 16px;
+}
+#sidebar {
+    background: #182334;
+    padding: 12px;
+    gap: 12px;
+}
+#chat {
+    background: #202D40;
+    padding: 20px;
+    gap: 16px;
+}
+#new_chat {
+    background: #315A8A;
+}
+#send_message {
+    background: #286B58;
+}

@@ -1,0 +1,22 @@
+{
+  "comments": { "lineComment": "//", "blockComment": ["/*", "*/"] },
+  "brackets": [["{", "}"], ["(", ")"], ["[", "]"]],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [["{", "}"], ["(", ")"], ["[", "]"], ["\"", "\""], ["'", "'"]],
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|#[0-9A-Fa-f]{6}|[0-9]+",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:(?:function\\b|int\\s+main\\b|if\\b|else\\b|while\\b|for\\b|struct\\b|window\\b|Container\\b|Rectangle\\b|Button\\b|Text\\b|Image\\b|OnClick\\b|animation\\b).*)?\\{[^}]*$",
+    "decreaseIndentPattern": "^\\s*\\}"
+  },
+  "onEnterRules": [{
+    "beforeText": "\\{\\s*$",
+    "afterText": "^\\s*\\}",
+    "action": { "indent": "indentOutdent" }
+  }]
+}

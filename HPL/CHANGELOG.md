@@ -1,0 +1,138 @@
+# Changelog
+
+## Non rilasciato
+- Estensione 0.6.1 riconosce gli import senza punto e virgola negli snapshot e nei suggerimenti, correggendo E1402 spurio sui componenti importati.
+- Estensione 0.6.0 con check dei buffer non salvati e relativi import HPL/HPLS, cancellazione dei risultati superati, suggerimenti con ritardo predefinito zero e tema HPL Midnight esteso all'interfaccia dell'editor.
+- Estensione 0.5.0 con diagnostica locale UI durante la scrittura e check al salvataggio, cache componenti, indice sorgenti in memoria e completamenti senza I/O sincrono.
+- Estensione 0.4.1 corregge la priorità del provider componenti che escludeva i suggerimenti generali, completa tipi/keyword/proprietà inline e abilita i suggerimenti automatici HPL/HPLS come default.
+- Manuale tecnico HPL in PDF con riferimento a UI, composizione Container multi-file, tipi, memoria, compilazione nativa e limiti attuali.
+- Estensione 0.4.0 con preview gestita direttamente da Node nell'extension host, watcher VS Code, compilazioni seriali, timeout, log Output e Stop dei processi posseduti.
+- Estensione 0.3.1 con risoluzione esplicita di pwsh.exe, Stop condizionato alla sessione, ricerca del main nei sorgenti HPL e completamenti attraverso import transitivi.
+- Estensione VS Code v0.3.0 con pulsanti Preview Live e Stop Preview, selezione del main e della toolchain, tema HPL Midnight, colori HPL/HPLS aggiornati, completamenti dei componenti importati e Color Picker corretto.
+- Aggiunti componenti UI `public component` importabili e componibili, dimensioni massimizzate con `window(titolo, w, h -> mw, mh)` e anteprima PowerShell con ricompilazione automatica su salvataggio di HPL/HPLS.
+- Self-hosted: verifica statica dei rami if costanti prima dell'emissione ottimizzata, con isolamento dello stato dei move e sei nuove regressioni negative.
+- Self-hosted: firme delle funzioni ordinarie, E0213/E0214 per nomi e arità, controllo dei tipi identificabili degli argomenti ed E0207 per condizioni; regressioni integrate, benchmark check e criteri di passaggio documentati nelle decisioni 055/056.
+- Self-hosted: controlli dei return espliciti con E0209, E0210 ed E0215, soppressione delle cascate e conversione della rappresentazione double per risultati float; suite di regressione integrata nella parità.
+- Self-hosted: E0215 per incompatibilità dei tipi identificabili nelle inizializzazioni locali e nelle assegnazioni, inclusi campi ed elementi; regressioni con diagnostiche esatte e blocco della build. Le verifiche numeriche complete restano aperte.
+- Suite PowerShell 7 `scripts/test_self_host_parity.ps1` per check degli esempi, nove confronti nativi Stage 0/Stage 2 e due UI headless, con timeout per processo e pulizia degli output isolati.
+- **Parità 30/30 `check` e 9/9 esecuzione differenziale Stage 2 vs Stage 0 (`self_host/`, v1.0-rc)**: aggiunti accessi concatenati `.campo`/`[indice]` (lettura e scrittura `let riga.valori[1]`, `let punti[1].x`), commenti `//` prima di `#use`, array globali, ritorno diretto `ptr` per parametri `ref:buffer`/`ref:list<T>`, promozione `i32` ↔ `i64`/`u64` in `emit_binop` e troncamento `u64` → `i32`. Verificato **`30/30`** su `examples/` (`29 PASS` + `1` negativo intenzionale `ownership/use_after_move.hpl`), **`9/9 MATCH`** identici (exit code + stdout) Stage 2 vs Stage 0 incluso `examples/showcase/full_language_tour.hpl` (`exit=24`), e fixed-point Stage 3 (`SHA256=3F264955BDCCBD1E...`).
+- **Audit parità e fix sintassi in `self_host/` (v0.9)**: eseguito audit `hplc_self check` su tutti i 30 file `.hpl` di `examples/` e aggiunti supporto a parametri tipizzati `int x: i64`, parametri/campi/ritorni array `int x[N]`, letterali array `[a, b]`, variabili globali top-level, borrow di campi `&c.dati`, blocchi annidati `{ ... }` e cast `int(...)`. La parità su `examples/` è salita da **16/30 → 27/30 PASS** (+1 negativo intenzionale `ownership/use_after_move.hpl` = **28/30**). Fixed-point Stage 3 verificato (`SHA256=598AED886486563F...`).
+- **UI `.hpls` nativa e split modulare in `self_host/` (v0.8)**: diviso `self_host/hplc.hpl` nei moduli aciclici `hplc_types.hpl`, `hplc_expr.hpl`, `hplc_ui.hpl`, `hplc_stmt.hpl` e `hplc.hpl` (tutti sotto 800 righe), estratto `self_host/ui_runtime.c` e aggiunto supporto nativo a `.hpls` (`window`, `#id`, `#id:hover`, `direction`, `padding`, `gap`, `shadow`, `border_radius`, `animation`) e `window(...) { Container / Rectangle / Button / Text / OnClick }` nel compilatore self-hosted. Fixed-point Stage 3 verificato (`SHA256=2F96277857AE2960...`); `examples/ui/first_window.hpl` e `examples/ui/agent_layout.hpl` compilati con `hplc_self.exe` ed eseguiti in modalità headless con esito 0.
+- **Parità 5 in `self_host/hplc.hpl` (v0.7)**: aggiunti controlli statici di immutabilità `const` (`let`, `++`, `&let`), rilevamento `use-after-move` su `buffer` e `list<T>` (`st.moved_vars`) e sottocomandi CLI `lex`, `check`, `build` (mantenendo la modalità diretta `hplc_self [--stats] [--emit-llvm] <in.hpl> <out.exe>`). Verificato fixed-point Stage 3 byte-per-byte (`SHA256=EF02383CB558F120...`).
+- **Parità 3 in `self_host/hplc.hpl` + `self_host/runtime_min.c` (v0.6)**: aggiunti letterali `0x...` / `0b...`, `getline()` e `getline(&let target)`, `parse_int` / `parse_i8` / `parse_u8` / `parse_i16` / `parse_u16` / `parse_i32` / `parse_u32` / `parse_i64` / `parse_u64` con controllo intervallo rigoroso, conversioni `i8`/`i16`/`u16`/`u32`/`u64` e `hpl_char_to_utf8`.
+- **Parità 2 in `self_host/hplc.hpl` + `self_host/runtime_min.c` (v0.5)**: aggiunti array a lunghezza fissa `T[N]` (`[a, b]`, `[v; N]`, `a[i]`, `let a[i] = x;` con controllo limiti `hpl_check_index`), `buffer` (`buffer_new`, `buffer_len`, `buffer_get`, `buffer_set`, `buffer_copy`, `u8`) con quota `1 MiB`, `hpl_list_free` con quota `16 MiB`, drop deterministico a fine scope / riassegnazione e azzeramento dopo move per evitare double-free.
+- **Transizione graduale HPL-su-HPL (`scripts/bootstrap.ps1`) + Parità 1 (`i64`, `float`, `double`)**: aggiunto script `scripts/bootstrap.ps1` (Stage 0 -> Stage 1 -> Stage 2 -> verifica SHA256 Stage 3 -> `build/hplc_self.exe`, anche con `-Build file.hpl`) ed esteso `self_host/hplc.hpl` con `int x: i64`, `float`, `double`, conversioni `i32`/`i64`/`float`/`double`, aritmetica/confronti floating-point e `print("%f")`.
+- **Compilatore self-hosted v0.4 — diagnostiche, `for`/`char` e ottimizzazioni in HPL** (`self_host/hplc.hpl`): aggiunti diagnostiche con `L<riga>:<col>`, controllo variabili non dichiarate e operatori su `string`, supporto ai cicli `for` e letterali `char`, passata di **constant folding** (aritmetica, bitwise, shift, confronti, unari), **eliminazione rami morti** su `if` costanti e flag `--stats`; confermato il fixed-point Stage 3 byte-per-byte (`stage2.ll == stage3.ll`).
+- **Bootstrap Stage 3 fixed-point verificato** (`self_host/hplc.hpl` + `self_host/lexer_lib.hpl` + `self_host/runtime_min.c`): aggiunti risoluzione `#use`, scope/shadowing locale e cortocircuito reale `&&`/`||`; verificato end-to-end che Stage 0 (Rust) compila `hplc_stage1.exe`, Stage 1 compila se stesso in `hplc_stage2.exe`, **Stage 2 compila se stesso in Stage 3 producendo un LLVM IR identico byte-per-byte (`stage2.ll == stage3.ll`)**, e Stage 2 compila programmi HPL completi in `.exe` nativi funzionanti.
+- Parser + AST self-hosted (`self_host/parser.hpl` + `self_host/lexer_lib.hpl`, tappa 5 verso il self-hosting): parser completo scritto in HPL con arene `list<ExprNode>` / `list<StmtNode>` / `list<DeclNode>` collegato via `#use "lexer_lib.hpl";`, compilato nativamente con `hplc build` e verificato 1:1 contro il parser Rust su se stesso e su `lexer_lib.hpl`. Corretti 4 bug nel linker moduli `#use` (esportazione/qualificazione `public enum`, `when` su enum importati, `!` e `~` nei moduli).
+- Primo componente self-hosted (`self_host/lexer.hpl`, tappa 4 verso il self-hosting): lexer completo di HPL scritto in HPL (usa `enum TokenKind`, `struct Token`, `list<Token>`, `when`, `str_*`, `arg_*`, `file_*`), compilato nativamente con `hplc build` e verificato con test di self-lexing 1:1 contro il lexer Rust su se stesso.
+- Liste dinamiche `list<T>` (decisione 052, tappa 3 verso il self-hosting): tipo posseduto `list<T>` con `list_new()`, `list_push(&let xs, v)`, `list_pop(&let xs)`, `list_len(&xs)`, accesso `xs[i]` e modifica `let xs[i] = v;` (anche tramite prestito `&`/`&let`), controlli di limiti e quota memoria, liberazione automatica e RC per `list<string>` su `run-ir`, motore CFG e backend nativo LLVM (`hplc build`).
+- Standard library v0.1 (decisione 051, tappa 2 verso il self-hosting): aggiunte operazioni su stringhe (`str_len`, `str_byte_at`, `str_slice`, `str_concat`, `int_to_str` su `run-ir`, CFG e backend nativo LLVM con RC e quota `1 MiB`), argomenti CLI (`arg_count`, `arg_get` via `main(argc, argv)`), File I/O (`file_exists`, `file_read`, `file_write`) ed esecuzione processi (`sys_exec`) in `hplc build`.
+- Tipi `enum` e selezione esaustiva `when` (decisione 050, tappa 1 verso il self-hosting): aggiunti `enum Nome { A, B }`, accesso `Nome.A`, `when (expr) { Nome.A -> { ... } _ -> { ... } }` su `enum` e interi con controllo di esaustività, return-path analysis, valutazione singola del target e supporto completo su `run-ir`, motore CFG e backend nativo LLVM (`hplc build`).
+- Estensione VS Code `hpl-language` v0.2.0: supporto completo a `.hpl` e `.hpls` (icona `icons/hpls.png`), grammatiche aggiornate (tutti i tipi, operatori, UI, `#id:hover`, `animation`, `#RRGGBB`, `px`/`ms`), snippet per HPL/HPLS, autocompletamento contestuale (ID da `.hpl` dentro `.hpls`, animazioni da `.hpls` dentro `OnClick`), Color Picker visivo per `#RRGGBB` e documentazione hover (`extension/dist/hpl-language-0.2.0.vsix`).
+- UI nativa — Pacchetto Desktop Pro: HiDPI (`SetProcessDPIAware`), Dark Mode nativa sulla barra titolo Windows (`dwmapi.dll`), cursore manina (`IDC_HAND`) sui `Button`, transizione fluida `:hover`, feedback tattile `:active`, ombre morbide `shadow: Npx;` in `.hpls` e layout responsive in tempo reale al ridimensionamento (`WM_SIZE`, `ui_width`/`ui_height`).
+- UI nativa — miglioramento qualità grafica: testo TrueType ClearType con UTF-8 (`CreateFontA`/`DrawTextW`, `text_font`, `text_size`, `text_weight`), testo dinamico `text: "fmt %d", expr;`, anti-aliasing 4x4 sugli angoli arrotondati `border_radius` e double buffering `DIBSection` + `BitBlt` senza sfarfallio.
+- UI dichiarativa e fogli di stile `.hpls` (Fase 3, decisione 049): aggiunte animazioni reali a 60 FPS con interpolazione ease-out cubica (`animation <nome> { duration: ...ms; width/height/border_radius }`), avvio da `OnClick` con `animation: nome();` e `animation { a(); b(); }`, controllo a tempo di compilazione dei nomi animazione, e layout dinamico che ricalcola i pannelli adiacenti a ogni frame (es. chiusura/apertura fluida della sidebar in `examples/ui/agent_layout.hpl`).
+- UI dichiarativa e fogli di stile `.hpls` (Fase 2, decisione 049): aggiunti layout `direction: row` / `column`, `gap`, riempimento automatico spazio rimanente, `window { background: #...; }`, selettori `:hover` (`#id:hover { background, border_color }`) in `.hpls`, ed esempio stile IDE/agent `examples/ui/agent_layout.hpl` + `agent_style.hpls`.
+- UI dichiarativa e fogli di stile `.hpls` (Fase 1, decisione 049): aggiunti parser/validatore `.hpls` (`#id { background, border, border_color, border_radius, width, height, padding, animation ... }`), `#use "style.hpls";`, `window("titolo", w, h) { Container / Rectangle / Button / Text / Image / OnClick }`, warning `W1401` su doppia dichiarazione (prevale `.hpl`), runtime grafico nativo Win32 + framebuffer software `u32` + font bitmap integrato senza librerie esterne (`hplc build`) ed esempio `examples/ui/first_window.hpl`.
+- Nuovi operatori e letterali (decisione 048): aggiunti modulo `%`, NOT logico `!`, operatori bitwise `&`, `|`, `^`, `~`, shift controllati `<<`, `>>` (senza UB: errore/trap su conteggio negativo o `>= larghezza`), e letterali interi `0x...` / `0b...` end-to-end su semantica, IR, CFG, `run-ir` e backend nativo LLVM (`hplc build`).
+- Nuovi tipi primitivi (decisione 047): aggiunti `i8`, `u16` (con `i8(x)`/`u16(x)` e `parse_i8`/`parse_u16`), `float` (f32), `double` (f64, IEEE-754, `print("%f")`, conversioni sicure con errore/trap su `NaN`/`inf`/overflow) e `char` (scalare Unicode 32-bit, `'A'`/`'è'`/`'€'`, `print("%c")` UTF-8, `u32(c)`) end-to-end su semantica, IR, CFG, `run-ir` e backend nativo LLVM (`hplc build`).
+- Consolidamento completo: drop su `LeaveScope` e reference counting nativo (`hpl_string_retain`/`release`, quota `1 MiB`) per `getline()` nel backend LLVM; test negativi nativi + stress test su input ostili; nuova quota runtime `maximum_struct_fields` (`65536`, `E0407`) in `run-ir` e grafo CFG.
+- Consolidamento backend LLVM: rilascio deterministico `hpl_buffer_free` su sovrascritture, cicli, `Discard`, campi e ritorno di funzione con azzeramento dopo `MoveBinding` (prevenzione double-free e recupero quota `1 MiB`).
+- Backend nativo LLVM (fase 3, decisione 046): aggiunti `buffer` (`buffer_new/len/get/set/copy`), `MoveBinding`, `getline`, `getline(&let x)` e `parse_int`/`parse_*` in `hplc build` tramite runtime C di supporto compilato con `clang -O2`. L'intero tour `examples/showcase/full_language_tour.hpl` ora compila ed esegue in `.exe` nativo.
+- Backend nativo LLVM (fase 2, decisione 046): aggiunti `struct` copiabili (`%hpl.struct.<id>`), `array` a lunghezza fissa (`[N x T]` con controlli indici a runtime) e prestiti `&`/`&let` (`ptr`, zero copie) in `hplc build`, più benchmark `native_throughput`.
+- Backend nativo LLVM (fase 1, decisione 046): nuovo modulo `src/code_generator/` che genera LLVM IR (`.ll`) con intrinsic di overflow controllato dalla CFG e nuovo comando `hplc build [--emit-llvm] [--no-opt] [-o <output>] <file>` tramite `clang -O2` (nucleo `bool`, interi `u8..u64`, `string`, globali, funzioni, cicli, `print`; diagnostiche `E1301`-`E1303`).
+- Esempio completo `examples/showcase/full_language_tour.hpl` (+ `math_lib.hpl`) con tutta la sintassi attuale e correzione del linker moduli per le builtin `buffer_*` nei file con `#use`.
+- Correzioni e benchmark array: aggiunti benchmark `array_throughput` (risultati in `benchmarks/results/2026_12_16_array_execution.csv`), controllo `E1002` esteso ai conflitti di prestito nelle chiamate annidate ed espressioni composte, `--help` CLI riallineato con tutti i tipi interi e i tipi composti, documentazione aggiornata.
+- Array a lunghezza fissa (prima fase, decisione 045): dichiarazione `int dati[4]` (anche `: u8`, parametri `&`/`&let`, ritorno `int[4]`, campi struct), creazione `[a, b]` e `[v; N]`, accesso `dati[i]` e modifica `let dati[i] = x;` con controllo indici a runtime (`E1206`) e quota `maximum_array_elements` (`E1207`); eseguiti in `run-ir` e nel grafo (`run` AST li rifiuta con `E0402`). Errori `E0118`, `E0119`, `E1201`-`E1207`.
+- Struct eseguibili (fase 5, decisione 044): run-ir e il grafo costruiscono, copiano, spostano e modificano struct e campi; nuovo limite di annidamento (E1107, 32 livelli). `run` (AST) le rifiuta ancora (E0402). Test differenziali run-ir contro grafo.
+- Struct nell'IR e nel grafo (fase 4, decisione 044): tipo Struct, Construct, LoadField, BorrowField, StoreField, spostamento delle struct non copiabili e E1001 in `check`. Esempi in examples/structs. run e run-ir le rifiutano ancora (E0402).
+- Semantica delle struct (fase 3, decisione 044): tipo struct, costruttore posizionale, campi, copiabilità derivata, prestiti di campi e moduli; nuovi E1101-E1106 al posto di E0226. Tipi sconosciuti ora danno E1105 (i8, u16, i128, u128, isize, usize restano differiti). Solo `check`: run e run-ir le rifiutano ancora.
+- Sintassi delle struct (fase 2, decisione 044): struct, campi, p.x, let p.x = v, &p.campo e tipi identificatore; E0117. Nuova parola chiave struct e simbolo punto: non eseguibili.
+- Decisioni 043 e 044 e specifica proposta (non implementata) di struct e array a lunghezza fissa; nessun cambiamento al linguaggio.
+- Fase 5 della decisione 042: i buffer si eseguono in run-ir e nell'esecutore del grafo; nuovo limite maximum_buffer_bytes (1 MiB) ed errori runtime E1006 (indice) ed E1007 (dimensione). `run` (AST) li rifiuta con E0402. Benchmark buffer_throughput.
+- Fase 4 della decisione 042: buffer e riferimenti nell'IR e nel grafo (passi MoveBinding e BorrowBinding), controllo degli spostamenti E1001 in `check`; run e run-ir rifiutano i buffer con E0402. Esempi in examples/ownership.
+- Buffer e riferimenti (fasi 2-3 della decisione 042): sintassi &nome, &tipo nome, &let tipo nome; tipo buffer e buffer_new/len/get/set/copy; controlli di tipo, accesso e conflitto (E0116, E0225, E1002, E1004, E1005, E1008, E1009). Solo `check`: non eseguibili.
+- CAMBIAMENTO: getline(&numero) ora dà E0221 (prima E0115); il messaggio di E0223 parla di riferimenti.
+- Tappe 1-4 della CFG (038, 040): grafo a blocchi con convertitore, verificatore, esecutore (API execute_flow_source) e analisi dei binding (disponibilità, letture uniche, ultimi usi); senza nuovi comandi.
+- Diagnostiche E0901-E0909; benchmark control_flow_throughput e flow_engine_throughput; confronto AST/IR/grafo nei test.
+- Confermata la semantica delle stringhe condivise; base della memoria e sequenza ownership precisate nella 037.
+- Piano tecnico della CFG documentato nella 038, senza implementazione o nuovi comandi; fonti 034/035 integrate nella 039.
+- CAMBIAMENTO CHE ROMPE: int senza suffisso ora è i32 (prima i16); letterali senza contesto sono i32.
+- Nuovi tipi interi u8, i32, u32, u64 oltre a i16 e i64; conversioni u8(x)... e parse_u8... per ogni tipo.
+- La negazione di un tipo senza segno è E0216; un letterale negativo senza segno è E0217.
+- Decisione 035 (tipi interi) e 036 (ownership e borrowing come direzione per la memoria).
+- Il valore restituito da main (0-255) è il codice di uscita di run e run-ir; altri valori danno E0409.
+- Nuove opzioni --max-steps e --max-calls per run e run-ir; messaggi specifici per opzioni non valide.
+- Moduli locali con #use e funzioni public: check, ir, run e run-ir seguono le dipendenze.
+- Scope separati, inizializzazione unica, limiti del progetto e diagnostiche E0801-E0810 sui file originali.
+- Documentata l'installazione locale di hplc tramite Cargo per usare run/check dal PATH.
+- Nuovo comando run-ir e API execute_ir_source/execute_ir_source_with_io per eseguire l'IR tipizzata.
+- Confronti differenziali con l'AST, limiti runtime condivisi e esempio interattivo.
+- Lettura e output centralizzati fra i motori; formato IR già decodificato senza interpretare due volte gli escape.
+- Prima IR tipizzata con nomi risolti, operazioni controllate e costanti decodificate.
+- Nuovo comando hplc ir: dump deterministico senza esecuzione; backend nativo ancora futuro.
+- Diagnostiche E0701/E0702, esempio, verifiche strutturali e benchmark dell'abbassamento.
+- Getline(&let nome) legge direttamente in una variabile string/int/i16/i64 modificabile.
+- Aggiornamento solo dopo input valido; errori per const, destinazioni e contesti incompatibili.
+- Diagnostiche E0115 ed E0221-E0223, esempio interattivo e benchmark dedicato.
+- Estensione VS Code privata in extension/: file .hpl, logo, sintassi, commenti e parentesi.
+- Pacchetto VSIX locale e configurazione F5; analyzer e suggerimenti personalizzati restano separati.
+- Logo HPL incorporato come icona di hplc.exe nelle build Windows MSVC.
+- Parse_int e parse_i64 convertono testo decimale rigoroso in i16/i64, anche da getline.
+- Diagnostiche E0601 formato, E0602 intervallo ed E0220 nome API ridefinito; esempio interattivo dell'età.
+- Conversioni int/i16/i64: arità e tipi verificati, contesto dei letterali e intervalli controllati.
+- Le conversioni valutano una sola volta; ridefinire i nomi come funzioni produce E0219.
+- String UTF-8 con dichiarazioni, let, const, parametri, risultati e confronti per contenuto.
+- Getline legge una riga; %s accetta string; hplc run mostra i prompt prima dell'input.
+- Quote per riga/testo vivo, canali iniettati e diagnostiche I/O E0501-E0505.
+- Eseguibile rinominato hplc, con run/check, aiuto e versione coerenti; build nativo ancora futuro.
+- Primo interprete dell'AST e comando run: eseguiti main, bool/i16/i64, funzioni, scope e cicli.
+- Print con formato letterale, %d, %s letterale, %%, escape verificati e output limitato.
+- Aggiunti overflow controllato, divisione per zero, limiti e diagnostiche E0301-E0305 ed E0401-E0408.
+- Nuova API analyze_source con AST e tipi; check_source mantiene il contratto precedente.
+- Check verifica bool/i16/i64 in dichiarazioni, let, argomenti, risultati e operatori.
+- Approvati letterali interi contestuali e compatibilità esatta senza conversioni implicite.
+- Controllati intervalli dei letterali, inclusi minimi negativi, e uso di void come valore: E0215-E0218.
+- Check risolve chiamate ordinarie nello stesso file e segnala duplicati e numero di argomenti errato.
+- Approvate chiamate prima della definizione e ricorsione, senza overload; errori E0212-E0214.
+- Check segnala E0211 per percorsi che raggiungono la fine di una funzione ordinaria con risultato.
+- Approvata analisi dei percorsi con condizioni letterali, cicli e break raggiungibili; main invariato.
+- Check rifiuta valori nei return void e return vuoti nelle funzioni ordinarie con risultato.
+- Aggiunti errori E0209-E0210, test, esempio e benchmark delle funzioni con return.
+- Check verifica condizioni e operandi logici bool per categorie note; errori E0207-E0208.
+- Aggiunti test e benchmark del controllo booleano iterativo; controllo dei tipi ancora parziale.
+- Check risolve variabili, parametri e globali; segnala nomi non definiti e duplicati.
+- Approvati scope lessicali e shadowing nei blocchi interni; controllate modifiche a const.
+- Aggiunto check iniziale: unicità di int main e contesto di break/continue, errori E0201-E0203.
+- Marcato esplicitamente il punto di ingresso nell'AST; nessun controllo completo dei tipi ancora.
+- Adottati nome HPL (Hardware Programming Language) ed estensione .hpl per i sorgenti.
+- Rinominati esempi e fixture sorgenti, con aggiornamento dei test e della documentazione.
+- Aggiunti parser e AST in arene per il sottoinsieme iniziale e comando parse.
+- Formalizzata grammatica unica; aggiunta diagnostica sintattica E0101-E0114.
+- Aggiunti recupero degli errori, limiti di profondità e nodi, test e benchmark del parser.
+- Avviata la documentazione di obiettivi, glossario e roadmap.
+- Registrata la scelta di Rust e Cargo per la fase iniziale.
+- Documentate alternative tecnologiche e dipendenze rimandate.
+- Raccolte le regole della versione 0.1 come proposte da discutere.
+- Registrati limiti delle verifiche e questioni aperte di sicurezza.
+- Chiarita la separazione fra linguaggio di base a basso livello e librerie web/desktop.
+- Registrati main con ritorno implicito 0, function e forma dei parametri concordati.
+- Registrati gli operatori scelti e OR logico con cortocircuito su bool e precedenza sotto AND.
+- Concordati int predefinito i16 e suffisso esplicito dopo il nome, anche nei parametri.
+- Concordata stampa formattata con print senza nuova riga automatica e con escape \n.
+- Concordato suffisso del risultato delle funzioni; indicatore senza risultato prima del nome.
+- Concordati return senza valore e completamento naturale nelle funzioni senza risultato.
+- Approvati tipi fissi, let per riassegnare, const e warning sui valori iniziali non letti.
+- Approvate conversioni numeriche esplicite con troncamento e controllo di intervallo.
+- Approvato incremento postfisso come istruzione e aggiornamento del for, senza forma prefissa.
+- Approvati condizioni bool, graffe obbligatorie, break, continue e scope della variabile for.
+- Approvato errore su overflow intero; preservate le basi concordate e gli obiettivi iniziali.
+
+## 0.1.0 - 2026-10-14, sviluppo locale
+- Creato pacchetto Rust senza dipendenze esterne con comando lex, aiuto e versione.
+- Implementati lettura limitata, token con intervalli e diagnostica E0001-E0009.
+- Aggiunti test, esempi lessicali e benchmark iniziale.
+- Confermate regole minime per testo, inizializzazione, funzioni e divisione.
+
+Il comando è eseguibile; non compila o esegue ancora il nuovo linguaggio.

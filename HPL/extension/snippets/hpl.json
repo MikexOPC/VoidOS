@@ -1,0 +1,163 @@
+{
+  "UI Component": {
+    "prefix": "component",
+    "body": ["public component ${1:Sidebar} {", "    $0", "}"],
+    "description": "Componente UI importabile con #use"
+  },
+  "Window With Maximized Canvas": {
+    "prefix": "windowmax",
+    "body": ["window(\"${1:App}\", ${2:1000}, ${3:640} -> ${4:1920}, ${5:1080}) {", "    $0", "}"],
+    "description": "Finestra con canvas logico massimizzato"
+  },
+  "Main Entry Point": {
+    "prefix": "main",
+    "body": [
+      "int main() {",
+      "    $0",
+      "    return 0;",
+      "}"
+    ],
+    "description": "Funzione principale int main()"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "function ${1:nome}(${2:int x}): ${3:int} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Funzione HPL con tipo di ritorno"
+  },
+  "Void Function": {
+    "prefix": "fnv",
+    "body": [
+      "function void ${1:nome}(${2:int x}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Funzione HPL senza valore di ritorno"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Nome} {",
+      "    ${2:int campo};",
+      "}"
+    ],
+    "description": "Definizione struct HPL"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Stato} {",
+      "    ${2:Pronto},",
+      "    ${3:Errore},",
+      "}"
+    ],
+    "description": "Definizione enum HPL"
+  },
+  "When Match": {
+    "prefix": "when",
+    "body": [
+      "when (${1:valore}) {",
+      "    ${2:Stato.Pronto} -> { $0 }",
+      "    _ -> {}",
+      "}"
+    ],
+    "description": "Selezione esaustiva when"
+  },
+  "Dynamic List": {
+    "prefix": "list",
+    "body": [
+      "list<${1:int}> ${2:elementi} = list_new();",
+      "list_push(&let ${2:elementi}, ${3:0});"
+    ],
+    "description": "Dichiarazione lista dinamica list<T>"
+  },
+  "Use Style": {
+    "prefix": "usestyle",
+    "body": [
+      "#use \"${1:style.hpls}\";"
+    ],
+    "description": "Collega un foglio di stile .hpls"
+  },
+  "UI Window": {
+    "prefix": "win",
+    "body": [
+      "window(\"${1:Titolo App}\", ${2:1000}, ${3:640}) {",
+      "    Container root {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Blocco finestra nativa HPL"
+  },
+  "UI Container": {
+    "prefix": "cont",
+    "body": [
+      "Container ${1:nome_box} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Contenitore UI con ID per .hpls"
+  },
+  "UI Rectangle": {
+    "prefix": "rect",
+    "body": [
+      "Rectangle ${1:pannello} {",
+      "    width: ${2:240}px;",
+      "    $0",
+      "}"
+    ],
+    "description": "Rettangolo UI stilizzabile da .hpls"
+  },
+  "UI Button": {
+    "prefix": "btn",
+    "body": [
+      "Button ${1:azione_btn} {",
+      "    height: ${2:42}px;",
+      "",
+      "    Text {",
+      "        text: \"${3:Clicca}\";",
+      "        text_color: #FFFFFF;",
+      "        text_align: center;",
+      "    }",
+      "",
+      "    OnClick {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Pulsante UI completo con Text e OnClick"
+  },
+  "UI Text": {
+    "prefix": "txt",
+    "body": [
+      "Text {",
+      "    text: \"${1:Testo}\";",
+      "    text_color: #${2:F8FAFC};",
+      "    text_font: \"Segoe UI\";",
+      "    text_size: ${3:16}px;",
+      "    text_align: ${4|left,center,right|};",
+      "}"
+    ],
+    "description": "Testo ClearType inline (senza ID)"
+  },
+  "UI OnClick Animation": {
+    "prefix": "anim",
+    "body": [
+      "animation: ${1:nome_animazione}();"
+    ],
+    "description": "Avvia una singola animazione .hpls dentro OnClick"
+  },
+  "UI OnClick Animation Group": {
+    "prefix": "animgroup",
+    "body": [
+      "animation {",
+      "    ${1:prima_animazione}();",
+      "    ${2:seconda_animazione}();",
+      "}"
+    ],
+    "description": "Avvia piu' animazioni .hpls dentro OnClick"
+  }
+}

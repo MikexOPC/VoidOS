@@ -1,0 +1,109 @@
+#use "agent_style.hpls";
+
+int main() {
+    int invii = 0;
+    window("HPL Agent Studio", 1000, 640) {
+        Container root {
+            Rectangle sidebar {
+                width: 240px;
+
+                Button new_chat {
+                    height: 42px;
+
+                    Text {
+                        text: "+ Nuova Chat";
+                        text_color: #FFFFFF;
+                        text_align: center;
+                    }
+
+                    OnClick {
+                        let invii = 0;
+                        print("Nuova chat avviata\n");
+                    }
+                }
+
+                Button chat_item {
+                    height: 38px;
+
+                    Text {
+                        text: "Chiudi Sidebar";
+                        text_color: #CBD5E1;
+                        text_align: center;
+                    }
+
+                    OnClick {
+                        animation: close_sidebar();
+                        print("Sidebar chiusa\n");
+                    }
+                }
+            }
+
+            Rectangle main_panel {
+                Rectangle header {
+                    height: 52px;
+
+                    Text {
+                        text: "HPL Native Agent Studio";
+                        text_color: #F8FAFC;
+                        text_font: "Segoe UI";
+                        text_size: 20px;
+                        text_weight: semibold;
+                        text_align: left;
+                    }
+                }
+
+                Rectangle card {
+                    height: 440px;
+
+                    Text {
+                        text: "Task completati in questa sessione: %d", invii;
+                        text_color: #E2E8F0;
+                        text_font: "Segoe UI";
+                        text_size: 16px;
+                        text_align: left;
+                    }
+                }
+
+                Container actions {
+                    height: 48px;
+
+                    Button run_btn {
+                        width: 160px;
+                        height: 42px;
+
+                        Text {
+                            text: "Esegui Task";
+                            text_color: #FFFFFF;
+                            text_align: center;
+                        }
+
+                        OnClick {
+                            let invii = invii + 1;
+                            print("Task eseguiti: %d\n", invii);
+                        }
+                    }
+
+                    Button clear_btn {
+                        width: 160px;
+                        height: 42px;
+
+                        Text {
+                            text: "Apri Sidebar";
+                            text_color: #E2E8F0;
+                            text_align: center;
+                        }
+
+                        OnClick {
+                            animation {
+                                open_sidebar();
+                                round_card();
+                            }
+                            print("Sidebar aperta\n");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}

@@ -1,0 +1,7 @@
+stage,source_bytes,loop_iterations,repetitions,check_microseconds,run_microseconds
+before,136,100,10,232,313
+before,137,1000,10,133,2114
+before,138,10000,10,90,21337
+after,136,100,10,172,351
+after,137,1000,10,136,2482
+after,138,10000,10,83,23094
