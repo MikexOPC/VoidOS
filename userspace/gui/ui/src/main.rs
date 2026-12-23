@@ -480,66 +480,27 @@ extern "C" fn program_main(mode: u64) -> ! {
         unsafe { core::slice::from_raw_parts_mut(acq.user_virt as *mut BgrxPixel, total_pixels) };
 
     if mode == 1 || mode == 2 {
-        if !applications.launch(0, dinfo.uptime_ms) {
-            let _ = libvoid::write_console(b"GUI self-check error 87\n");
-            libvoid::exit(87);
-        }
-        let mut initial_commit = false;
-        for _ in 0..10000 {
-            if !applications.poll(&ui, acq.width, acq.height) {
-                let _ = libvoid::write_console(b"GUI self-check error 88\n");
-                libvoid::exit(88);
-            }
-            if applications.commits(0) != 0 {
-                initial_commit = true;
-                break;
-            }
-            libvoid::yield_now();
-        }
-        if !initial_commit {
-            let _ = libvoid::write_console(b"GUI self-check error 89\n");
-            libvoid::exit(89);
-        }
-        if mode == 2 {
-            let _ = libvoid::write_console(b"VoidOS gui parent exit probe\n");
-            libvoid::exit(42);
-        }
-        for scalar in b"print gui_ipc_ok\n" {
-            if !applications.key(0, u32::from(*scalar), 0) {
-                let _ = libvoid::write_console(b"GUI self-check error 90\n");
-                libvoid::exit(90);
-            }
-        }
-        let before = applications.commits(0);
-        for _ in 0..10000 {
-            if !applications.poll(&ui, acq.width, acq.height) {
-                let _ = libvoid::write_console(b"GUI self-check error 91\n");
-                libvoid::exit(91);
-            }
-            if applications.commits(0) >= before + 17 {
-                break;
-            }
-            libvoid::yield_now();
-        }
-        if applications.commits(0) < before + 17 {
-            let _ = libvoid::write_console(b"GUI self-check error 92\n");
-            libvoid::exit(92);
-        }
+        let hpl = applications.check_windows(&ui, mode, dinfo.uptime_ms, acq.width, acq.height);
         slint::platform::update_timers_and_animations();
         let mut presented = false;
         window.draw_if_needed(|renderer| {
             let _dirty = renderer.render(backbuffer, acq.stride as usize);
-            // Verify display_present syscall on 1x1 rect without flashing the full desktop before the shell.
             presented = libvoid::display_present(&[libvoid::DisplayRect {
                 x: 0,
                 y: 0,
-                width: 1,
-                height: 1,
+                width: if hpl { acq.width } else { 1 },
+                height: if hpl { acq.height } else { 1 },
             }]) == 0;
         });
-        if !presented || !applications.shutdown() {
+        if !presented
+            || (hpl && !applications.close_hpl())
+            || !applications.shutdown()
+        {
             let _ = libvoid::write_console(b"GUI self-check error 93\n");
             libvoid::exit(93);
+        }
+        if hpl {
+            let _ = libvoid::write_console(b"HPL_UI_PRESENT_OK\n");
         }
         let _ = libvoid::write_console(b"VoidOS gui terminal IPC ok\nVoidOS slint compositor ok\n");
         libvoid::exit(0);
@@ -707,6 +668,7 @@ extern "C" fn program_main(mode: u64) -> ! {
                     mouse_moved = true;
                 }
                 let buttons = ev.flags & 0x7;
+                applications.pointer(cx, cy, buttons);
                 let left_now = (buttons & 1) != 0;
                 let left_prev = (prev_buttons & 1) != 0;
                 if left_now != left_prev {

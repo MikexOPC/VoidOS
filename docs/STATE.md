@@ -57,3 +57,62 @@
 2. **Bootloader UEFI:** verifica crittografica hash/firma di `kernel.elf` prima di `ExitBootServices`, `boot.cfg` SAFE/Recovery mode, validazione tabelle ACPI (`DMAR`/`MCFG`/`FADT`).
 3. **Kernel operativo:** `poll()` e wait davvero bloccanti (`sleep_queue` su pipe/socket/timer `nanosleep`/input), ereditarietà FD tra processi (`dup2`/pipe in `spawn`), blitter GOP SSE2+WC (`PAT`), ACPI poweroff/reboot + `kernel_vfs_sync()`, test su PC fisico reale.
 4. **C++/Qt6 (quando si riprende):** `PT_TLS` nel loader ELF + `mlibc` (`sysdeps/voidos/`) + `libc++`/`libunwind` + `PCRE2`/`FreeType`/`HarfBuzz` + plugin QPA software su SHM.
+
+## HPL Stage 0 in Ring 3 (23 dicembre 2026) - parziale
+
+- QEMU TCG SMP 4, disco separato, 3/3 con C++, HPL e shell. Kernel SHA-256
+  595020f42821570057b16879a6dfaec8eace9a57e9fb2d0dfbda47efd2f0f960.
+  Log in `kernel/build/hpl/text-tools/boot-{1,2,3}/serial.log`.
+- HPL_STD_OK conferma 25 funzioni in sette moduli HPL portabili sotto HPL/std/.
+  Stage 0 risolve std/ anche da moduli annidati con HPL_STD_ROOT assoluta.
+  Il builder la imposta senza copiare i sorgenti. Test moduli 56 + 1 unitario
+  passati. Prova junction Windows bloccata da accesso negato a mklink /J.
+- hplwc.elf in sola lettura, 4 processi per boot. Due file contati (10 e
+  4356 byte), percorso assente (exit 2) e binario con NUL (exit 1).
+  Il runner confronta i risultati con Python. Input IPC da init, nessun comando
+  shell installato. run e run-ir superano 108 confronti ciascuno su 16 stringhe.
+  Nessuna misura temporale.
+- Dopo C++, init avvia /bin/hpl.elf se presente. Tre processi senza scrittura VFS
+  devono terminare con codice 1 per UTF-8 non valido, overflow signed e lettura
+  di un file mancante. Solo la prova positiva riceve il permesso di scrittura.
+  Esegue 2048 cicli con buffer da 8192 byte, stringhe condivise e crescita di lista.
+  La probe controlla struct, liste, somma checked, buffer, UTF-8, parsing interi,
+  conversione da double, argc/argv e getline via IPC, rifiuto sys_exec, lettura ELF e scrittura/rilettura
+  di /hpltest.tmp. Init rimuove il file dopo il successo. Usare un disco di prova pulito.
+- Il compositor in verifica avvia /bin/hplui.elf se presente. Prima del present verifica
+  superficie 320x200, 24000 pixel blu e almeno 20 pixel verdi dei glifi Cascadia Mono
+  (/bin/default.ttf). Marker HPL_RING3_OK, HPL_TTF_PIXELS_OK e HPL_UI_PRESENT_OK.
+- Avvio console con spawn_connected: primo pacchetto da 1 a 128 byte con argomenti
+  terminati da NUL (argv[0] non vuoto), poi input a pacchetti. Test con due argomenti
+  e due righe, CRLF a cavallo dei messaggi. Senza IPC resta SYS_CONSOLE_READ.
+- Input generato dal compositor: due pressioni consecutive senza rilascio producono
+  un solo HPL_CLICK 1. Dopo il rilascio la UI Stage 0 sostituisce la superficie con
+  quattro volte per processo. Il compositor verifica dimensioni, cambio SHM e pixel
+  dopo ogni resize. Sei avvii per boot: perdita del peer (exit 1), cinque chiusure via
+  CLOSE (exit 0). Ultimo frame 400x260 presentato prima del ritorno alla shell.
+- --check-abi confronta tipi LLVM di ritorno e parametri (32 console, 42 con UI).
+  File test/userspace/libc/file_test.c: 600 errori parziali simulati con retry di fflush.
+- --measure-heap collega un osservatore di test agli ELF HPL. Nei 3 boot il kernel
+  di produzione ha eseguito 6144 iterazioni console e 18 avvii UI con 72 resize.
+  Nei 27 ritorni da main (3 probe, 9 hplwc, 15 UI) 24924 allocazioni e altrettante
+  liberazioni, zero byte vivi e zero errori di unmap. Una slab da 65536 byte resta
+  mappata per riuso fino a fine processo. Il picco include la calibrazione iniziale.
+  Exit anticipati esclusi dal conteggio interno. A ogni chiusura UI, inclusa perdita
+  del peer, risorse globali invariate rispetto a prima della prima finestra HPL:
+  7440 pagine fisiche libere, 8043 pagine heap kernel libere, 3 processi e 1 canale.
+  Stress host allocatore 200000 operazioni. Nessuna prova continua di 30 minuti.
+- I builder C++ e HPL condividono i percorsi libc/include, posix e runtime
+  e aggiungono c++ solo ai sorgenti C++. I nomi pubblici degli header restano
+  invariati. Dopo lo spostamento dei 22 header, test host STL e unwind superati.
+- Da radice, con Python 3.12, hplc Stage 0, ELF di produzione aggiornati e un boot
+  ordinary-shell come modello (sostituire TEMPLATE e usare una destinazione nuova):
+  ```
+  python scripts/tooling/hpl_userspace.py . kernel/build/hpl userspace/hpl/probe.hpl kernel/build/hpl/user-hpl.elf --check-abi --measure-heap
+  python scripts/tooling/hpl_userspace.py . kernel/build/hpl userspace/hpl/smoke.hpl kernel/build/hpl/user-hplui.elf --ui --check-abi --measure-heap
+  python scripts/tooling/hpl_userspace.py . kernel/build/hpl userspace/apps/hplwc.hpl kernel/build/hpl/user-hplwc.elf --text-files-only --check-abi --measure-heap
+  python scripts/tooling/hpl_boot.py TEMPLATE kernel/build/meson-kernel kernel/build/hpl kernel/build/hpl/nuova-verifica --measure-heap --wc
+  ```
+- Disco ordinario invariato. Restano da verificare console diretta con permesso
+  CONSOLE, mouse e tastiera reali, resa visiva e PC fisico. Il resize automatico
+  riguarda solo le superfici gestite da Stage 0. I client diretti conservano il
+  puntatore ricevuto da hpl_platform_open e le dimensioni iniziali.

@@ -1,0 +1,441 @@
+#include <voidos/gui.hpp>
+#include <voidos/syscall.h>
+
+extern "C" {
+    #include "hpl_platform.h"
+    #include "hpl_ttf.h"
+    const HplTtfFont *hpl_font_open();
+    void hpl_font_close();
+    [[noreturn]] void _start();
+    [[noreturn]] void hpl_trap();
+}
+
+namespace {
+
+    constexpr uint32_t MAGIC = 0x564F4944U;
+    constexpr uint64_t SYS_SEND = 3;
+    constexpr uint64_t SYS_RECV = 4;
+    constexpr uint64_t SYS_IPC_CLOSE = 26;
+    constexpr int64_t WOULD_BLOCK = -6;
+
+    enum MessageKind : uint32_t {
+        CREATE = 1,
+        COMMIT = 3,
+        CLOSE = 4,
+        MOUSE = 6,
+        RESIZE = 9
+    };
+
+    struct Message {
+        uint32_t magic = MAGIC;
+        uint32_t kind;
+        uint32_t window;
+        uint32_t flags;
+        uint64_t shm;
+        uint64_t reserved;
+        int32_t  x;
+        int32_t  y;
+        uint32_t width;
+        uint32_t height;
+        char     title[48];
+    };
+
+    static_assert(sizeof(Message) == 96);
+    static_assert(offsetof(Message, title) == 48);
+
+    voidos::Surface *surface;
+    uint64_t         endpoint;
+    HplPlatformEvent state;
+    bool             managed_pixels;
+
+    // ====== send_message ======
+
+    bool send_message(const Message &message) {
+        uint64_t start = hpl_platform_now_ms();
+        for (unsigned attempt = 0; attempt < 4096; ++attempt) {
+            int64_t sent = void_syscall(SYS_SEND, endpoint, reinterpret_cast<uintptr_t>(&message), sizeof(message));
+            if (sent == sizeof(message)) {
+                return true;
+            }
+            if (sent != WOULD_BLOCK
+                || hpl_platform_now_ms() - start >= 250
+            ) {
+                return false;
+            }
+            void_syscall(SYS_YIELD, 0, 0, 0);
+        }
+        return false;
+    }
+
+    // ====== bounded ======
+
+    int32_t bounded(int32_t value, int32_t limit) {
+        if (value < 0) {
+            return 0;
+        }
+        return value < limit ? value : limit - 1;
+    }
+
+    // ====== resize_surface ======
+
+    bool resize_surface(const Message &request) {
+        voidos::DisplayInfo display{};
+        if (request.shm
+            || request.width < 160
+            || request.height < 120
+            || request.width > 8192
+            || request.height > 8192
+            || !voidos::query_display(display)
+            || request.width > display.Width
+            || request.height > display.Height
+        ) {
+            return false;
+        }
+
+        voidos::Surface next;
+        if (!next.create(request.width, request.height)) {
+            return false;
+        }
+        uint64_t bytes = static_cast<uint64_t>(request.width) * request.height * sizeof(uint32_t);
+        if (reinterpret_cast<uintptr_t>(next.pixels()) > 0x40000000ULL - bytes
+            || !next.publish()
+        ) {
+            return false;
+        }
+
+        Message response{};
+        response.kind = RESIZE;
+        response.window = 1;
+        response.width = request.width;
+        response.height = request.height;
+        response.shm = next.shm_id();
+        if (!send_message(response)) {
+            return false;
+        }
+        *surface = static_cast<voidos::Surface &&>(next);
+        state.width = request.width;
+        state.height = request.height;
+        return true;
+    }
+
+    }
+
+    extern "C" {
+
+    // ====== hpl_entry ======
+
+    [[noreturn, gnu::force_align_arg_pointer]] void hpl_entry(uint64_t arg) {
+        constexpr uint64_t connected = 1ULL << 63;
+        if (!(arg & connected)
+            || arg == connected
+        ) {
+            hpl_trap();
+        }
+        voidos::Surface storage;
+        surface = &storage;
+        endpoint = arg & ~connected;
+        _start();
+    }
+
+    // ====== hpl_platform_now_ms ======
+
+    uint64_t hpl_platform_now_ms() {
+        voidos::DisplayInfo info{};
+        if (!voidos::query_display(info)) {
+            hpl_trap();
+        }
+        return info.UptimeMs;
+    }
+
+    // ====== hpl_platform_open ======
+
+    int32_t hpl_platform_open(const char *title, int32_t width, int32_t height, uint32_t **out_pixels) {
+        if (!out_pixels) {
+            return 0;
+        }
+        *out_pixels = nullptr;
+        voidos::DisplayInfo info{};
+        if (!surface
+            || surface->valid()
+            || !endpoint
+            || !title
+            || width <= 0
+            || height <= 0
+            || width > 8192
+            || height > 8192
+            || !voidos::query_display(info)
+            || static_cast<uint32_t>(width) > info.Width
+            || static_cast<uint32_t>(height) > info.Height
+            || !surface->create(width, height)
+        ) {
+            return 0;
+        }
+
+        Message create{};
+        create.kind = CREATE;
+        create.shm = surface->shm_id();
+        create.width = width;
+        create.height = height;
+        for (size_t i = 0; i + 1 < sizeof(create.title) && title[i]; ++i) {
+            create.title[i] = title[i];
+        }
+
+        uint64_t bytes = static_cast<uint64_t>(width) * height * sizeof(uint32_t);
+        if (reinterpret_cast<uintptr_t>(surface->pixels()) > 0x40000000ULL - bytes
+            || !surface->publish()
+            || !send_message(create)
+        ) {
+            surface->release();
+            return 0;
+        }
+        state = {};
+        state.mouse_x = -1;
+        state.mouse_y = -1;
+        state.width = width;
+        state.height = height;
+        *out_pixels = surface->pixels();
+        return 1;
+    }
+
+    // ====== hpl_platform_poll_event ======
+
+    int32_t hpl_platform_poll_event(HplPlatformEvent *out_event) {
+        if (!surface
+            || !surface->valid()
+            || !out_event
+        ) {
+            return 0;
+        }
+
+        state.mouse_clicked = 0;
+        Message msg{};
+        int64_t count = void_syscall(SYS_RECV, endpoint, reinterpret_cast<uintptr_t>(&msg), sizeof(msg));
+        if (count == WOULD_BLOCK) {
+            *out_event = state;
+            return 0;
+        }
+        if (count != sizeof(msg)
+            || msg.magic != MAGIC
+            || msg.window != 1
+        ) {
+            hpl_platform_close();
+            hpl_trap();
+        }
+        if (msg.kind == CLOSE) {
+            state.should_close = 1;
+        }
+        else if (msg.kind == MOUSE) {
+            bool inside = msg.x >= 0
+                && msg.y >= 0
+                && msg.x < state.width
+                && msg.y < state.height;
+            state.mouse_x = inside ? msg.x : -1;
+            state.mouse_y = inside ? msg.y : -1;
+            int32_t down = msg.flags & 1U;
+            state.mouse_clicked = inside && down && !state.mouse_down;
+            state.mouse_down = down;
+        }
+        else if (msg.kind == RESIZE
+            && managed_pixels
+            && !resize_surface(msg)
+        ) {
+            hpl_trap();
+        }
+        *out_event = state;
+        return 1;
+    }
+
+    // ====== hpl_platform_present ======
+
+    void hpl_platform_present(const uint32_t *pixels, int32_t width, int32_t height) {
+        if (!surface
+            || !surface->valid()
+            || pixels != surface->pixels()
+            || width != state.width
+            || height != state.height
+        ) {
+            hpl_trap();
+        }
+        Message commit{};
+        commit.kind = COMMIT;
+        commit.window = 1;
+        commit.width = width;
+        commit.height = height;
+        if (!send_message(commit)) {
+            hpl_platform_close();
+            hpl_trap();
+        }
+    }
+
+    // ====== hpl_platform_close ======
+
+    void hpl_platform_close() {
+        managed_pixels = false;
+        hpl_font_close();
+        if (surface) {
+            surface->release();
+        }
+        if (endpoint) {
+            void_syscall(SYS_IPC_CLOSE, endpoint, 0, 0);
+            endpoint = 0;
+        }
+        state = {};
+    }
+
+    // ====== hpl_ui_open ======
+
+    void hpl_ui_open(const char *title, int32_t width, int32_t height) {
+        uint32_t *pixels = nullptr;
+        if (!hpl_platform_open(title, width, height, &pixels)) {
+            hpl_trap();
+        }
+        managed_pixels = true;
+    }
+
+    // ====== hpl_ui_frame ======
+
+    int32_t hpl_ui_frame() {
+        HplPlatformEvent event{};
+        hpl_platform_poll_event(&event);
+        return state.width > 0 && !event.should_close;
+    }
+
+    // ====== hpl_ui_width ======
+
+    int32_t hpl_ui_width() {
+        return state.width;
+    }
+
+    // ====== hpl_ui_height ======
+
+    int32_t hpl_ui_height() {
+        return state.height;
+    }
+
+    // ====== hpl_ui_clear ======
+
+    void hpl_ui_clear(uint32_t rgb) {
+        voidos::Canvas(*surface).clear(voidos::Color(0xFF000000U | rgb));
+    }
+
+    // ====== hpl_ui_rect ======
+
+    void hpl_ui_rect(
+        int32_t x, int32_t y, int32_t width, int32_t height,
+        uint32_t bg, int32_t border, uint32_t edge, int32_t radius
+    ) {
+        if (width <= 0
+            || height <= 0
+            || width > 8192
+            || height > 8192
+            || x <= -width
+            || y <= -height
+            || x >= state.width
+            || y >= state.height
+        ) {
+            return;
+        }
+        int32_t half = (width < height ? width : height) / 2;
+        radius = bounded(radius, half + 1);
+        border = bounded(border, half + 1);
+        voidos::Canvas canvas(*surface);
+        if (border) {
+            canvas.fill_rounded_rect({x, y, width, height}, radius, voidos::Color(edge | 0xFF000000U));
+        }
+        canvas.fill_rounded_rect(
+            {x + border, y + border, width - 2 * border, height - 2 * border},
+            radius > border ? radius - border : 0, voidos::Color(bg | 0xFF000000U)
+        );
+    }
+
+    // ====== hpl_ui_button ======
+
+    int32_t hpl_ui_button(
+        int32_t, int32_t x, int32_t y, int32_t width, int32_t height,
+        uint32_t bg, uint32_t hover, int32_t border, uint32_t edge,
+        uint32_t hover_edge, int32_t radius
+    ) {
+        bool inside = state.mouse_x >= 0
+            && state.mouse_y >= 0
+            && state.mouse_x >= x
+            && state.mouse_y >= y
+            && state.mouse_x < static_cast<int64_t>(x) + width
+            && state.mouse_y < static_cast<int64_t>(y) + height;
+        hpl_ui_rect(x, y, width, height, inside ? hover : bg, border, inside ? hover_edge : edge, radius);
+        if (inside
+            && state.mouse_clicked
+        ) {
+            state.mouse_clicked = 0;
+            return 1;
+        }
+        return 0;
+    }
+
+    // ====== blend_pixel ======
+
+    static void blend_pixel(int32_t x, int32_t y, uint32_t rgb, uint32_t alpha, void *user) {
+        if (!user
+            || x < 0
+            || y < 0
+            || x >= state.width
+            || y >= state.height
+            || alpha > 255
+        ) {
+            return;
+        }
+        auto *canvas = static_cast<voidos::Canvas *>(user);
+        canvas->put_pixel(x, y, voidos::Color((alpha << 24) | (rgb & 0xFFFFFFU)));
+    }
+
+    // ====== hpl_ui_text ======
+
+    void hpl_ui_text(
+        int32_t x, int32_t y, int32_t width, int32_t height,
+        const char *text, uint32_t color, int32_t align,
+        const char *, int32_t size, int32_t weight
+    ) {
+        if (!text
+            || width <= 0
+            || height <= 0
+            || width > 8192
+            || height > 8192
+            || x <= -width
+            || y <= -height
+            || x >= state.width
+            || y >= state.height
+        ) {
+            return;
+        }
+        const auto *font = hpl_font_open();
+        if (!font
+            || size < 1
+            || size > HPL_TTF_MAX_GLYPH_PX
+        ) {
+            hpl_trap();
+        }
+        int32_t length = hpl_ttf_measure_text(font, text, size);
+        if (length > 0
+            && length < width
+        ) {
+            int32_t offset = align == 1 ? (width - length) / 2 : (align == 2 ? width - length : 0);
+            x += offset;
+            width -= offset;
+        }
+        voidos::Canvas canvas(*surface);
+        HplTtfStyle style{weight, 0, 0, 0};
+        hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, &canvas);
+    }
+
+    // ====== hpl_ui_present ======
+
+    void hpl_ui_present() {
+        hpl_platform_present(surface->pixels(), state.width, state.height);
+        void_syscall(SYS_SLEEP_MS, 16, 0, 0);
+    }
+
+    // ====== hpl_ui_close ======
+
+    void hpl_ui_close() {
+        hpl_platform_close();
+    }
+}

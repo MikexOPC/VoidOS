@@ -553,6 +553,7 @@ pub struct ConnectedChild {
 // ====== spawn_connected ======
 
 #[cfg(not(test))]
+#[inline]
 pub fn spawn_connected(path: &[u8], budget: SpawnBudget, child: &mut ConnectedChild) -> i64 {
     let args = SpawnArgs {
         initial_arg: child as *mut ConnectedChild as u64,
@@ -566,6 +567,7 @@ pub fn spawn_connected(path: &[u8], budget: SpawnBudget, child: &mut ConnectedCh
 // ====== process_stop ======
 
 #[cfg(not(test))]
+#[inline]
 pub fn process_stop(pid: u64) -> i64 {
     raw_syscall(SYS_PROCESS_STOP, pid, 0, 0)
 }
@@ -573,6 +575,7 @@ pub fn process_stop(pid: u64) -> i64 {
 // ====== ipc_close ======
 
 #[cfg(not(test))]
+#[inline]
 pub fn ipc_close(handle: u64) -> i64 {
     raw_syscall(SYS_IPC_CLOSE, handle, 0, 0)
 }

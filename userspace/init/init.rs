@@ -190,12 +190,101 @@ fn run_vfs_supervisor() -> ! {
         libvoid::exit(79);
     }
 
+    let probe = libvoid::open(b"/bin/hpl.elf", libvoid::O_RDONLY);
+    if probe >= 0 {
+        if libvoid::close(probe as u64) != 0 {
+            libvoid::exit(80);
+        }
+        let budget = cpp_args.budget;
+        if !run_hpl(budget, b"/bin/hpl.elf\0--utf8\0", b"\xed\xa0\x80\n", 1)
+            || !run_hpl(budget, b"/bin/hpl.elf\0--overflow\0", b"2147483647\n", 1)
+            || !run_hpl(budget, b"/bin/hpl.elf\0--missing\0", b"", 1)
+        {
+            libvoid::exit(81);
+        }
+        let _ = libvoid::write_console(b"HPL_ERRORS_OK\n");
+        if !run_hpl(budget, b"/bin/hpl.elf\0--sum\0", b"19\r", 0)
+            || !check_hplwc(budget)
+            || libvoid::unlink(b"/hpltest.tmp") != 0
+        {
+            libvoid::exit(82);
+        }
+    }
+
     let message: &[u8] = match check_desktop() {
         Ok(()) => &SUPERVISOR_OK,
         Err(reason) => reason,
     };
     let written = libvoid::write_console(message);
     libvoid::exit(if written == message.len() as i64 { 0 } else { 67 });
+}
+
+// ====== check_hplwc ======
+
+fn check_hplwc(budget: libvoid::SpawnBudget) -> bool {
+    let fd = libvoid::open(b"/bin/hplwc.elf", libvoid::O_RDONLY);
+    if fd < 0 {
+        return true;
+    }
+    if libvoid::close(fd as u64) != 0 {
+        return false;
+    }
+    let run = |args: &[u8], code| {
+        launch_hpl(budget, b"/bin/hplwc.elf", args, &[], code)
+    };
+    run(b"/bin/hplwc.elf\0/missing/text.txt\0", 2)
+        && run(b"/bin/hplwc.elf\0/bin/init.elf\0", 1)
+        && run(b"/bin/hplwc.elf\0/hpltest.tmp\0", 0)
+        && run(b"/bin/hplwc.elf\0/bin/sample.txt\0", 0)
+}
+
+// ====== run_hpl ======
+
+fn run_hpl(budget: libvoid::SpawnBudget, args: &[u8], input: &[u8], expected: u64) -> bool {
+    let packets: &[&[u8]] = if expected == 0 {
+        &[input, b"\n23\n"]
+    }
+    else if input.is_empty() {
+        &[]
+    }
+    else {
+        &[input]
+    };
+    launch_hpl(budget, b"/bin/hpl.elf", args, packets, expected)
+}
+
+// ====== launch_hpl ======
+
+fn launch_hpl(
+    mut budget: libvoid::SpawnBudget,
+    path: &[u8],
+    args: &[u8],
+    input: &[&[u8]],
+    expected: u64,
+) -> bool {
+    budget.flags = if path == b"/bin/hpl.elf" && expected == 0 {
+        libvoid::BUDGET_FLAG_FS_WRITE
+    }
+    else {
+        0
+    };
+    let mut child = libvoid::ConnectedChild::default();
+    if libvoid::spawn_connected(path, budget, &mut child) <= 0 {
+        return false;
+    }
+    let send = |packet: &[u8]| libvoid::ipc_send(child.endpoint, packet) == packet.len() as i64;
+    let sent = send(args) && input.iter().all(|packet| send(packet));
+    if !sent {
+        let _ = libvoid::process_stop(child.pid);
+    }
+    let mut status = libvoid::WaitStatus::default();
+    let waited = libvoid::wait_pid(child.pid, Some(&mut status));
+    let closed = libvoid::ipc_close(child.endpoint);
+    sent
+        && waited == 0
+        && closed == 0
+        && status.exit_kind == libvoid::EXIT_KIND_NORMAL
+        && status.exit_code == expected
 }
 
 // ====== desktop_child_ok ======

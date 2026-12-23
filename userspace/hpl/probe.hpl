@@ -1,0 +1,232 @@
+#use "std/core/range.hpl";
+#use "std/memory/buffer.hpl";
+#use "std/collections/search.hpl";
+#use "std/text/strings.hpl";
+#use "std/io/console.hpl";
+#use "std/text/utf8.hpl";
+#use "std/fs/path.hpl";
+
+struct Pair {
+    int left;
+    int right;
+}
+
+// ====== check_move ======
+
+function check_move(): bool {
+    buffer bytes = buffer_new(5);
+    int index = 0;
+    while (index < 5) {
+        buffer_set(&let bytes, index, u8(index + 1));
+        let index = index + 1;
+    }
+    if (!buffer_move_range(&let bytes, 1, 0, 4)
+        || int(buffer_get(&bytes, 4)) != 4
+        || !buffer_move_range(&let bytes, 0, 1, 4)
+        || buffer_move_range(&let bytes, 0, 2, 4)
+        || buffer_move_range(&let bytes, -1, 0, 1)
+        || !buffer_move_range(&let bytes, 5, 5, 0)
+    ) {
+        return false;
+    }
+    let index = 0;
+    while (index < 4) {
+        if (int(buffer_get(&bytes, index)) != index + 1) {
+            return false;
+        }
+        let index = index + 1;
+    }
+    return true;
+}
+
+// ====== check_text ======
+
+function check_text(): bool {
+    string sample = "aè€🌍";
+    if (utf8_count(sample) != 4
+        || utf8_byte_offset(sample, 3) != 6
+        || utf8_byte_offset(sample, 4) != 10
+        || utf8_byte_offset(sample, 5) != -1
+        || utf8_width_at(sample, 2) != 0
+        || utf8_width_at(sample, -1) != 0
+        || utf8_count("") != 0
+    ) {
+        return false;
+    }
+    if (text_line_count("") != 0
+        || text_line_count("ab\n\n") != 2
+        || text_line_count("ab\ncd") != 2
+        || text_word_count("  \n") != 0
+        || text_word_count("ab\ncd  ef") != 3
+        || text_count_byte("aba", 97) != 2
+    ) {
+        return false;
+    }
+    return true;
+}
+
+// ====== main ======
+
+int main() {
+    if (arg_count() != 2) {
+        return 10;
+    }
+    if (arg_get(0) != "/bin/hpl.elf") {
+        return 14;
+    }
+    if (arg_get(1) == "--utf8") {
+        string invalid = getline();
+        return 17;
+    }
+    if (arg_get(1) == "--overflow") {
+        int maximum = parse_int(getline());
+        return maximum + 1;
+    }
+    if (arg_get(1) == "--missing") {
+        string missing = file_read("/missing/hpl.txt");
+        return 18;
+    }
+    if (arg_get(1) != "--sum") {
+        return 15;
+    }
+    int left = console_read_int();
+    int right = console_read_int();
+    Pair pair = Pair(left, right);
+    list<int> values = list_new();
+    list_push(&let values, pair.left);
+    list_push(&let values, pair.right);
+    int sum = values[0] + values[1];
+    string result = str_concat("sum=", int_to_str(sum));
+    if (result != "sum=42") {
+        return 16;
+    }
+    if (!file_exists("/bin/init.elf")) {
+        return 2;
+    }
+    string image = file_read("/bin/init.elf");
+    if (str_slice(image, 1, 4) != "ELF") {
+        return 3;
+    }
+    if (sys_exec("disabled") != -1) {
+        return 4;
+    }
+    if (parse_int("-42") != -42) {
+        return 5;
+    }
+    if (int(parse_u32("+42")) != sum) {
+        return 6;
+    }
+    if (int(42.75) != sum) {
+        return 7;
+    }
+    buffer data = buffer_new(32);
+    int last: u8 = u8(sum);
+    buffer_set(&let data, 31, last);
+    if (int(buffer_get(&data, 31)) != sum) {
+        return 8;
+    }
+    string utf = str_concat("HPL ", "caffè");
+    if (str_slice(utf, 8, 10) != "è") {
+        return 9;
+    }
+    if (file_write("/missing/hpl.txt", "invalid")) {
+        return 19;
+    }
+    int round = 0;
+    while (round < 2048) {
+        string owned = str_concat(utf, int_to_str(round));
+        string retained = owned;
+        let owned = "changed";
+        if (str_slice(retained, 0, 10) != utf) {
+            return 20;
+        }
+        buffer scratch = buffer_new(8192);
+        buffer_set(&let scratch, 8191, last);
+        if (buffer_get(&scratch, 8191) != last) {
+            return 21;
+        }
+        list_push(&let values, round);
+        let round = round + 1;
+    }
+    if (values[2049] != 2047) {
+        return 22;
+    }
+    if (file_exists("/hpltest.tmp")) {
+        return 11;
+    }
+    if (!file_write("/hpltest.tmp", utf)) {
+        return 12;
+    }
+    if (file_read("/hpltest.tmp") != utf) {
+        return 13;
+    }
+    if (!range_fits(32, 32, 0)
+        || range_fits(32, 31, 2147483647)
+    ) {
+        return 23;
+    }
+    if (clamp_int(42, 0, 31) != 31) {
+        return 24;
+    }
+    if (!buffer_fill_range(&let data, 3, 5, 65)) {
+        return 25;
+    }
+    if (buffer_fill_range(&let data, 31, 2, 65)) {
+        return 26;
+    }
+    if (buffer_find_byte(&data, 65) != 3
+        || int(buffer_get(&data, 31)) != sum
+    ) {
+        return 27;
+    }
+    list<int> sorted = list_new();
+    list_push(&let sorted, 5);
+    list_push(&let sorted, 9);
+    list_push(&let sorted, 9);
+    if (list_lower_bound(&sorted, 9) != 1
+        || list_find_int(&sorted, 6) != -1
+    ) {
+        return 28;
+    }
+    if (text_trim_spaces("  void  ") != "void"
+        || !text_starts_with(utf, "HPL")
+    ) {
+        return 29;
+    }
+    if (path_name("/bin/init.elf") != "init.elf"
+        || path_extension("/bin/.conf") != ""
+    ) {
+        return 30;
+    }
+    if (path_extension("dir.v1/test.hpl") != "hpl") {
+        return 31;
+    }
+    if (!check_move()) {
+        return 32;
+    }
+    if (list_count_sorted(&sorted, 9) != 2
+        || list_count_sorted(&sorted, 7) != 0
+        || list_upper_bound(&sorted, 10) != 3
+    ) {
+        return 33;
+    }
+    if (!text_ends_with(utf, str_slice(utf, 8, 10))
+        || text_ends_with("a", "ab")
+        || text_find_byte(utf, 32) != 3
+    ) {
+        return 34;
+    }
+    if (path_parent("/bin//test/") != "/bin"
+        || path_parent("/") != "/"
+        || path_parent("") != "."
+        || path_parent("file") != "."
+    ) {
+        return 35;
+    }
+    if (!check_text()) {
+        return 36;
+    }
+    console_write_line("HPL_STD_OK");
+    console_write_line(str_concat("HPL_RING3_OK ", result));
+    return 0;
+}

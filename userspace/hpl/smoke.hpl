@@ -1,0 +1,25 @@
+// ====== main ======
+
+int main() {
+    int clicks = 0;
+    window("VoidOS HPL", 320, 200) {
+        Button panel {
+            width: 240px;
+            height: 100px;
+            background: #3674CE;
+            OnClick {
+                let clicks = clicks + 1;
+                print("HPL_CLICK %d\n", clicks);
+            }
+        }
+        Text {
+            text: "VoidOS HPL";
+            text_color: #00FF00;
+        }
+    }
+    if (clicks != 1) {
+        return 1;
+    }
+    print("HPL_CLOSE_OK\n");
+    return 0;
+}

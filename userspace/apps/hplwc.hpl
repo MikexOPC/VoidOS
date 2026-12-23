@@ -1,0 +1,28 @@
+#use "std/text/strings.hpl";
+#use "std/text/utf8.hpl";
+#use "std/io/console.hpl";
+
+// ====== main ======
+
+int main() {
+    if (arg_count() != 2) {
+        console_write_line("usage: hplwc <file>");
+        return 2;
+    }
+    string path = arg_get(1);
+    if (!file_exists(path)) {
+        console_write_line("hplwc: cannot open file");
+        return 2;
+    }
+    string text = file_read(path);
+    int characters = utf8_count(text);
+    if (characters < 0) {
+        console_write_line("hplwc: invalid UTF-8");
+        return 3;
+    }
+    int lines = text_line_count(text);
+    int words = text_word_count(text);
+    int bytes = str_len(text);
+    print("lines=%d words=%d chars=%d bytes=%d %s\n", lines, words, characters, bytes, path);
+    return 0;
+}
