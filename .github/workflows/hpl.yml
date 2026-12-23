@@ -8,10 +8,22 @@ on:
   push:
     paths:
       - 'HPL/**'
+      - 'userspace/hpl/**'
+      - 'userspace/apps/hplwc.hpl'
+      - 'userspace/libc/**'
+      - 'test/userspace/libc/**'
+      - 'scripts/tooling/*_userspace.py'
+      - 'scripts/tooling/hpl_boot.py'
       - '.github/workflows/hpl.yml'
   pull_request:
     paths:
       - 'HPL/**'
+      - 'userspace/hpl/**'
+      - 'userspace/apps/hplwc.hpl'
+      - 'userspace/libc/**'
+      - 'test/userspace/libc/**'
+      - 'scripts/tooling/*_userspace.py'
+      - 'scripts/tooling/hpl_boot.py'
       - '.github/workflows/hpl.yml'
   workflow_dispatch:
 
@@ -61,3 +73,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "HPL Cargo tests failed (exit $LASTEXITCODE)"
           }
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build VoidOS Ring 3 applications and check LLVM signatures
+        run: |
+          $build = 'kernel/build/hpl'
+          $builder = 'scripts/tooling/hpl_userspace.py'
+          cargo build --locked --manifest-path HPL/Cargo.toml --bin hplc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python $builder . $build userspace/hpl/probe.hpl "$build/user-hpl.elf" --check-abi --measure-heap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python $builder . $build userspace/apps/hplwc.hpl "$build/user-hplwc.elf" --check-abi --text-files-only --measure-heap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python $builder . $build userspace/hpl/smoke.hpl "$build/user-hplui.elf" --check-abi --ui --measure-heap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
