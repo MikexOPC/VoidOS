@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #ifdef VOIDC_UNWIND_HOST_TEST
-#include "userspace/libc/include/unwind.h"
+#include "userspace/libc/include/runtime/unwind.h"
 #else
 #include <unwind.h>
 #endif

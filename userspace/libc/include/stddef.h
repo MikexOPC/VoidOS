@@ -1,8 +1,13 @@
 #ifndef VOIDC_STDDEF_H
 #define VOIDC_STDDEF_H
 
+#if defined(_WIN64)
+typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
+#else
 typedef unsigned long size_t;
 typedef long ptrdiff_t;
+#endif
 
 #ifndef __cplusplus
 #ifndef NULL

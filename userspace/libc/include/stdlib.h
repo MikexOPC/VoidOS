@@ -7,6 +7,17 @@
 extern "C" {
 #endif
 
+typedef struct {
+    size_t Allocations;
+    size_t Releases;
+    size_t LiveBytes;
+    size_t PeakBytes;
+    size_t MappedBytes;
+    size_t UnmapErrors;
+} VOIDC_HEAP_STATS;
+
+void voidc_heap_stats(VOIDC_HEAP_STATS *out);
+
 void *malloc(size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);

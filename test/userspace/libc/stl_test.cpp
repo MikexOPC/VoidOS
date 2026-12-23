@@ -6,14 +6,14 @@
 #define VOIDC_STL_HOST_TEST 1
 #define VOIDC_STD_NS void_std
 
-#include "userspace/libc/include/utility"
-#include "userspace/libc/include/memory"
-#include "userspace/libc/include/vector"
-#include "userspace/libc/include/string"
-#include "userspace/libc/include/functional"
-#include "userspace/libc/include/atomic"
-#include "userspace/libc/include/algorithm"
-#include "userspace/libc/include/unordered_map"
+#include "userspace/libc/include/c++/utility"
+#include "userspace/libc/include/c++/memory"
+#include "userspace/libc/include/c++/vector"
+#include "userspace/libc/include/c++/string"
+#include "userspace/libc/include/c++/functional"
+#include "userspace/libc/include/c++/atomic"
+#include "userspace/libc/include/c++/algorithm"
+#include "userspace/libc/include/c++/unordered_map"
 
 namespace {
 

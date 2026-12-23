@@ -128,7 +128,6 @@ int main(void) {
     voidc_free(big);
     assert(active_mappings == before);
 
-    // 5. Extra empty 64 KiB slabs are unmapped when freed; 2000-op randomized stress.
     void *slab_fillers[16];
     for (size_t i = 0U; i < 16U; ++i) {
         slab_fillers[i] = voidc_malloc(16U * 1024U);
@@ -146,7 +145,7 @@ int main(void) {
     memset(slots, 0, sizeof(slots));
     memset(sizes, 0, sizeof(sizes));
     uint64_t rng = 0x123456789ABCDEF0ULL;
-    for (size_t iter = 0U; iter < 2000U; ++iter) {
+    for (size_t iter = 0U; iter < 200000U; ++iter) {
         rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
         size_t idx = (size_t)((rng >> 32) % 32U);
         if (slots[idx]) {
@@ -157,7 +156,10 @@ int main(void) {
                 size_t next_sz = (size_t)(((rng >> 16) % 2048U) + 16U);
                 uint8_t *grown_p = (uint8_t *)voidc_realloc(slots[idx], next_sz);
                 assert(grown_p != NULL);
-                assert(grown_p[0] == tag);
+                size_t kept = sizes[idx] < next_sz ? sizes[idx] : next_sz;
+                for (size_t byte = 0; byte < kept; ++byte) {
+                    assert(grown_p[byte] == tag);
+                }
                 memset(grown_p, tag, next_sz);
                 slots[idx] = grown_p;
                 sizes[idx] = next_sz;
@@ -182,7 +184,23 @@ int main(void) {
         }
     }
 
+    assert(active_mappings == 1U);
+
+    uint8_t *block = voidc_malloc(32768U);
+    assert(block != NULL);
+    memset(block, 0x5a, 32768U);
+    assert(voidc_realloc(block, SIZE_MAX) == NULL);
+    assert(block[0] == 0x5a && block[32767] == 0x5a);
+    uint8_t *small = voidc_realloc(block, 17U);
+    assert(small != NULL);
+    uint8_t *large = voidc_realloc(small, 65537U);
+    assert(large != NULL);
+    for (size_t byte = 0; byte < 17U; ++byte) {
+        assert(large[byte] == 0x5a);
+    }
+    voidc_free(large);
+    assert(active_mappings == 1U);
     cleanup_all_mappings();
-    printf("PASS: userspace_libc_malloc_host (align16, split/coalesce, double-free, calloc overflow, realloc, large munmap, empty slab release, 2000-op fuzz)\n");
+    printf("PASS: userspace_libc_malloc_host (align16, split/coalesce, double-free, calloc overflow, realloc, large munmap, empty slab release, 200000-op fuzz)\n");
     return 0;
 }

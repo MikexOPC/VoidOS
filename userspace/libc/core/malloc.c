@@ -42,7 +42,7 @@ typedef struct VOIDC_BLOCK {
     uint32_t            IsFree;
     struct VOIDC_BLOCK *Next;
     struct VOIDC_BLOCK *Prev;
-    uint64_t            Reserved;
+    uint64_t            Requested;
 } VOIDC_BLOCK;
 
 _Static_assert((sizeof(VOIDC_BLOCK) % VOIDC_ALIGN) == 0U, "VOIDC_BLOCK 16-byte aligned");
@@ -50,7 +50,38 @@ _Static_assert((sizeof(VOIDC_BLOCK) % VOIDC_ALIGN) == 0U, "VOIDC_BLOCK 16-byte a
 static VOIDC_BLOCK *heap_head = NULL;
 #ifndef VOIDC_HOST_TEST
 static pthread_mutex_t heap_mutex = PTHREAD_MUTEX_INITIALIZER;
+static VOIDC_HEAP_STATS stats;
+
+// ====== voidc_heap_stats ======
+
+void voidc_heap_stats(VOIDC_HEAP_STATS *out) {
+    if (!out) {
+        return;
+    }
+    VOIDC_HEAP_LOCK();
+    *out = stats;
+    VOIDC_HEAP_UNLOCK();
+}
+#else
+static struct {
+    size_t Allocations;
+    size_t Releases;
+    size_t LiveBytes;
+    size_t PeakBytes;
+    size_t MappedBytes;
+    size_t UnmapErrors;
+} stats;
 #endif
+
+// ====== record_size_private ======
+
+static void record_size_private(VOIDC_BLOCK *blk, size_t size) {
+    stats.LiveBytes += size;
+    if (stats.LiveBytes > stats.PeakBytes) {
+        stats.PeakBytes = stats.LiveBytes;
+    }
+    blk->Requested = size;
+}
 
 // ====== align_up_private ======
 
@@ -77,10 +108,15 @@ static void *os_map_private(size_t bytes) {
 
 static void os_unmap_private(void *addr, size_t bytes) {
 #ifdef VOIDC_HOST_TEST
-    (void)voidc_host_munmap(addr, bytes);
+    int result = voidc_host_munmap(addr, bytes);
 #else
-    (void)munmap(addr, bytes);
+    int result = munmap(addr, bytes);
 #endif
+    if (result != 0) {
+        ++stats.UnmapErrors;
+        return;
+    }
+    stats.MappedBytes -= bytes;
 }
 
 // ====== add_slab_private ======
@@ -100,6 +136,7 @@ static VOIDC_BLOCK *add_slab_private(void) {
     if (heap_head) {
         heap_head->Prev = blk;
     }
+    stats.MappedBytes += VOIDC_SLAB_BYTES;
     heap_head = blk;
     return blk;
 }
@@ -216,6 +253,11 @@ void *VOIDC_MALLOC_FN(size_t size) {
         blk->IsFree = 0U;
         blk->Next = NULL;
         blk->Prev = NULL;
+        VOIDC_HEAP_LOCK();
+        stats.MappedBytes += total;
+        ++stats.Allocations;
+        record_size_private(blk, size);
+        VOIDC_HEAP_UNLOCK();
         return (void *)(blk + 1);
     }
 
@@ -228,6 +270,8 @@ void *VOIDC_MALLOC_FN(size_t size) {
             split_block_private(cur, aligned);
             cur->IsFree = 0U;
             cur->Magic = VOIDC_MAGIC_LIVE;
+            ++stats.Allocations;
+            record_size_private(cur, size);
             VOIDC_HEAP_UNLOCK();
             return (void *)(cur + 1);
         }
@@ -241,6 +285,8 @@ void *VOIDC_MALLOC_FN(size_t size) {
     split_block_private(slab, aligned);
     slab->IsFree = 0U;
     slab->Magic = VOIDC_MAGIC_LIVE;
+    ++stats.Allocations;
+    record_size_private(slab, size);
     VOIDC_HEAP_UNLOCK();
     return (void *)(slab + 1);
 }
@@ -275,13 +321,16 @@ void VOIDC_FREE_FN(void *ptr) {
     ) {
         return;
     }
+    VOIDC_HEAP_LOCK();
+    ++stats.Releases;
+    stats.LiveBytes -= blk->Requested;
     if (blk->IsLarge) {
         size_t total = blk->Size + sizeof(VOIDC_BLOCK);
         blk->Magic = 0ULL;
         os_unmap_private(blk, total);
+        VOIDC_HEAP_UNLOCK();
         return;
     }
-    VOIDC_HEAP_LOCK();
     blk->IsFree = 1U;
     blk->Magic = VOIDC_MAGIC_FREE;
     blk = coalesce_adjacent_private(blk);
@@ -306,13 +355,17 @@ void *VOIDC_REALLOC_FN(void *ptr, size_t size) {
         return NULL;
     }
     if (blk->Size >= size) {
+        VOIDC_HEAP_LOCK();
+        stats.LiveBytes -= blk->Requested;
+        record_size_private(blk, size);
+        VOIDC_HEAP_UNLOCK();
         return ptr;
     }
     void *fresh = VOIDC_MALLOC_FN(size);
     if (!fresh) {
         return NULL;
     }
-    memcpy(fresh, ptr, blk->Size);
+    memcpy(fresh, ptr, blk->Requested);
     VOIDC_FREE_FN(ptr);
     return fresh;
 }
@@ -320,5 +373,6 @@ void *VOIDC_REALLOC_FN(void *ptr, size_t size) {
 #ifdef VOIDC_HOST_TEST
 void voidc_host_reset_heap(void) {
     heap_head = NULL;
+    memset(&stats, 0, sizeof(stats));
 }
 #endif

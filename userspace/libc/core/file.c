@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <voidos/syscall.h>
 
 #define VOIDC_FILE_BUF_SIZE 4096U
 
@@ -27,6 +28,24 @@ static struct voidc_file g_stderr_file = { STDERR_FILENO, 0, 0, 0, NULL, 0U, 0U,
 FILE *stdin  = &g_stdin_file;
 FILE *stdout = &g_stdout_file;
 FILE *stderr = &g_stderr_file;
+
+// ====== stream_write ======
+
+static ssize_t stream_write(FILE *stream, const void *data, size_t count) {
+    if (!stream->Owned) {
+        return write(stream->Fd, data, count);
+    }
+
+    size_t chunk = count > 256U ? 256U : count;
+    int64_t result = void_syscall(SYS_WRITE_FILE, (uint32_t)stream->Fd, (uintptr_t)data, chunk);
+    if (result <= 0
+        || (uint64_t)result > chunk
+    ) {
+        errno = result == -6 ? EAGAIN : EIO;
+        return -1;
+    }
+    return (ssize_t)result;
+}
 
 // ====== fopen ======
 
@@ -90,8 +109,13 @@ int fflush(FILE *stream) {
     ) {
         size_t sent = 0U;
         while (sent < stream->BufLen) {
-            ssize_t n = write(stream->Fd, stream->Buf + sent, stream->BufLen - sent);
+            ssize_t n = stream_write(stream, stream->Buf + sent, stream->BufLen - sent);
             if (n <= 0) {
+                if (sent > 0) {
+                    stream->BufLen -= sent;
+                    memmove(stream->Buf, stream->Buf + sent, stream->BufLen);
+                    stream->BufPos = 0;
+                }
                 stream->Err = 1;
                 return EOF;
             }
@@ -206,7 +230,7 @@ size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) {
 
     if (!stream->Buf) {
         while (done < total) {
-            ssize_t n = write(stream->Fd, src + done, total - done);
+            ssize_t n = stream_write(stream, src + done, total - done);
             if (n <= 0) {
                 stream->Err = 1;
                 break;

@@ -1,10 +1,12 @@
 """Build a VoidOS Ring 3 C++17 ELF64 PIE binary against userspace/libc."""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def find_clang_pair() -> tuple[str, str]:
@@ -40,6 +42,31 @@ def run(cmd: list[str]) -> None:
         sys.exit(res.returncode)
 
 
+# ====== write_compile_commands ======
+
+def write_compile_commands(directory, entries):
+    database = directory / "compile_commands.json"
+    content = json.dumps(entries, indent=4) + "\n"
+    if database.exists() and database.read_text(encoding="utf-8") == content:
+        return
+    with TemporaryDirectory(dir=directory) as tmp:
+        output = Path(tmp) / database.name
+        output.write_text(content, encoding="utf-8")
+        output.replace(database)
+
+
+# ====== libc_includes ======
+
+def libc_includes(libc: Path, *, cxx: bool) -> list[str]:
+    include = libc / "include"
+    paths = [include, include / "posix", include / "runtime"]
+    if cxx:
+        paths.append(include / "c++")
+    return [f"-I{path}" for path in paths]
+
+
+# ====== main ======
+
 def main() -> None:
     if len(sys.argv) != 5:
         print("usage: cpp_userspace.py <repo> <build_dir> <app_src> <out_elf>", file=sys.stderr)
@@ -56,7 +83,7 @@ def main() -> None:
     obj_dir = build_dir / "voidc-obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
 
-    inc = str(repo / "userspace" / "libc" / "include")
+    libc = repo / "userspace" / "libc"
     common = [
         "--target=x86_64-unknown-none-elf",
         "-ffreestanding",
@@ -66,13 +93,12 @@ def main() -> None:
         "-Wall",
         "-Wextra",
         "-Werror",
-        f"-I{inc}",
     ]
-    cflags = common + ["-std=c11"]
-    cxxflags_rt = common + ["-std=c++17", "-fno-exceptions", "-funwind-tables"]
-    cxxflags_app = common + ["-std=c++17", "-fexceptions", "-funwind-tables", "-ftls-model=local-exec"]
+    cflags = common + libc_includes(libc, cxx=False) + ["-std=c11"]
+    cxxflags = common + libc_includes(libc, cxx=True)
+    cxxflags_rt = cxxflags + ["-std=c++17", "-fno-exceptions", "-funwind-tables"]
+    cxxflags_app = cxxflags + ["-std=c++17", "-fexceptions", "-funwind-tables", "-ftls-model=local-exec"]
 
-    libc = repo / "userspace" / "libc"
     sources: list[tuple[str, list[str], Path, Path]] = [
         (cc, common, libc / "sys" / "crt0.S", obj_dir / "crt0.o"),
         (cc, common, libc / "cxx" / "unwind_asm.S", obj_dir / "unwind_asm.o"),
@@ -96,8 +122,16 @@ def main() -> None:
     ]
 
     objs: list[str] = []
+    commands = []
     for compiler, flags, src, dst in sources:
-        run([compiler, *flags, "-c", str(src), "-o", str(dst)])
+        arguments = [compiler, *flags, "-c", str(src), "-o", str(dst)]
+        run(arguments)
+        if src.suffix in (".c", ".cpp"):
+            commands.append({
+                "directory": str(Path.cwd()),
+                "file": str(src.resolve()),
+                "arguments": arguments,
+            })
         objs.append(str(dst))
 
     linker_script = str(libc / "sys" / "link-cpp.ld")
@@ -113,6 +147,7 @@ def main() -> None:
         *objs,
         "-o", str(out_elf),
     ])
+    write_compile_commands(obj_dir, commands)
 
 
 if __name__ == "__main__":
