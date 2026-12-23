@@ -1,0 +1,53 @@
+#use "std/core/range.hpl";
+
+// ====== buffer_fill_range ======
+
+public function buffer_fill_range(&let buffer data, int start, int count, int value): bool {
+    if (value < 0
+        || value > 255
+        || !range_fits(buffer_len(data), start, count)
+    ) {
+        return false;
+    }
+    int stop = start + count;
+    while (start < stop) {
+        buffer_set(data, start, u8(value));
+        let start = start + 1;
+    }
+    return true;
+}
+
+// ====== buffer_find_byte ======
+
+public function buffer_find_byte(&buffer data, int value): int {
+    int index = 0;
+    while (index < buffer_len(data)) {
+        if (int(buffer_get(data, index)) == value) {
+            return index;
+        }
+        let index = index + 1;
+    }
+    return -1;
+}
+
+// ====== buffer_move_range ======
+
+public function buffer_move_range(&let buffer data, int dst, int src, int count): bool {
+    int size = buffer_len(data);
+    if (!range_fits(size, src, count)
+        || !range_fits(size, dst, count)
+    ) {
+        return false;
+    }
+    int index = 0;
+    while (index < count) {
+        int offset = index;
+        if (dst > src) {
+            let offset = count - 1 - index;
+        }
+        int byte: u8 = buffer_get(data, src + offset);
+        buffer_set(data, dst + offset, byte);
+        let index = index + 1;
+    }
+    return true;
+}

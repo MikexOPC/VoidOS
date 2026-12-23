@@ -1,0 +1,113 @@
+// ====== utf8_lead_width ======
+
+function utf8_lead_width(int first): int {
+    if (first < 128) {
+        return 1;
+    }
+    if (first < 194
+        || first > 244
+    ) {
+        return 0;
+    }
+    if (first < 224) {
+        return 2;
+    }
+    if (first < 240) {
+        return 3;
+    }
+    return 4;
+}
+
+// ====== utf8_second_valid ======
+
+function utf8_second_valid(int first, int second): bool {
+    if (first == 224
+        && second < 160
+    ) {
+        return false;
+    }
+    if (first == 237
+        && second >= 160
+    ) {
+        return false;
+    }
+    if (first == 240
+        && second < 144
+    ) {
+        return false;
+    }
+    if (first == 244
+        && second >= 144
+    ) {
+        return false;
+    }
+    return true;
+}
+
+// ====== utf8_width_at ======
+
+public function utf8_width_at(string text, int offset): int {
+    int size = str_len(text);
+    if (offset < 0
+        || offset >= size
+    ) {
+        return 0;
+    }
+    int first = int(str_byte_at(text, offset));
+    int width = utf8_lead_width(first);
+    if (width > size - offset) {
+        return 0;
+    }
+    int index = 1;
+    while (index < width) {
+        int next = int(str_byte_at(text, offset + index));
+        if (next < 128
+            || next > 191
+        ) {
+            return 0;
+        }
+        if (index == 1
+            && !utf8_second_valid(first, next)
+        ) {
+            return 0;
+        }
+        let index = index + 1;
+    }
+    return width;
+}
+
+// ====== utf8_count ======
+
+public function utf8_count(string text): int {
+    int size = str_len(text);
+    int offset = 0;
+    int count = 0;
+    while (offset < size) {
+        int width = utf8_width_at(text, offset);
+        if (width == 0) {
+            return -1;
+        }
+        let offset = offset + width;
+        let count = count + 1;
+    }
+    return count;
+}
+
+// ====== utf8_byte_offset ======
+
+public function utf8_byte_offset(string text, int position): int {
+    if (position < 0) {
+        return -1;
+    }
+    int offset = 0;
+    int index = 0;
+    while (index < position) {
+        int width = utf8_width_at(text, offset);
+        if (width == 0) {
+            return -1;
+        }
+        let offset = offset + width;
+        let index = index + 1;
+    }
+    return offset;
+}

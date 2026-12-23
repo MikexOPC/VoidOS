@@ -102,3 +102,95 @@ fn test_module_cli_reports_errors_before_any_output() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("main.hpl:1:1: errore[E0805]"));
     }
 }
+
+// ====== standard_text_engines ====== //
+
+#[test]
+fn standard_text_engines() {
+    let source = r#"
+        #use "std/text/utf8.hpl";
+        #use "std/text/strings.hpl";
+        int main() {
+            string s = str_concat("è a", int_to_str(42));
+            print("%d %d %d %s", str_len(s), utf8_count(s), text_word_count(s), str_slice(s, 3, 6));
+            return 0;
+        }
+    "#;
+    let files = Fixture::create_files("standard_text", &[("main.hpl", source)]);
+    for engine in ["run", "run-ir"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hplc"))
+            .env(
+                "HPL_STD_ROOT",
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("std"),
+            )
+            .arg(engine)
+            .arg(files.directory.join("main.hpl"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"6 5 2 a42");
+    }
+}
+
+// ====== standard_imports ====== //
+
+#[test]
+fn standard_imports() {
+    let files = Fixture::create_files(
+        "standard_imports",
+        &[
+            (
+                "app/main.hpl",
+                r#"#use "sub/item.hpl"; int main() { return item(); }"#,
+            ),
+            (
+                "app/sub/item.hpl",
+                r#"#use "std/core/value.hpl"; public function item(): int { return value(); }"#,
+            ),
+            ("app/sub/std/core/value.hpl", "invalid"),
+            (
+                "library/core/value.hpl",
+                r#"#use "inner.hpl"; public function value(): int { return inner(); }"#,
+            ),
+            (
+                "library/core/inner.hpl",
+                "public function inner(): int { return 0; }",
+            ),
+        ],
+    );
+    for command in ["run", "run-ir"] {
+        let mut compiler = Command::new(env!("CARGO_BIN_EXE_hplc"));
+        compiler
+            .arg(command)
+            .arg(files.directory.join("app/main.hpl"));
+        let output = compiler
+            .env("HPL_STD_ROOT", files.directory.join("library"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !compiler
+                .env("HPL_STD_ROOT", "relative")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            !compiler
+                .env_remove("HPL_STD_ROOT")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}

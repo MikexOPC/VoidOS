@@ -1,0 +1,11 @@
+// ====== console_read_int ======
+
+public function console_read_int(): int {
+    return parse_int(getline());
+}
+
+// ====== console_write_line ======
+
+public function void console_write_line(string message) {
+    print("%s\n", message);
+}

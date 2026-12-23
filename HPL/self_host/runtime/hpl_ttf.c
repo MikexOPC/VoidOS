@@ -15,6 +15,13 @@ typedef struct {
     uint8_t on_curve;
 } TtfPoint;
 
+typedef struct {
+    TtfEdge  edges[HPL_TTF_MAX_EDGES];
+    TtfPoint points[HPL_TTF_MAX_POINTS];
+    uint8_t  flags[HPL_TTF_MAX_POINTS];
+    uint16_t ends[HPL_TTF_MAX_CONTOURS];
+} TtfScratch;
+
 // ====== ttf_in_bounds ====== //
 static int ttf_in_bounds(size_t size, size_t off, size_t len) {
     return off <= size && len <= (size - off);
@@ -293,6 +300,7 @@ static void ttf_rasterize_glyph(
     HplTtfStyle style,
     HplTtfBlendFn blend,
     void *user,
+    TtfScratch *scratch,
     int depth
 ) {
     if (depth > 4) return;
@@ -333,14 +341,14 @@ static void ttf_rasterize_glyph(
             cur += skip;
             int32_t cx = origin_x + (int32_t)((float)dx * scale + (dx >= 0 ? 0.5f : -0.5f));
             int32_t cy = baseline_y - (int32_t)((float)dy * scale + (dy >= 0 ? 0.5f : -0.5f));
-            ttf_rasterize_glyph(font, cgid, cx, cy, scale, rgb, style, blend, user, depth + 1);
+            ttf_rasterize_glyph(font, cgid, cx, cy, scale, rgb, style, blend, user, scratch, depth + 1);
             if (!(cflags & 0x0020u)) break;
         }
         return;
     }
     if (num_contours == 0 || num_contours > HPL_TTF_MAX_CONTOURS) return;
 
-    uint16_t end_pts[HPL_TTF_MAX_CONTOURS];
+    uint16_t *end_pts = scratch->ends;
     size_t cur = (size_t)goff + 10u;
     for (int c = 0; c < num_contours; c++) {
         if (!ttf_u16(font->data, font->size, cur, &end_pts[c])) return;
@@ -354,8 +362,8 @@ static void ttf_rasterize_glyph(
     cur += 2u + (size_t)instr_len;
     if (!ttf_in_bounds(font->size, cur, 1u)) return;
 
-    uint8_t flags[HPL_TTF_MAX_POINTS];
-    TtfPoint pts[HPL_TTF_MAX_POINTS];
+    uint8_t *flags = scratch->flags;
+    TtfPoint *pts = scratch->points;
     for (int i = 0; i < num_pts; ) {
         if (!ttf_in_bounds(font->size, cur, 1u)) return;
         uint8_t f = font->data[cur++];
@@ -402,7 +410,7 @@ static void ttf_rasterize_glyph(
         pts[i].y = y;
     }
 
-    TtfEdge edges[HPL_TTF_MAX_EDGES];
+    TtfEdge *edges = scratch->edges;
     int edge_count = 0;
     int start = 0;
     float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
@@ -591,6 +599,10 @@ void hpl_ttf_draw_text_styled(
     if (pixel_height > HPL_TTF_MAX_GLYPH_PX) pixel_height = HPL_TTF_MAX_GLYPH_PX;
     float scale = (float)pixel_height / (float)font->units_per_em;
     int32_t baseline_y = y + (int32_t)((float)font->ascender * scale + 0.5f);
+    TtfScratch *scratch = (TtfScratch *)malloc(sizeof(TtfScratch));
+    if (!scratch) {
+        return;
+    }
     float pen_x = (float)x;
     uint16_t prev_gid = 0u;
     int has_prev = 0;
@@ -603,11 +615,12 @@ void hpl_ttf_draw_text_styled(
         }
         int32_t adv = (int32_t)((float)ttf_glyph_advance(font, gid) * scale + 0.5f);
         if ((int32_t)(pen_x - (float)x) + adv > max_w) break;
-        ttf_rasterize_glyph(font, gid, (int32_t)(pen_x + 0.5f), baseline_y, scale, rgb, style, blend, user, 0);
+        ttf_rasterize_glyph(font, gid, (int32_t)(pen_x + 0.5f), baseline_y, scale, rgb, style, blend, user, scratch, 0);
         pen_x += (float)ttf_glyph_advance(font, gid) * scale;
         prev_gid = gid;
         has_prev = 1;
     }
+    free(scratch);
     int32_t drawn_w = (int32_t)(pen_x - (float)x + 0.5f);
     int32_t thick = pixel_height >= 28 ? 2 : 1;
     if (style.underline && drawn_w > 0) {

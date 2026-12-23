@@ -1,0 +1,52 @@
+// ====== list_find_int ======
+
+public function list_find_int(&list<int> values, int value): int {
+    int index = 0;
+    while (index < list_len(values)) {
+        if (values[index] == value) {
+            return index;
+        }
+        let index = index + 1;
+    }
+    return -1;
+}
+
+// ====== list_lower_bound ======
+
+public function list_lower_bound(&list<int> values, int value): int {
+    int low = 0;
+    int high = list_len(values);
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+        if (values[mid] < value) {
+            let low = mid + 1;
+        }
+        else {
+            let high = mid;
+        }
+    }
+    return low;
+}
+
+// ====== list_upper_bound ======
+
+public function list_upper_bound(&list<int> values, int value): int {
+    int low = 0;
+    int high = list_len(values);
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+        if (values[mid] <= value) {
+            let low = mid + 1;
+        }
+        else {
+            let high = mid;
+        }
+    }
+    return low;
+}
+
+// ====== list_count_sorted ======
+
+public function list_count_sorted(&list<int> values, int value): int {
+    return list_upper_bound(values, value) - list_lower_bound(values, value);
+}

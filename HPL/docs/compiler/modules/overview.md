@@ -12,6 +12,16 @@ Le API gia esistenti da stringa non leggono file e rifiutano #use con E0810.
 Parser/AST aggiungono importazioni con span e visibilita public delle funzioni.
 Lex e parse restano sul file singolo; check, ir, run e run-ir usano il progetto.
 
+## Radice standard in Stage 0
+
+Il loader legge HPL_STD_ROOT alla creazione del progetto. Se configurato,
+il prefisso std/ seleziona questa directory assoluta da ogni modulo.
+Un errore nella libreria non attiva la ricerca di un modulo locale omonimo.
+Gli import relativi interni alla libreria restano nella sua radice canonica.
+Gli altri import conservano il confine del progetto. Senza configurazione
+anche std/ segue la normale risoluzione locale. Limiti e controllo dei cicli
+sono condivisi da tutto il grafo.
+
 ## Collegamento
 Ogni file viene letto e parsato separatamente, con error recovery e limiti correnti.
 Una visita iterativa in profondita rispetta l'ordine scritto delle dipendenze.

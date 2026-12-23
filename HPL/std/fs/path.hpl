@@ -1,0 +1,61 @@
+// ====== path_name ======
+
+public function path_name(string path): string {
+    int stop = str_len(path);
+    int start = stop;
+    while (start > 0) {
+        if (int(str_byte_at(path, start - 1)) == 47) {
+            break;
+        }
+        let start = start - 1;
+    }
+    return str_slice(path, start, stop);
+}
+
+// ====== path_extension ======
+
+public function path_extension(string path): string {
+    string name = path_name(path);
+    int stop = str_len(name);
+    int index = stop;
+    while (index > 1) {
+        if (int(str_byte_at(name, index - 1)) == 46) {
+            return str_slice(name, index, stop);
+        }
+        let index = index - 1;
+    }
+    return "";
+}
+
+// ====== path_parent ======
+
+public function path_parent(string path): string {
+    int end = str_len(path);
+    while (end > 0) {
+        if (int(str_byte_at(path, end - 1)) != 47) {
+            break;
+        }
+        let end = end - 1;
+    }
+    while (end > 0) {
+        if (int(str_byte_at(path, end - 1)) == 47) {
+            break;
+        }
+        let end = end - 1;
+    }
+    while (end > 1) {
+        if (int(str_byte_at(path, end - 1)) != 47) {
+            break;
+        }
+        let end = end - 1;
+    }
+    if (end > 0) {
+        return str_slice(path, 0, end);
+    }
+    if (str_len(path) > 0
+        && int(str_byte_at(path, 0)) == 47
+    ) {
+        return "/";
+    }
+    return ".";
+}

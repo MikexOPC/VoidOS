@@ -1,6 +1,11 @@
 use crate::abstract_syntax_tree::{ExpressionId, ExpressionKind};
 use crate::diagnostics::RuntimeError;
-use crate::runtime::{ExecutionResult, state::Machine, value::Value};
+use crate::intermediate_representation::BuiltinFunction;
+use crate::runtime::{
+    ExecutionResult,
+    state::Machine,
+    value::{Value, execute_std_string_builtin},
+};
 use crate::semantic_analysis::ExpressionType;
 
 impl Machine<'_> {
@@ -29,6 +34,16 @@ impl Machine<'_> {
 
     // ====== execute_value_call ====== //
     fn execute_value_call(&mut self, name: &str, arguments: &[Value]) -> ExecutionResult<()> {
+        if let Some(builtin) = string_builtin(name) {
+            let value = execute_std_string_builtin(
+                builtin,
+                arguments,
+                &self.text_budget,
+                self.limits.maximum_text_bytes,
+            )
+            .map_err(|error| self.create_error(error))?;
+            return self.push_value(value);
+        }
         if let Some(destination) = ExpressionType::classify_text_parser(name) {
             return self.execute_text_parser(destination, arguments);
         }
@@ -48,6 +63,20 @@ impl Machine<'_> {
         self.invoke_function(index, arguments)
     }
 }
+
+// ====== string_builtin ====== //
+
+fn string_builtin(name: &str) -> Option<BuiltinFunction> {
+    match name {
+        "str_len" => Some(BuiltinFunction::StrLen),
+        "str_byte_at" => Some(BuiltinFunction::StrByteAt),
+        "str_slice" => Some(BuiltinFunction::StrSlice),
+        "str_concat" => Some(BuiltinFunction::StrConcat),
+        "int_to_str" => Some(BuiltinFunction::IntToStr),
+        _ => None,
+    }
+}
+
 mod input_request;
 mod text_parser;
 mod typed_input;

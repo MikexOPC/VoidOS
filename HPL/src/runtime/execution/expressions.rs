@@ -25,8 +25,11 @@ impl Machine<'_> {
             | ExpressionKind::IndexAccess { .. }
             | ExpressionKind::Float(_)
             | ExpressionKind::Char(_)
-            | ExpressionKind::LogicalNot(_)
             | ExpressionKind::BitwiseNot(_) => Err(self.create_error(RuntimeError::Unsupported)),
+            ExpressionKind::LogicalNot(child) => {
+                self.push_task(Task::Negate(identifier))?;
+                self.push_task(Task::Evaluate(*child))
+            }
             ExpressionKind::Negate(child) => self.schedule_negation(identifier, *child),
             ExpressionKind::Binary {
                 operator,
@@ -109,6 +112,15 @@ impl Machine<'_> {
 
     // ====== execute_negation ====== //
     pub fn execute_negation(&mut self, identifier: ExpressionId) -> ExecutionResult<()> {
+        if matches!(
+            self.analysis.program.expressions[identifier].kind,
+            ExpressionKind::LogicalNot(_)
+        ) {
+            let Value::Boolean(value) = self.pop_value()? else {
+                return Err(self.create_error(RuntimeError::Unsupported));
+            };
+            return self.push_value(Value::Boolean(!value));
+        }
         let Value::Integer(value) = self.pop_value()? else {
             return Err(self.create_error(RuntimeError::Unsupported));
         };

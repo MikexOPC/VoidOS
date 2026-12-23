@@ -1,0 +1,125 @@
+// ====== text_starts_with ======
+
+public function text_starts_with(string text, string prefix): bool {
+    int size = str_len(prefix);
+    if (size > str_len(text)) {
+        return false;
+    }
+    int index = 0;
+    while (index < size) {
+        if (str_byte_at(text, index) != str_byte_at(prefix, index)) {
+            return false;
+        }
+        let index = index + 1;
+    }
+    return true;
+}
+
+// ====== text_trim_spaces ======
+
+public function text_trim_spaces(string text): string {
+    int start = 0;
+    int stop = str_len(text);
+    while (start < stop) {
+        if (int(str_byte_at(text, start)) != 32) {
+            break;
+        }
+        let start = start + 1;
+    }
+    while (stop > start) {
+        if (int(str_byte_at(text, stop - 1)) != 32) {
+            break;
+        }
+        let stop = stop - 1;
+    }
+    return str_slice(text, start, stop);
+}
+
+// ====== text_ends_with ======
+
+public function text_ends_with(string text, string suffix): bool {
+    int size = str_len(suffix);
+    if (size > str_len(text)) {
+        return false;
+    }
+    int offset = str_len(text) - size;
+    int index = 0;
+    while (index < size) {
+        if (str_byte_at(text, offset + index) != str_byte_at(suffix, index)) {
+            return false;
+        }
+        let index = index + 1;
+    }
+    return true;
+}
+
+// ====== text_find_byte ======
+
+public function text_find_byte(string text, int value): int {
+    int index = 0;
+    while (index < str_len(text)) {
+        if (int(str_byte_at(text, index)) == value) {
+            return index;
+        }
+        let index = index + 1;
+    }
+    return -1;
+}
+
+// ====== text_ascii_space ======
+
+public function text_ascii_space(int value): bool {
+    if (value == 32) {
+        return true;
+    }
+    return value >= 9 && value <= 13;
+}
+
+// ====== text_word_count ======
+
+public function text_word_count(string text): int {
+    int size = str_len(text);
+    int index = 0;
+    int count = 0;
+    bool inside = false;
+    while (index < size) {
+        bool space = text_ascii_space(int(str_byte_at(text, index)));
+        if (!inside
+            && !space
+        ) {
+            let count = count + 1;
+        }
+        let inside = !space;
+        let index = index + 1;
+    }
+    return count;
+}
+
+// ====== text_count_byte ======
+
+public function text_count_byte(string text, int value): int {
+    int size = str_len(text);
+    int index = 0;
+    int count = 0;
+    while (index < size) {
+        if (int(str_byte_at(text, index)) == value) {
+            let count = count + 1;
+        }
+        let index = index + 1;
+    }
+    return count;
+}
+
+// ====== text_line_count ======
+
+public function text_line_count(string text): int {
+    int size = str_len(text);
+    if (size == 0) {
+        return 0;
+    }
+    int lines = text_count_byte(text, 10);
+    if (int(str_byte_at(text, size - 1)) == 10) {
+        return lines;
+    }
+    return lines + 1;
+}

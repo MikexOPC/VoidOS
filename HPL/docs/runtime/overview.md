@@ -3,6 +3,12 @@
 ## Scopo
 Eseguire il nucleo HPL già verificato, con output reale e limiti espliciti.
 
+## Stringhe e negazione logica
+
+run e run-ir condividono str_len, str_byte_at, str_slice, str_concat e int_to_str.
+Gli indici sono in byte e gli estremi delle slice devono rispettare UTF-8.
+La negazione logica valuta una sola volta l'operando booleano.
+
 ## Funzionamento
 Stringhe e input: regole in language_specification/variables/strings_and_input.md.
 Execute_source_with_io aggiunge un canale iniettato; execute_source usa input vuoto e output raccolto.
