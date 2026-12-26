@@ -1,9 +1,6 @@
 #include "kernel.h"
 #include "arch/x86/kernel/drivers/video/framebuffer/integration/kernel.h"
 #include "kernel/diagnostics/log.h"
-#ifdef KERNEL_TEST_VGPU_MAPPING
-#include "test/arch/x86/kernel/drivers/video/virtio/mapping/probe.h"
-#endif
 static X86_VGPU_MAPPING mapping;
 // G6 composition root: the V2b/direct-DMA session object (and the present it owns) lives here.
 static X86_VGPU_SESSION session;
@@ -15,9 +12,6 @@ int x86_vgpu_kernel_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW *w
 {
     if (!x86_vgpu_bind(context,window,lapic,inventory,x86_fb_kernel_inventory_capture,&mapping)) return 0;
     if (!context->Info.Gpu.Present) return kernel_log(1,"KERNEL_VGPU_MAPPING_ABSENT");
-#ifdef KERNEL_TEST_VGPU_MAPPING
-    if (!x86_vgpu_mapping_probe(context,window,lapic,inventory,&mapping)) return 0;
-#endif
     if (!kernel_text("KERNEL_VGPU_MAPPING_VIRTUAL: ") || !kernel_number(X86_GPU_VIRTUAL) ||
         !kernel_text("\nKERNEL_VGPU_MAPPING_ROOT: ") || !kernel_number(mapping.Authority.Root) ||
         !kernel_text("\nKERNEL_VGPU_MAPPING_CACHE: ") || !kernel_number(mapping.Authority.Cache) ||

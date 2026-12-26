@@ -13,9 +13,6 @@
 #ifdef KERNEL_USER_PROCESS
 #include "kernel/gui/gui.h"
 #endif
-#ifdef KERNEL_TEST_CONSOLE_DRAW
-#include "test/kernel/console/video/active/worker.h"
-#endif
 
 // ====== pop_private ======
 

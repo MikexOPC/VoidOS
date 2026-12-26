@@ -1,12 +1,6 @@
 #include "draw.h"
 #include "../pixels/session.h"
 #include "arch/x86/kernel/exceptions/terminal.h"
-#if defined(KERNEL_TEST_CONSOLE_DRAW)
-#include "test/kernel/console/video/profiling/profile.h"
-#define DRAW_MARK(phase) do { if (!kernel_console_draw_mark(phase)) return 0; } while (0)
-#else
-#define DRAW_MARK(phase) ((void)0)
-#endif
 
 // ====== color_word ======
 
@@ -97,9 +91,7 @@ int x86_fb_text_pointer(X86_FB_MAPPING *owner, const X86_FB_TEXT *input,
             pointer.X > surface->Width - 18 || pointer.Y > surface->Height - 18))) return 0;
     }
     if ((text.Foreground | text.Background) & 0xff000000U) return 0;
-    DRAW_MARK(1);
     count = text_plan(&text, &font, glyphs);
-    DRAW_MARK(2);
     if (!count || (caret != ~0U && (caret >= count || font.Height != X86_FB_CELL_HEIGHT ||
         font.Width != X86_FB_CELL_WIDTH))) return 0;
     if (input_pointer) {
@@ -107,7 +99,6 @@ int x86_fb_text_pointer(X86_FB_MAPPING *owner, const X86_FB_TEXT *input,
         return x86_fb_cursor_text(owner, &text, &font, glyphs, count, caret, &pointer);
     }
     if (!x86_fb_pixels_begin(owner, text.X, text.Y, count * font.Width, font.Height, &session)) return 0;
-    DRAW_MARK(3);
     foreground = color_word(session.Surface.Format, text.Foreground);
     background = color_word(session.Surface.Format, text.Background);
     for (cell = 0; cell < count; ++cell) for (row = 0; row < font.Height; ++row)
@@ -120,14 +111,7 @@ int x86_fb_text_pointer(X86_FB_MAPPING *owner, const X86_FB_TEXT *input,
             if (sample) color = kernel_pointer_blend(sample, color);
             if (!x86_fb_pixels_store(&session, x, y, color)) return 0;
         }
-#if defined(KERNEL_TEST_CONSOLE_DRAW)
-    DRAW_MARK(4);
-    if (!x86_fb_pixels_end(&session)) return 0;
-    DRAW_MARK(5);
-    return 1;
-#else
     return x86_fb_pixels_end(&session);
-#endif
 }
 
 // ====== x86_fb_text_caret ======

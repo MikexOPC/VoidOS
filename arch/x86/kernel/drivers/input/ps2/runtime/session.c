@@ -12,9 +12,6 @@
 #include "arch/x86/kernel/drivers/video/framebuffer/console/runtime.h"
 #include "arch/x86/kernel/drivers/video/virtio/integration/kernel.h"
 #endif
-#ifdef KERNEL_TEST_CONSOLE_DRAW
-#include "test/kernel/console/video/active/worker.h"
-#endif
 #include "kernel/scheduler/payload.h"
 #include "arch/x86/kernel/scheduler/integration/control.h"
 #include "arch/x86/kernel/scheduler/irq/preempt.h"
@@ -292,9 +289,6 @@ int x86_ps2_session_finish(void)
     session.Active = 0;
 #ifdef KERNEL_CONSOLE_SHELL
     if (!x86_console_finish(&session)) return 0;
-#endif
-#ifdef KERNEL_TEST_CONSOLE_DRAW
-    if (!kernel_console_active_finish(&session)) return 0;
 #endif
     if (!kernel_text("PS2_BYTES: ") || !kernel_number(session.Bytes) || !kernel_text("\nPS2_KEYS: ") ||
         !kernel_number(session.Keys) || !kernel_text("\nPS2_RELEASES: ") || !kernel_number(session.Releases) ||

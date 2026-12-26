@@ -49,7 +49,6 @@ typedef struct {
     KERNEL_CLOCK                Clock;
     KERNEL_STOPWATCH            Recover;
     BOOT_U64                    Slows, Timeouts, Recovered;
-    // Test-only (KERNEL_TEST_VGPU_PRESENT_STALL): the observation of a completed TRANSFER is held.
     BOOT_U32                    StallHold;
     // Direct physical DMA when VT-d IOMMU is absent (VIRTIO_F_ACCESS_PLATFORM = 0).
     BOOT_U32                    DirectDma;

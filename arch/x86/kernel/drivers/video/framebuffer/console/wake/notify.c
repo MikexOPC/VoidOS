@@ -3,9 +3,6 @@
 #include "arch/x86/kernel/cpu/percpu/service/native/native.h"
 #include "arch/x86/kernel/interrupts/apic/icr/icr.h"
 #include "kernel/diagnostics/log.h"
-#ifdef KERNEL_TEST_AP_NOTIFY_INFLIGHT
-#include "test/kernel/console/video/ap/channel.h"
-#endif
 
 XCN_RECORD xcn_record;
 static X86_IRQ_TOKEN subscription;
@@ -29,9 +26,7 @@ static int handle_private(void) {
         return 0;
     uint64_t sequence = kernel_console_ap_notify(3,0,xcn_record.Token,0,0);
     if (!sequence || sequence == UINT64_MAX) return 0;
-#ifndef KERNEL_TEST_AP_NOTIFY_NO_ACK
     if (!kernel_console_ap_notify(4,0,xcn_record.Token,0,sequence)) return 0;
-#endif
     if (!kernel_scheduler_irq_post_bound(XCN_EVENT,xcn_record.Self,xcn_record.Binding) ||
         !x86_lapic_eoi_vector(xp_panic_native.Lapic,XCN_VECTOR)) return 0;
     xcn_wake[0] = 1;
@@ -115,9 +110,6 @@ int xcn_send(uint32_t producer) {
             X86_ICR_CHECK_ESR | X86_ICR_WAIT_SENT) != X86_ICR_OK) return 0;
         ++xcn_record.Sent;
     }
-#ifdef KERNEL_TEST_AP_NOTIFY_INFLIGHT
-    if (producer == 1 && kca_record.Sent[1] == 1000) return 1;
-#endif
     return kernel_console_ap_notify(2,1,xcn_record.Token,producer,notice) == 1;
 }
 

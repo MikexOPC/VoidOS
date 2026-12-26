@@ -27,24 +27,7 @@ static BOOT_U32 elapsed_private(X86_VGPU_PRESENT *self)
 // R1-A: observe the command in flight (phase 1 or 2) once. 1 completed, 0 pending, -1 fault.
 static int complete_private(X86_VGPU_PRESENT *self)
 {
-    int result;
-
-#ifdef KERNEL_TEST_VGPU_PRESENT_STALL
-    BOOT_U32 stall = self->Presents == KERNEL_TEST_VGPU_PRESENT_STALL ? 4295454U :
-        self->Presents == KERNEL_TEST_VGPU_PRESENT_STALL + 200 ? 715909U : 0;
-
-    result = self->StallHold ? 1 : kernel_vgpu_queue_poll(&self->Queue, PRESENT_LIMIT_PM);
-
-    if (result == 1 && self->Phase == 1 && stall) {
-        BOOT_U32 elapsed = elapsed_private(self);
-
-        self->StallHold = elapsed < stall;
-        if (self->StallHold && elapsed >= PRESENT_LIMIT_PM) { self->Queue.Fault = VGPU_QUEUE_TIME; self->StallHold = 0; return -1; }
-        if (self->StallHold) result = 0;
-    }
-#else
-    result = kernel_vgpu_queue_poll(&self->Queue, PRESENT_LIMIT_PM);
-#endif
+    int result = kernel_vgpu_queue_poll(&self->Queue, PRESENT_LIMIT_PM);
 
     if (result) return result;
 
@@ -68,11 +51,6 @@ int x86_vgpu_present_pump(X86_VGPU_PRESENT *self)
             if (os_damage_empty(&self->Damage)) return 1;
 
             ++self->Presents;
-
-#ifdef KERNEL_TEST_VGPU_PRESENT_FAULT
-            // Test-only: the N-th present behaves as a failed command to exercise the fallback path.
-            if (self->Presents == KERNEL_TEST_VGPU_PRESENT_FAULT) { self->Recoverable = 0; return x86_vgpu_present_fallback(self, "KERNEL_VGPU_PRESENT_FALLBACK"); }
-#endif
 
             OS_RECT box;
 

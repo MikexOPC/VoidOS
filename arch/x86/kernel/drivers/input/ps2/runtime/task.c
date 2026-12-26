@@ -13,9 +13,6 @@
 #ifdef KERNEL_CONSOLE_SHELL
 #include "arch/x86/kernel/drivers/video/framebuffer/console/runtime.h"
 #endif
-#ifdef KERNEL_TEST_CONSOLE_DRAW
-#include "test/kernel/console/video/active/worker.h"
-#endif
 
 #ifdef KERNEL_CONSOLE_SHELL
 // ====== console_flush_private ======
@@ -78,9 +75,6 @@ static void worker_private(void)
         if (owner->Quiet) continue;
 #else
         if (owner->Quiet) break;
-#endif
-#ifdef KERNEL_TEST_CONSOLE_DRAW
-        if (!kernel_console_active_worker(owner)) kernel_scheduler_fail_stop();
 #endif
         // Reuse the audited Assembly IF=1 window and SIMD/GPR preservation
         // checks. Bounded100ms bring-up window; empty input then parks.
