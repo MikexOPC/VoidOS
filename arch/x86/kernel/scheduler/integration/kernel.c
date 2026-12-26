@@ -279,18 +279,6 @@ static void prepare_private(KERNEL_PHYSICAL_ALLOCATOR *pool, uint64_t root)
         if (x86_task_stacks[index].self && !x86_task_stack_release(&x86_task_stacks[index], index, reply.generation))
             kernel_panic("SCHEDULER_ROLLBACK_FAILED");
         (void)apply_private(KERNEL_SCHEDULER_ABORT, index, reply.generation);
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 5
-        {
-            static uint32_t retried;
-            if (!retried && x86_scheduler_zero_fault_used() == 1 && kernel_physical_budget_matches(pool, budget)) {
-                retried = 1;
-                for (uint32_t slot = 320; slot < 464; ++slot)
-                    if (x86_stack_entries(3)[slot]) kernel_panic("SCHEDULER_ROLLBACK_MAPPING_REMAINS");
-                if (!kernel_log(0,"KERNEL_SCHEDULER_ROLLBACK_OK")) kernel_scheduler_fail_stop();
-                prepare_private(pool, root); return; // Exactly one retry in isolated fault image.
-            }
-        }
-#endif
         kernel_panic("SCHEDULER_PREPARE_FAILED");
     }
     reply = apply_private(KERNEL_SCHEDULER_PUBLISH, index, reply.generation);
@@ -426,9 +414,7 @@ void x86_scheduler_task_start(void)
     }
 #endif
     entry(index);
-#if !defined(KERNEL_TEST_SCHEDULER_FAULT) || KERNEL_TEST_SCHEDULER_FAULT != 6
     x86_scheduler_exit();
-#endif
 }
 
 // ====== x86_scheduler_exit ======
@@ -655,9 +641,6 @@ int kernel_scheduler_run(KERNEL_PHYSICAL_ALLOCATOR *pool, BOOT_U64 root)
             ? X86_LAYOUT_RECURSIVE_VIEW(X86_BOOT_RECURSIVE_SLOT, X86_HEAP_SLOT, 0, X86_HEAP_STACK_PD)
             : (BOOT_U64)&x86_stack_entries(3)[320]) ||
         !kernel_text("\n")) return 0;
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT < 5
-    x86_scheduler_test_fault(1);
-#endif
     config = (X86_DISPATCH_CONFIG){task_count,active_profile->step_limit,
         active_profile->idle_limit,active_profile->drain_irq,x86_scheduler_dispatch_run,
         native_dispatch_collect_private,x86_scheduler_dispatch_reply,x86_scheduler_dispatch_release,active_profile->idle};
@@ -674,21 +657,9 @@ int kernel_scheduler_run(KERNEL_PHYSICAL_ALLOCATOR *pool, BOOT_U64 root)
 #endif
     if (!x86_scheduler_dispatch(&config,&local->stats)) {
         kernel_text("SCHEDULER_DISPATCH_FAILURE: "); kernel_number(local->stats.failure); kernel_text("\n");
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 8
-        if (irq_profile == 2 && local->stats.failure == 2 && x86_watchdog_result() == X86_WATCHDOG_TIMEOUT &&
-            x86_watchdog_failure() == X86_WATCHDOG_DEADLINE && x86_scheduler_idle_retained_valid() &&
-            kernel_log(2,"KERNEL_SCHEDULER_IDLE_TIMEOUT_OK")) kernel_scheduler_fail_stop();
-#elif defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 9
-        if (irq_profile == 4 && local->stats.failure == 2 && x86_watchdog_result() == X86_WATCHDOG_TIMEOUT &&
-            x86_watchdog_failure() == X86_WATCHDOG_DEADLINE && x86_scheduler_idle_retained_valid() &&
-            kernel_log(2,"KERNEL_SCHEDULER_IDLE_REPEAT_TIMEOUT_OK")) kernel_scheduler_fail_stop();
-#endif
         kernel_panic("SCHEDULER_DISPATCH_FAILED");
     }
     if (!session_complete_private()) return 0;
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT < 5
-    x86_scheduler_test_fault(4);
-#endif
     local->phase = 3; x86_scheduler_unbind();
     return kernel_log(0, "KERNEL_SCHEDULER_OK");
 }

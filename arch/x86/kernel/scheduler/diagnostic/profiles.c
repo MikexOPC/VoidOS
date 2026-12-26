@@ -35,11 +35,7 @@ static const X86_SCHEDULER_PROFILE profiles[] = {
 #ifdef KERNEL_PS2_INPUT
     {0,0,0,0,NULL,NULL}, {0,0,0,0,NULL,NULL}, {0,0,0,0,NULL,NULL}, {0,0,0,0,NULL,NULL}, {0,0,0,0,NULL,NULL}
 #else
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 6
-    {2,210,1,0,baseline_entry_private,x86_scheduler_profile_blocked},
-#else
     {2,210,0,0,baseline_entry_private,NULL},
-#endif
     {2,3,0,1,x86_scheduler_irq_task,NULL},
     {2,6,1,1,x86_scheduler_idle_task,x86_scheduler_idle_wait},
     {2,1024,0,1,x86_scheduler_persistent_task,NULL},

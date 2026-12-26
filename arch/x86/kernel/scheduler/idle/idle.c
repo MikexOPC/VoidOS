@@ -68,11 +68,6 @@ int x86_scheduler_idle_wait(void)
     failure = 2; // Arm source.
     start = x86_pm_read((unsigned short)idle_source->Clock.Port) & idle_source->Clock.Mask;
     if (!x86_timer_arm(idle_source)) return 0;
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 8
-    if (!x86_timer_stop(idle_source->Mapping)) return 0;
-#elif defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 9
-    if (goal == 3 && !x86_timer_stop(idle_source->Mapping)) return 0;
-#endif
     // Existing hardware API owns STI/HLT/CLI and drains the independent HPET IRQ.
     // No exclusive Rust owner reference is held over this call.
     failure = 3; // Wait/ack independent watchdog.

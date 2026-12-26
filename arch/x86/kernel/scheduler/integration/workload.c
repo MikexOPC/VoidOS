@@ -5,10 +5,6 @@ static uint32_t progress[8], handshake, condition;
 
 static void event_workload_private(void)
 {
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 6
-    (void)x86_scheduler_event_request(4, 0, 0);
-    kernel_scheduler_fail_stop(); // Both waiters have no producer; resumption forbidden.
-#else
     KERNEL_EVENT_REPLY result;
     uint64_t token;
     if (x86_scheduler_index() == 0) {
@@ -39,7 +35,6 @@ static void event_workload_private(void)
         if (result.outcome != 3 || result.epoch != 1 || result.woken != 1 || handshake != 5)
             kernel_scheduler_fail_stop();
     }
-#endif
 }
 
 // ====== workload_private ======

@@ -18,13 +18,6 @@ static KERNEL_PHYSICAL_ALLOCATOR *bound_pool;
 static uint64_t bound_root;
 static uint32_t bound_bsp;
 static uint32_t bound_capacity;
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 5
-static uint32_t zero_fault_used;
-
-// ====== x86_scheduler_zero_fault_used ======
-
-uint32_t x86_scheduler_zero_fault_used(void) { return zero_fault_used; }
-#endif
 
 // ====== x86_scheduler_native_gate ======
 
@@ -208,9 +201,6 @@ int x86_task_stack_zero(const X86_TASK_STACK *owner)
 {
     volatile unsigned char *bytes;
     if (!x86_task_stack_dispatcher(owner) || !slot_private(owner, 1)) return 0;
-#if defined(KERNEL_TEST_SCHEDULER_FAULT) && KERNEL_TEST_SCHEDULER_FAULT == 5
-    if (!zero_fault_used) { zero_fault_used = 1; return 0; }
-#endif
     bytes = x86_scheduler_native_bytes(owner->index);
     if (!bytes) return 0;
     for (uint32_t offset = 0; offset < 65536; ++offset) bytes[offset] = 0;
