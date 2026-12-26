@@ -665,6 +665,7 @@ net_host = executable(
     'kernel/mm/physical/synchronization/backend.c',
     repo / 'kernel/net/net.c',
     repo / 'kernel/net/tcp.c',
+    repo / 'kernel/net/tcp_api.c',
     repo / 'kernel/mm/heap/heap.c',
     repo / 'kernel/mm/heap/core/fill.c',
     repo / 'kernel/mm/heap/core/guard.c',

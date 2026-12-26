@@ -177,5 +177,11 @@ void     knet_tcp_handle_segment_internal(
     uint32_t l4_len
 );
 void     knet_tcp_reap_time_wait_internal(void);
+uint32_t knet_tcp_count_owned_locked_internal(uint64_t owner_pid);
+KNET_TCP_CONN *knet_tcp_lookup_slot_locked_internal(uint32_t slot, uint64_t owner_pid, uint32_t gen);
+int      knet_tcp_alloc_slot_locked_internal(void);
+void     knet_tcp_close_slot_locked_internal(uint32_t slot, uint64_t owner_pid, uint32_t gen, int drain_poll, int *lock_held);
+void     knet_tcp_ooo_drain_internal(KNET_TCP_CONN *c);
+void     knet_tcp_rtt_update_internal(KNET_TCP_CONN *c, uint32_t sample_ms);
 
 #endif
