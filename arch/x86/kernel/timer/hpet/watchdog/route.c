@@ -28,10 +28,6 @@ static int allowed_pin(const KERNEL_MADT_TOPOLOGY *topology, BOOT_U32 pin)
 {
     BOOT_U32 index;
     if (pin < 16 || pin >= 24) { return 0; }
-#ifdef KERNEL_TEST_WATCHDOG_ALTERNATE
-    /* Test-only policy reservation; no actual IOAPIC/HPET register is altered. */
-    if (x86_watchdog_state()->Timer == 0) { return 0; }
-#endif
     for (index = 0; index < topology->IsoCount; ++index) {
         if (topology->Iso[index].Gsi == pin) { return 0; }
     }

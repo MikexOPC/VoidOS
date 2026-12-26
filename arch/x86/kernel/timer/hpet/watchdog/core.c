@@ -7,9 +7,6 @@
 static X86_HPET_WATCHDOG watchdog;
 static BOOT_U32 first_failure, first_cleanup_failure;
 static BOOT_U32 recovery_attempts;
-#ifdef KERNEL_TEST_WATCHDOG_CLEANUP_RECOVERY
-static BOOT_U32 test_recovery_injected, test_recovery_called;
-#endif
 
 // ====== x86_watchdog_recovery_attempts ======
 
@@ -164,9 +161,6 @@ int x86_watchdog_open(const X86_WATCHDOG_ENV *env)
     if (watchdog.Self && (!watchdog.Closed || first_failure || first_cleanup_failure)) { return 0; }
     first_failure = first_cleanup_failure = 0;
     recovery_attempts = 0;
-#ifdef KERNEL_TEST_WATCHDOG_CLEANUP_RECOVERY
-    test_recovery_injected = test_recovery_called = 0;
-#endif
     if (!trusted_range(env,sizeof(*env)) ||
         !trusted_range(env->Context,sizeof(*env->Context)) ||
         !trusted_range(env->Window,sizeof(*env->Window)) ||
@@ -251,13 +245,6 @@ int x86_watchdog_finish_cleanup(void)
     if (watchdog.Token.Id && !x86_irq_registry_unbind(x86_irq_registry(),&watchdog.Token)) {
         return cleanup_failure(X86_WATCHDOG_UNBIND);
     }
-#ifdef KERNEL_TEST_WATCHDOG_CLEANUP_RECOVERY
-    /* Software injection before HPET restore, never a fabricated MMIO value. */
-    if (watchdog.Acquired && !test_recovery_injected) {
-        test_recovery_injected = 1;
-        return cleanup_failure(X86_WATCHDOG_RESTORE_DEVICE);
-    }
-#endif
     if (watchdog.Acquired && !x86_watchdog_device(4)) {
         return cleanup_failure(X86_WATCHDOG_RESTORE_DEVICE);
     }
@@ -288,11 +275,5 @@ int x86_watchdog_close(void)
         return x86_watchdog_recover() == X86_WATCHDOG_RELEASED;
     }
     result = x86_watchdog_finish_cleanup();
-#ifdef KERNEL_TEST_WATCHDOG_CLEANUP_RECOVERY
-    if (!result && test_recovery_injected && !test_recovery_called) {
-        test_recovery_called = 1;
-        return x86_watchdog_recover() == X86_WATCHDOG_RELEASED;
-    }
-#endif
     return result;
 }

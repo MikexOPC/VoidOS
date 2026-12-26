@@ -24,9 +24,6 @@ static int command_private(VGPU_QUEUE *queue,VGPU_RESOURCE *resource,uint32_t co
     } else if (command==0x105) {
         bytes=32; word_private(body,0,0); word_private(body,8,resource->Width); word_private(body,12,resource->Height);
         word_private(body,24,resource->Id);
-#ifdef KERNEL_TEST_VGPU_RESOURCE_REJECT
-        word_private(body,24,resource->Id+1);
-#endif
     }
     resource->State=UINT32_MAX;
     if (!kernel_vgpu_queue_control(queue,command,body,bytes)) return 0;

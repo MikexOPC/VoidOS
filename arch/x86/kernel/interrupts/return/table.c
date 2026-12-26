@@ -95,10 +95,6 @@ static int exceptions_valid(const X86_KERNEL_IDT *exceptions)
         for (byte = 0; byte < 16; ++byte) {
             unsigned char expected = byte == 4 ? (vector == 2 ? 2 : vector == 8 ? 3 : 1) :
                 gate(x86_kernel_fault_targets[vector],byte);
-#ifdef KERNEL_TEST_DOUBLE_FAULT
-            // L'immagine diagnostica preserva il gate #GP assente intenzionale.
-            if (vector == 13 && byte == 5) expected &= 0x7f;
-#endif
             if (exceptions->Gates[vector][byte] != expected) return 0;
         }
     }

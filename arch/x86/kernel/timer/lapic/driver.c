@@ -12,9 +12,6 @@
 #include "arch/x86/kernel/scheduler/irq/bridge.h"
 #include "arch/x86/kernel/scheduler/idle/idle.h"
 #endif
-#if defined(KERNEL_TEST_K5_PRIVILEGE) || defined(KERNEL_TEST_K5_SYSCALL) || defined(KERNEL_TEST_K5_COPY)
-#include "test/arch/x86/kernel/interrupts/privilege/probe.h"
-#endif
 #ifdef KERNEL_TEST_K6_PROCESS
 #include "test/kernel/process/integration/probe.h"
 #endif
@@ -179,7 +176,7 @@ static int deadlines(void)
         if (!x86_irq_ready() || !quiet()) {
             return deadline_failure(goal,1,0);
         }
-#if defined(KERNEL_SCHEDULER_IRQ) && !defined(KERNEL_TEST_WATCHDOG_LOST_LAPIC)
+#ifdef KERNEL_SCHEDULER_IRQ
         if (goal == 1) {
             if (!x86_scheduler_timer_tasks(&timer)) return deadline_failure(goal,2,0);
         } else if (goal == 2) {
@@ -191,17 +188,14 @@ static int deadlines(void)
         if (!x86_timer_arm(&timer)) {
             return deadline_failure(goal,3,0);
         }
-#ifdef KERNEL_TEST_WATCHDOG_LOST_LAPIC
-        if (!x86_timer_confirm_write(timer.Mapping,0x320,0x10041)) { return 0; }
-#endif
-#if defined(KERNEL_SCHEDULER_IRQ) && !defined(KERNEL_TEST_WATCHDOG_LOST_LAPIC)
+#ifdef KERNEL_SCHEDULER_IRQ
         start = goal == 1 ? x86_pm_read((unsigned short)timer.Clock.Port) & timer.Clock.Mask : 0;
         waited = goal >= 2 ? x86_scheduler_idle_slept() : x86_watchdog_wait(&timer.Count,goal,NULL);
 #else
         start = x86_pm_read((unsigned short)timer.Clock.Port) & timer.Clock.Mask;
         waited = x86_watchdog_wait(&timer.Count,goal,NULL);
 #endif
-#if !defined(KERNEL_SCHEDULER_IRQ) || defined(KERNEL_TEST_WATCHDOG_LOST_LAPIC)
+#ifndef KERNEL_SCHEDULER_IRQ
         timer.WaitPm[goal-1] = x86_pm_elapsed(start,
             x86_pm_read((unsigned short)timer.Clock.Port) & timer.Clock.Mask,timer.Clock.Mask);
 #else
@@ -377,22 +371,13 @@ int x86_timer_finish(void)
 #ifdef KERNEL_TEST_SCHEDULER_PERIODIC
     if (!x86_scheduler_periodic_run(&timer)) return 0;
 #endif
-#ifdef KERNEL_TEST_K5_PRIVILEGE
-    if (!x86_k5_irq_probe(window,&timer)) return 0;
-#endif
-#ifdef KERNEL_TEST_K5_SYSCALL
-    if (!x86_k5_syscall_probe(window,&timer)) return 0;
-#endif
-#ifdef KERNEL_TEST_K5_COPY
-    if (!x86_k5_copy_probe(window)) return 0;
-#endif
 #ifdef KERNEL_TEST_K6_PROCESS
     if (!x86_k6_process_probe(window,&timer,watchdog,directory)) return 0;
 #endif
     return (!loop_mode || x86_timer_loop_closed(&timer)) && report(delivered);
 }
 
-#if KERNEL_TEST_AP_SERVICE == 7 || KERNEL_TEST_AP_SERVICE == 10 || defined(KERNEL_TEST_AP_PREEMPTION)
+#if KERNEL_TEST_AP_SERVICE == 7 || KERNEL_TEST_AP_SERVICE == 10
 // ====== x86_timer_diagnostic_reload ======
 
 uint32_t x86_timer_diagnostic_reload(void)

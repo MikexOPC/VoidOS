@@ -72,13 +72,11 @@ int kernel_physical_reserve_startup_page(KERNEL_PHYSICAL_ALLOCATOR *owner, KERNE
         !output->Base && !output->Pages && !output->Id && !output->Owner &&
         owner->NextId == 1 && !owner->Generation && owner->FreePages == owner->TotalPages) {
         result = 2;
-#ifndef KERNEL_TEST_AP_LOW_ABSENT
         if (owner->Count && owner->Free[0].Base >= 4096 && owner->Free[0].Base <= 0xff000) {
             if (!kphys_allocate_aligned(owner, 1, 1, output) || !kphys_pin(owner, output, 1) ||
                 !kphys_validate(owner)) ks_fail_stop("STARTUP_PAGE_RESERVATION_FAILED");
             result = 1;
         }
-#endif
     }
     kphys_leave(&access);
     return result;

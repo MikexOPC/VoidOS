@@ -185,10 +185,6 @@ int x86_exception_split_ist(void)
         }
     }
     split_ist = 1;
-#ifdef KERNEL_TEST_DOUBLE_FAULT
-    kernel_idt.Gates[13][5] &= 0x7f;
-    if (!kernel_log(1, "KERNEL_DOUBLE_FAULT_TEST_ARMED")) return 0;
-#endif
     return 1;
 }
 
@@ -204,9 +200,6 @@ int x86_exception_retire_ready(void) {
         for (BOOT_U32 byte = 0; byte < 16; ++byte) {
             unsigned char expected = byte == 4 && vector == 2 ? 2 : byte == 4 && vector == 8 ? 3 :
                 gate_byte(x86_kernel_fault_targets[vector], byte);
-#ifdef KERNEL_TEST_DOUBLE_FAULT
-            if (vector == 13 && byte == 5) expected &= 0x7f;
-#endif
             if (kernel_idt.Gates[vector][byte] != expected) return 0;
         }
     }
@@ -232,13 +225,6 @@ __declspec(noreturn) void x86_exception_terminal(const X86_EXCEPTION_FRAME *fram
     }
     if (!kernel_section("eccezione CPU kernel") || !kernel_log(3, "KERNEL_EXCEPTION"))
         x86_kernel_stop(0x4b4641554c540001ULL);
-#ifdef KERNEL_TEST_NESTED_FAULT
-    if (!kernel_log(1, "KERNEL_NESTED_FAULT_READY")) x86_kernel_stop(0x4b4641554c540001ULL);
-    {
-        volatile unsigned char test = *(volatile unsigned char *)X86_KERNEL_PAGE_WINDOW;
-        (void)test;
-    }
-#endif
     fault_field("FAULT_FRAME: ", (BOOT_U64)frame);
     fault_field("FAULT_VECTOR: ", frame->Vector);
     fault_field("FAULT_ERROR: ", frame->Error);
