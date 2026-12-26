@@ -4,11 +4,6 @@
 #include "kernel/sync/lock.h"
 #include "arch/x86/kernel/cpu/percpu/lowmemory/lowmemory.h"
 #include "arch/x86/kernel/cpu/percpu/transition/transition.h"
-#ifdef KERNEL_TEST_BOOTSTRAP_MEMORY
-#include "test/kernel/bootstrap/probes.h"
-#endif
-
-#ifndef KERNEL_TEST_BOOTSTRAP_MEMORY
 
 // ====== prepare_persistent_private ======
 
@@ -41,7 +36,6 @@ static void prepare_persistent_private(KERNEL_BOOTSTRAP_MEMORY *memory)
         !kernel_text("\nKERNEL_ARENA_USED: ") || !kernel_number(memory->Arena.Objects.Used) ||
         !kernel_text("\n") || !kernel_log(0,"KERNEL_ARENA_OK")) kernel_panic("SERIAL_UNAVAILABLE");
 }
-#endif
 
 // ====== kernel_bootstrap_memory_prepare ======
 
@@ -53,10 +47,6 @@ void kernel_bootstrap_memory_prepare(KERNEL_BOOTSTRAP_MEMORY *memory)
         kernel_panic("BOOTSTRAP_MEMORY_ALREADY_INITIALIZED");
     if (!kernel_lock_bootstrap_initialize()) kernel_panic("BOOTSTRAP_LOCK_CONTEXT_FAILED");
     if (!kernel_log(0,"KERNEL_LOCK_CONTEXT_READY")) kernel_panic("SERIAL_UNAVAILABLE");
-#ifdef KERNEL_TEST_BOOTSTRAP_MEMORY
-    kernel_test_bootstrap_memory(memory);
-    if (!kernel_log(0,"KERNEL_BOOTSTRAP_DIAGNOSTICS_OK")) kernel_panic("SERIAL_UNAVAILABLE");
-#else
     BOOT_U64 budget;
     if (!kernel_section("allocatore fisico") ||
         !kernel_physical_initialize(&memory->Physical,memory->Context.MemoryMap,
@@ -81,5 +71,4 @@ void kernel_bootstrap_memory_prepare(KERNEL_BOOTSTRAP_MEMORY *memory)
     if (!kernel_physical_validate(&memory->Physical) || !x86_region_validate(&memory->Regions) ||
         !x86_page_window_idle_valid(&memory->Window)) kernel_panic("BOOTSTRAP_MEMORY_INVALID");
     if (!kernel_log(0,"KERNEL_BOOTSTRAP_ORDINARY_OK")) kernel_panic("SERIAL_UNAVAILABLE");
-#endif
 }

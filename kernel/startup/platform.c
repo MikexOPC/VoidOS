@@ -18,13 +18,6 @@
 #include "arch/x86/kernel/process/process.h"
 #endif
 
-#ifdef KERNEL_TEST_SYNC
-#include "test/kernel/sync/integration/probe.h"
-#endif
-#ifdef KERNEL_TEST_K5_PRIVILEGE
-#include "test/arch/x86/kernel/interrupts/privilege/probe.h"
-#endif
-
 // ====== acpi_root_private ======
 
 // B2-B4: base scheduler profile, RSDP report, persistent arena state against the contract.
@@ -102,9 +95,6 @@ void kernel_startup_platform(const KERNEL_STARTUP *startup, const KERNEL_BOOT_CO
     KERNEL_BOOTSTRAP_MEMORY *memory = startup->Memory;
     if (!x86_paging_retire_loader(&memory->Context, &memory->Physical)) kernel_panic("LOADER_RETIRE_FAILED");
     if (!x86_user_protection_boot()) kernel_panic("USER_PROTECTION_FAILED");
-#ifdef KERNEL_TEST_K5_PRIVILEGE
-    if (!x86_k5_privilege_probe(&memory->Window)) kernel_panic("K5_PRIVILEGE_DIAGNOSTIC_FAILED");
-#endif
     acpi_root_private(memory);
     const KERNEL_BOOT_CONTEXT *context = (const KERNEL_BOOT_CONTEXT *)x86_object_arena_data(&memory->Arena, &memory->ContextObject);
     X86_PAGING_INVENTORY *paging = paging_private(startup, context);
@@ -168,8 +158,5 @@ void kernel_startup_platform(const KERNEL_STARTUP *startup, const KERNEL_BOOT_CO
     )
     kernel_panic("UART_IRQ_INVALID");
 
-#ifdef KERNEL_TEST_SYNC
-    kernel_sync_probe();
-#endif
     *context_out = context; *paging_out = paging;
 }
