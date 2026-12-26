@@ -195,9 +195,7 @@ uint64_t startup_arch_clock_ms(void) {
 // ====== x86_startup_services ======
 
 int x86_startup_services(const X86_WATCHDOG_ENV *env,
-    const X86_PM_CLOCK *clock, const KERNEL_ACPI_DIRECTORY *directory,
-    const char **failure_message) {
-    *failure_message = "LIFECYCLE_BOOT_FAILED";
+    const X86_PM_CLOCK *clock, const KERNEL_ACPI_DIRECTORY *directory) {
     const X86_HPET_WATCHDOG *watchdog = x86_watchdog_state();
     if (!env ||
         !env->Context ||
@@ -214,7 +212,6 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
     g_lc_ctx.Env = env;
     g_lc_ctx.Clock = clock;
     g_lc_ctx.Directory = directory;
-    g_lc_ctx.FailureMessage = NULL;
 
     const LIFECYCLE_BOOT_HANDOFF *handoff = NULL;
     if (env->Context->Info.Lifecycle.Magic != 0U) {
@@ -270,8 +267,6 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
     }
     guard_end_private();
     startup_arch_free_pages(NULL, nodes, node_pages);
-    if (!ok && g_lc_ctx.FailureMessage)
-        *failure_message = g_lc_ctx.FailureMessage;
     return ok;
 }
 
