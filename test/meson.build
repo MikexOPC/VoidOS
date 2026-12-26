@@ -864,6 +864,7 @@ lifecycle_planner_obj = custom_target(
 lifecycle_host = executable(
     'lifecycle_host',
     repo / 'manager/lifecycle/lifecycle.c',
+    repo / 'manager/lifecycle/exec.c',
     repo / 'kernel/time/clock.c',
     sync_atomics_obj,
     lifecycle_planner_obj,
