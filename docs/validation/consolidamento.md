@@ -1,5 +1,102 @@
 # Validazione del consolidamento
 
+## Chiusura D-014: guardia LAPIC one-shot sul PM 24-bit BSP (26 dicembre 2026)
+
+Sul checkout corrente (`main` base `c3cddfe0` con modifiche preesistenti
+preservate), riprodotto su host il giro completo del contatore PM a 24 bit
+tra due chiamate a `bsp_clock_sample_private()`: dopo 5,0 s senza letture
+intermedie il contatore rientrava sotto `Mask / 2` (`1313 ms` invece di
+`6000 ms`, `Lost = 0`).
+
+Correzione in `arch/x86/kernel/startup/guard.h` e `services.c`: su SMP 1
+senza TSC con PM a 24 bit, `bsp_clock_begin_private()` verifica il timer
+LAPIC mascherato e fermo, salva `0x320` e `0x3e0` e arma il down-counter
+one-shot a `0xFFFFFFFFU` con divisore `/16` (Intel SDM Vol. 3A §11.5.4).
+Ad ogni `bsp_clock_sample_private()` rifiuta la misura (`Lost = 1`) se
+`curr == 0` o `(0xFFFFFFFFU - curr) >= 200 * Reload` (~2,0 s < mezzo periodo
+PM di ~2,343 s), altrimenti riarma. `bsp_clock_end_private()` ferma il timer
+e ripristina `0x3e0`/`0x320`.
+
+Evidenze separate per la nuova build — `kernel.elf` SHA-256
+`C5A050D38D2C0D82800EE4AB844801B85327BC1C18DBCFF42E60A12C859F4F99`, loader
+UEFI `85F76D3341A91B706591334565007AF37BB5A8975B65F12A52B7940A290DBC46`:
+
+- `startup_batch_host.exe` (MSVC `/W4 /WX` + ASan): **PASS**, inclusi i
+  nuovi casi D-014 (gap da 5,0 s > 1 giro PM rifiutato con `Lost = 1` e
+  `Total` fermo a `1000 ms`, saturazione LAPIC a `0`, LAPIC non fermo/non
+  pronto e fallimento di `bsp_clock_end_private()`).
+- `d014-lapic-smp1-v2` (QEMU/OVMF TCG, `--ordinary-shell --smp 1 --boots 1`):
+  **1/1 PASS** (`KERNEL_TSC_ABSENT`, `KERNEL_BSP_PM_CLOCK_READY`,
+  `KERNEL_LIFECYCLE_BOOT_OK`, `KERNEL_USER_SHELL_OK`, zero
+  `KERNEL_BSP_PM_CLOCK_INCOMPLETE`, zero overrun, `11659` pagine libere
+  costanti). Un primo tentativo (`d014-lapic-smp1`) aveva fallito con
+  `KERNEL_BSP_PM_CLOCK_UNAVAILABLE` per `OriginalLvt`/`OriginalDivide`
+  ripristinati da `driver.c`, risolto con salvataggio/ripristino in `guard.h`.
+- `d014-lapic-smp4` (3/3) e `d014-lapic-smp4-10` (**10/10 PASS**, SMP 4):
+  `KERNEL_BSP_GUARD_READY`, `KERNEL_LIFECYCLE_BOOT_OK`,
+  `KERNEL_USER_SHELL_OK`, zero overrun, `11477` pagine libere.
+- `d014-lapic-soak1` (**1/1 PASS**, SMP 4, 1+1 min / 124 s): 8 round,
+  8 `proc`, 0 errori, 0 overrun, `2/2` migrabili migrati (`11` migrazioni su
+  tutte le 4 CPU `0b1111`), PS/2 `852/852` byte (picco FIFO 2), `11477`
+  pagine libere costanti.
+- Controllo pattern `layout-check.ps1` sui 3 file modificati: 0
+  corrispondenze. Limiti rimasti: su SMP 1 senza AP manca comunque un
+  supervisore indipendente per interrompere uno stallo BSP; nessuna prova su
+  hardware fisico né CI remota per questo commit locale.
+
+## Timer BSP e stallo indotto (evidenze storiche)
+
+Base `be3063aa`, CI [91](https://github.com/MikexOPC/VoidOS/actions/runs/49664718428)
+superata prima della modifica. Loader `99D7D983...` della sezione successiva.
+Con MSVC e Ninja ricompilati il kernel ordinary e `startup_batch_host`.
+Eseguiti direttamente gli 87 comandi definiti da Meson con argomenti,
+ambiente e timeout, 87/87 superati. Il test di startup copre anche
+sorgente mancante, errore di lettura, piu giri del contatore a 24 bit
+e perdita di precisione per campioni troppo distanti. Layout su 1086 file.
+
+ELF ordinary `7034E6D3FF4F9EBE1335BE774B58BFBA58CEB21E592B3DDC8CE051FBE37DB4A9`.
+QEMU/OVMF TCG, shell, 10/10 avvii consecutivi SMP 4 e 1/1 per SMP 1,
+2 e 8. Verificati hash, boot, shutdown e marker del clock PM su SMP 1
+o del supervisore su SMP 2/4/8. Zero overrun. Pagine libere al termine
+del dispatcher rispettivamente 11662, 11594, 11480 e 11252 su 1/2/4/8 CPU.
+
+### Prova diagnostica in QEMU TCG
+
+Il modulo `test/arch/x86/kernel/startup/guard_probe.c` aggiunge un
+servizio BSP con ID 2 nel registro COFF. Non compare nella mappa
+ordinary. Per riprodurre la prova partire da una build ordinary completa.
+
+1. Compilare il modulo con gli stessi argomenti MSVC di
+   `arch-x86-kernel-startup-services.obj.argv`, cambiando solo sorgente
+   e destinazione. Usare una directory diagnostica distinta.
+2. Collegare l'oggetto aggiuntivo agli oggetti di `kernel.link.rsp`
+   sostituendo /out e /map con i percorsi diagnostici. Convertire
+   con `kernel_build.exe image` e conservare la mappa dello stesso link.
+3. Usare una copia privata dell'ESP ordinary con il relativo loader,
+   sostituire `kernel.elf` con l'ELF diagnostico e rigenerare
+   `kernel.sha256`. Avviare QEMU q35, max, TCG, 128 MiB con copie
+   separate delle variabili OVMF e del disco VirtIO per ogni prova.
+4. Su SMP 1 richiedere `KERNEL_TSC_ABSENT`, `KERNEL_BSP_PM_CLOCK_READY`,
+   `PROBE_BSP_DELAY_MEASURED` e `KERNEL_LIFECYCLE_BOOT_OK`, senza
+   `KERNEL_BSP_PM_CLOCK_INCOMPLETE`. Il ritardo di 1 s e misurato
+   con due cronometri sullo stesso timer PM. La finestra accettata
+   e 900-2000 ms. La prova verifica il percorso, non calibra il timer.
+5. Su SMP 4 richiedere `KERNEL_BSP_GUARD_READY`, il ritardo misurato
+   e `PROBE_BSP_STALL_BEGIN`. Il BSP resta nella callback per un massimo
+   di 40 s senza leggere il clock del Manager. Richiedere owner 3,
+   ACK 7, missing 0, record completo e `KERNEL_SMP_PANIC_HALTED`.
+   Risolvere `PANIC_REASON_ADDRESS` sulla mappa e richiedere
+   `LIFECYCLE_BSP_STALLED`. Un timeout della VM, un altro panic o
+   il completamento del boot invalidano la prova.
+
+ELF diagnostico `17C1B0A1E54CFA259749617D2B339A155BA82FA894FEF9358B53A8E427ED1406`.
+SMP 1 e SMP 4 verificati. Su SMP 4 sono trascorsi circa 30,7 s host
+dal marker di stallo al termine dell'osservazione, inclusi polling
+seriale e attesa finale. Prima prova interrotta per un filtro troppo
+ampio sul marker di preparazione del panic. Ripetuta la verifica SMP 4
+con confronto automatico dell'indirizzo dopo che la ricerca del motivo
+in chiaro non aveva riconosciuto il panic registrato.
+
 ## Link UEFI del planner
 
 Il 15 dicembre 2026 la CI su `5bba6125` si e fermata al link di

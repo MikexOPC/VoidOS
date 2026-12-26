@@ -34,6 +34,107 @@ static const char           *expect_panic;
 static uint32_t              simulated_bsp;
 static uint32_t              stop_at;
 static uint32_t              heartbeat_at;
+static X86_LAPIC_MAPPING     sim_lapic_mapping;
+static X86_LAPIC_TIMER       sim_lapic_owner;
+static int                   sim_lapic_ready;
+static BOOT_U32              sim_lapic_lvt;
+static BOOT_U32              sim_lapic_div;
+static BOOT_U32              sim_lapic_init;
+static BOOT_U32              sim_lapic_curr;
+static int                   sim_lapic_fail_write;
+static int                   sim_lapic_fail_read;
+
+// ====== sim_lapic_reset_private ======
+
+static void sim_lapic_reset_private(void) {
+    memset(&sim_lapic_mapping, 0, sizeof(sim_lapic_mapping));
+    memset(&sim_lapic_owner, 0, sizeof(sim_lapic_owner));
+    sim_lapic_owner.Mapping = &sim_lapic_mapping;
+    sim_lapic_owner.Reload = 10000U;
+    sim_lapic_ready = 1;
+    sim_lapic_lvt = BSP_LAPIC_LVT_MASKED;
+    sim_lapic_div = BSP_LAPIC_DIVIDE_16;
+    sim_lapic_init = 0U;
+    sim_lapic_curr = 0U;
+    sim_lapic_fail_write = 0;
+    sim_lapic_fail_read = 0;
+}
+
+// ====== sim_lapic_advance_ms_private ======
+
+static void sim_lapic_advance_ms_private(uint64_t ms) {
+    uint64_t dec = (ms * (uint64_t)sim_lapic_owner.Reload) / 10ULL;
+    if (dec >= (uint64_t)sim_lapic_curr) {
+        sim_lapic_curr = 0U;
+    }
+    else {
+        sim_lapic_curr -= (BOOT_U32)dec;
+    }
+}
+
+// ====== x86_timer_ready ======
+
+int x86_timer_ready(void) {
+    return sim_lapic_ready;
+}
+
+// ====== x86_timer_owner ======
+
+X86_LAPIC_TIMER *x86_timer_owner(void) {
+    return &sim_lapic_owner;
+}
+
+// ====== x86_timer_read ======
+
+int x86_timer_read(const X86_LAPIC_MAPPING *mapping, BOOT_U32 offset, BOOT_U32 *output) {
+    if (sim_lapic_fail_read ||
+        mapping != &sim_lapic_mapping ||
+        !output
+    ) {
+        return 0;
+    }
+    if (offset == 0x320U) {
+        *output = sim_lapic_lvt;
+        return 1;
+    }
+    if (offset == 0x3e0U) {
+        *output = sim_lapic_div;
+        return 1;
+    }
+    if (offset == 0x380U) {
+        *output = sim_lapic_init;
+        return 1;
+    }
+    if (offset == 0x390U) {
+        *output = sim_lapic_curr;
+        return 1;
+    }
+    return 0;
+}
+
+// ====== x86_timer_write ======
+
+int x86_timer_write(const X86_LAPIC_MAPPING *mapping, BOOT_U32 offset, BOOT_U32 value) {
+    if (sim_lapic_fail_write ||
+        mapping != &sim_lapic_mapping
+    ) {
+        return 0;
+    }
+    if (offset == 0x320U) {
+        sim_lapic_lvt = value;
+        return 1;
+    }
+    if (offset == 0x3e0U) {
+        sim_lapic_div = value;
+        return 1;
+    }
+    if (offset == 0x380U) {
+        sim_lapic_init = value;
+        sim_lapic_curr = value;
+        return 1;
+    }
+    return 0;
+}
 
 // ====== ks_boot_cpu ======
 
@@ -224,6 +325,92 @@ static void test_bsp_guard_private(void) {
     expect_panic = NULL;
 }
 
+// ====== test_bsp_clock_private ======
+
+static void test_bsp_clock_private(void) {
+    sim_lapic_reset_private();
+    no_source = 1;
+    assert(!bsp_clock_begin_private());
+    assert(!bsp_wait.Source);
+    no_source = 0;
+    fail_read = 1U;
+    assert(!bsp_clock_begin_private());
+    assert(!bsp_wait.Source);
+    fail_read = 0U;
+
+    sim_lapic_ready = 0;
+    assert(!bsp_clock_begin_private());
+    assert(!bsp_wait.Source);
+    sim_lapic_reset_private();
+
+    sim_lapic_init = 1U;
+    assert(!bsp_clock_begin_private());
+    assert(!bsp_wait.Source);
+    sim_lapic_reset_private();
+
+    ticks = source.Clock.Mask - KERNEL_PM_TIMER_HZ;
+    assert(bsp_clock_begin_private());
+    assert(sim_lapic_init == BSP_LAPIC_SPAN);
+    for (uint32_t seconds = 1U; seconds <= 12U; ++seconds) {
+        sim_lapic_advance_ms_private(1000ULL);
+        assert(bsp_clock_sample_private() == 1000ULL * seconds);
+        assert(!bsp_wait.Watch.Lost);
+        assert(sim_lapic_curr == BSP_LAPIC_SPAN);
+    }
+
+    fail_read = reads + 1U;
+    sim_lapic_advance_ms_private(1000ULL);
+    assert(bsp_clock_sample_private() == 12000ULL);
+    assert(bsp_wait.Watch.Lost);
+    assert(bsp_clock_sample_private() == 12000ULL);
+    assert(reads == fail_read);
+    fail_read = 0U;
+    assert(bsp_clock_end_private() == 1);
+    assert(sim_lapic_init == 0U && sim_lapic_curr == 0U);
+
+    assert(bsp_clock_begin_private());
+    sim_lapic_advance_ms_private(1000ULL);
+    assert(bsp_clock_sample_private() == 1000ULL);
+    ticks += 2U * KERNEL_PM_TIMER_HZ;
+    sim_lapic_advance_ms_private(1000ULL);
+    assert(bsp_clock_sample_private() == 1000ULL);
+    assert(bsp_wait.Watch.Lost);
+    assert(bsp_clock_end_private() == 1);
+    assert(sim_lapic_init == 0U && sim_lapic_curr == 0U);
+
+    /* D-014: 5.0 s gap (> 1 full 24-bit PM wrap) where PM delta wraps < Mask/2. */
+    assert(bsp_clock_begin_private());
+    sim_lapic_advance_ms_private(1000ULL);
+    assert(bsp_clock_sample_private() == 1000ULL);
+    ticks = (ticks + 4U * KERNEL_PM_TIMER_HZ) & source.Clock.Mask;
+    sim_lapic_advance_ms_private(5000ULL);
+    assert(bsp_clock_sample_private() == 1000ULL);
+    assert(bsp_wait.Watch.Lost);
+    assert(bsp_clock_end_private() == 1);
+    assert(sim_lapic_init == 0U && sim_lapic_curr == 0U);
+
+    /* D-014: LAPIC one-shot counter saturated at 0 on extreme stall. */
+    assert(bsp_clock_begin_private());
+    sim_lapic_curr = 0U;
+    assert(bsp_clock_sample_private() == 0ULL);
+    assert(bsp_wait.Watch.Lost);
+    assert(bsp_clock_end_private() == 1);
+    assert(sim_lapic_init == 0U && sim_lapic_curr == 0U);
+
+    /* D-014: LAPIC stop failure during bsp_clock_end_private panics cleanly. */
+    assert(bsp_clock_begin_private());
+    sim_lapic_fail_write = 1;
+    expect_panic = "LIFECYCLE_BSP_CLOCK_STOP_FAILED";
+    if (!setjmp(stopped)) {
+        (void)bsp_clock_end_private();
+        assert(0 && "LAPIC stop failure accepted");
+    }
+    expect_panic = NULL;
+    sim_lapic_reset_private();
+    bsp_wait.Source = NULL;
+    reads = ticks = 0U;
+}
+
 // ====== main ======
 
 int main(void) {
@@ -232,6 +419,7 @@ int main(void) {
     source.MaxPolls = 100U;
     xis_native.Count = 4U;
     ks_atomic_store_release(&xis_native.Published, 1U);
+    test_bsp_clock_private();
     test_bsp_guard_private();
 
     prepare_private(items);

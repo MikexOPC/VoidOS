@@ -2,6 +2,7 @@
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/mm/paging/heap/authority.h"
 #include "arch/x86/kernel/process/gui.h"
+#include "arch/x86/kernel/timer/tsc/tsc.h"
 #include "arch/x86/configs/layout.h"
 #include "arch/x86/mm/window/access.h"
 #include "integrity/integrity.h"
@@ -185,13 +186,18 @@ uint64_t startup_arch_clock_ms(void) {
     if (ks_atomic_load_acquire(&guard_state) >= BSP_GUARD_ACTIVE) {
         return guard_clock_private();
     }
+    if (bsp_wait.Source) {
+        return bsp_clock_sample_private();
+    }
     return x86_gui_uptime_now_ms();
 }
 
 // ====== x86_startup_services ======
 
 int x86_startup_services(const X86_WATCHDOG_ENV *env,
-    const X86_PM_CLOCK *clock, const KERNEL_ACPI_DIRECTORY *directory) {
+    const X86_PM_CLOCK *clock, const KERNEL_ACPI_DIRECTORY *directory,
+    const char **failure_message) {
+    *failure_message = "LIFECYCLE_BOOT_FAILED";
     const X86_HPET_WATCHDOG *watchdog = x86_watchdog_state();
     if (!env ||
         !env->Context ||
@@ -208,6 +214,7 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
     g_lc_ctx.Env = env;
     g_lc_ctx.Clock = clock;
     g_lc_ctx.Directory = directory;
+    g_lc_ctx.FailureMessage = NULL;
 
     const LIFECYCLE_BOOT_HANDOFF *handoff = NULL;
     if (env->Context->Info.Lifecycle.Magic != 0U) {
@@ -247,9 +254,24 @@ int x86_startup_services(const X86_WATCHDOG_ENV *env,
     if (ks_atomic_load_acquire(&guard_state) >= BSP_GUARD_ACTIVE) {
         kernel_log(0, "KERNEL_BSP_GUARD_READY");
     }
+    else if (!x86_tsc_ready()) {
+        if (!bsp_clock_begin_private()) {
+            startup_arch_free_pages(NULL, nodes, node_pages);
+            kernel_log(3, "KERNEL_BSP_PM_CLOCK_UNAVAILABLE");
+            return 0;
+        }
+        kernel_log(0, "KERNEL_BSP_PM_CLOCK_READY");
+    }
     int ok = kernel_startup_services(handoff, nodes, count);
+    if (bsp_wait.Source) {
+        if (bsp_clock_end_private()) {
+            kernel_log(1, "KERNEL_BSP_PM_CLOCK_INCOMPLETE");
+        }
+    }
     guard_end_private();
     startup_arch_free_pages(NULL, nodes, node_pages);
+    if (!ok && g_lc_ctx.FailureMessage)
+        *failure_message = g_lc_ctx.FailureMessage;
     return ok;
 }
 
