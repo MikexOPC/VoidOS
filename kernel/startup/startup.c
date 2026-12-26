@@ -148,10 +148,19 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
         return 0;
     }
     LIFECYCLE_STATS st = {0};
-    if (lifecycle_stats(&st) == LIFECYCLE_OK &&
-        st.FailedNodes > 0U
-    ) {
-        (void)kernel_log(1, "KERNEL_LIFECYCLE_BOOT_DEGRADED");
+    if (lifecycle_stats(&st) == LIFECYCLE_OK) {
+        if (st.FailedNodes > 0U) {
+            (void)kernel_log(1, "KERNEL_LIFECYCLE_BOOT_DEGRADED");
+        }
+        if (!kernel_text("KERNEL_LIFECYCLE_WORKERS: ") ||
+            !kernel_number(parallel.MaxWorkers) ||
+            !kernel_text("\nKERNEL_LIFECYCLE_START_MS: ") ||
+            !kernel_number(st.TotalStartMs) ||
+            !kernel_text("\n")
+        ) {
+            (void)kernel_services_shutdown(kernel_services_sync());
+            return 0;
+        }
     }
     if (!kernel_log(0, "KERNEL_LIFECYCLE_BOOT_OK")) {
         (void)kernel_services_shutdown(kernel_services_sync());

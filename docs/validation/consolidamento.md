@@ -1,5 +1,32 @@
 # Validazione del consolidamento
 
+## Manager 4.8: telemetria avvio e confronto sequenziale vs parallelo (26 dicembre 2026)
+
+Aggiunta in `kernel/startup/startup.c` la stampa di `KERNEL_LIFECYCLE_WORKERS`
+e `KERNEL_LIFECYCLE_START_MS` subito dopo `lifecycle_boot()`, senza toccare i
+marker esistenti né aggiungere flag diagnostici.
+
+Evidenze sulla nuova immagine unica `ordinary` — `kernel.elf` SHA-256
+`3864C47B9EACB7B628F3DA1AF5F9A394791DED24F9A52DF2CC030BE8D111396F`, QEMU q35
+TCG con OVMF:
+
+- `lifecycle_host.exe` (MSVC `/W4 /WX` + ASan): **PASS**.
+- Campagna QEMU (`m48-bench-smp1`, `smp2`, `smp4`, `smp8`, 3 boot per
+  configurazione, **12/12 PASS**):
+  - **1 vCPU** (`MaxWorkers = 1`, sequenziale, senza supervisore AP,
+    `KERNEL_BSP_PM_CLOCK_READY` su 3/3): `326 / 193 / 206 ms` → **mediana 206 ms**.
+  - **2 vCPU** (`MaxWorkers = 1`, sequenziale + 1 AP supervisore):
+    `405 / 297 / 281 ms` → **mediana 297 ms**.
+  - **4 vCPU** (`MaxWorkers = 3`, parallelo BSP + 2 AP worker + 1 supervisore):
+    `289 / 328 / 237 ms` → **mediana 289 ms** (−2,7% rispetto a 2 vCPU sequenziale).
+  - **8 vCPU** (`MaxWorkers = 4`, parallelo cap 4 worker + 1 supervisore):
+    `313 / 241 / 298 ms` → **mediana 298 ms**.
+- Nota tecnica: su QEMU TCG (emulazione software con BQL condiviso), il
+  guadagno parallelo sui 5 probe PCI/storage è marginale rispetto a 2 vCPU
+  sequenziale e 1 vCPU risulta più veloce per assenza di overhead emulato
+  dell'AP supervisore. La validazione della scala parallela reale richiede
+  hardware fisico (D-015 / task 8).
+
 ## Chiusura D-014: guardia LAPIC one-shot sul PM 24-bit BSP (26 dicembre 2026)
 
 Sul checkout corrente (`main` base `c3cddfe0` con modifiche preesistenti
