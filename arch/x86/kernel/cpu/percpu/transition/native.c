@@ -7,14 +7,10 @@
 #include "kernel/diagnostics/log.h"
 #include "../startup/commit/retention.h"
 #include "../identity/identity.h"
-#ifdef KERNEL_TEST_AP_IMAGE
-#include "test/arch/x86/kernel/cpu/percpu/startup/installation/probe/probe.h"
-#endif
 #ifdef KERNEL_AP_RUNTIME
 #include "../startup/runtime/runtime.h"
 #endif
 static X86_AP_TRANSITION transition;
-#ifndef KERNEL_TEST_BOOTSTRAP_MEMORY
 typedef struct {
     X86_PAGE_WINDOW  *Window;
     X86_PAGING_INVENTORY  *Inventory;
@@ -23,7 +19,6 @@ typedef struct {
 } XT_NATIVE;
 static XT_NATIVE native;
 typedef struct { BOOT_U64 *Page; int Write; } XT_COPY;
-#endif
 
 // ====== x86_ap_transition_early ======
 
@@ -35,8 +30,6 @@ int x86_ap_transition_early(KERNEL_PHYSICAL_ALLOCATOR *pool) {
 }
 
 // ====== safe_private ======
-
-#ifndef KERNEL_TEST_BOOTSTRAP_MEMORY
 
 static int safe_private(void *context) {
     XT_NATIVE *owner = context;
@@ -121,14 +114,8 @@ static int report_private(void) {
 
 // ====== x86_ap_transition_start ======
 
-#endif
-
 int x86_ap_transition_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW *window,
     const X86_LAPIC_MAPPING *lapic, X86_PAGING_INVENTORY *inventory) {
-#ifdef KERNEL_TEST_BOOTSTRAP_MEMORY
-    (void)context; (void)window; (void)lapic; (void)inventory;
-    return kernel_log(2, "KERNEL_AP_TRANSITION_DIAGNOSTIC_SKIPPED");
-#else
     if (native.Window || !window || transition.Self != (BOOT_U64)&transition || transition.Pool != window->Pool) return 0;
 #ifdef KERNEL_AP_RUNTIME
     const X86_CPU_IDENTITIES *ids = x86_cpu_identities();
@@ -136,11 +123,7 @@ int x86_ap_transition_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW 
     if (ids->Count == 1) return x86_ap_runtime_start(&transition, lapic);
 #endif
     if (transition.State == 2) {
-#ifdef KERNEL_TEST_AP_TRANSITION
-        return 0;
-#else
         return 1;
-#endif
     }
     native.Window = window; native.Inventory = inventory;
     if (!x86_fb_cpu(&native.Cpu) || !safe_private(&native)) return reject_private("AP_TRANSITION_CPU_REJECTED");
@@ -148,50 +131,17 @@ int x86_ap_transition_start(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW 
     if (!unreferenced_private(transition.Code->Lease.Base)) return reject_private("AP_TRANSITION_CODE_ALIASED");
     if (!unreferenced_private(transition.Data.Base)) return reject_private("AP_TRANSITION_DATA_ALIASED");
     XT_IO io = {transfer_private, safe_private, &native};
-#if defined(KERNEL_TEST_AP_TRANSITION) && KERNEL_TEST_AP_TRANSITION == 2
-    BOOT_U64 budget;
-    if (!kernel_physical_budget_read(window->Pool, &budget)) return 0;
-    native.FailAt = 2;
-    if (xt_prepare(&transition, native.Cpu.Root, native.Cpu.Pat, &io) || transition.Tables.Id ||
-        !kernel_physical_budget_matches(window->Pool, budget) || !safe_private(&native)) return 0;
-    native.FailAt = 0; native.Calls = 0;
-    if (!kernel_log(0, "KERNEL_AP_TRANSITION_ROLLBACK_OK")) return 0;
-#endif
     int prepared = xt_prepare(&transition, native.Cpu.Root, native.Cpu.Pat, &io);
     if (prepared == 2) {
         if (!kernel_log(2, "KERNEL_AP_TRANSITION_TABLES_UNAVAILABLE")) return 0;
-#ifdef KERNEL_TEST_AP_TRANSITION
-        return 0;
-#else
         return 1;
-#endif
     }
     if (prepared != 1) return reject_private("AP_TRANSITION_CONSTRUCTION_REJECTED");
     if (!x86_paging_inventory_capture_lapic(context, window->Pool, lapic, inventory)) return reject_private("AP_TRANSITION_FINAL_INVENTORY_REJECTED");
     if (!report_private()) return 0;
-#ifdef KERNEL_TEST_AP_IMAGE
-    if (!xb_installation_probe(&transition, KERNEL_TEST_AP_TRANSITION == 5))
-        return reject_private("AP_IMAGE_INSTALLATION_FAILED");
-#endif
-#if defined(KERNEL_TEST_AP_TRANSITION) && KERNEL_TEST_AP_TRANSITION == 3
-    BOOT_U64 frozen_budget;
-    if (!kernel_physical_budget_read(window->Pool, &frozen_budget) || !xt_freeze(&transition) ||
-        transition.State != 4 || !xt_verify(&transition) || xt_freeze(&transition) ||
-        xt_cancel(&transition) || xt_build(&transition) ||
-        x86_ap_low_unhold(transition.Code, &transition) ||
-        !kernel_physical_budget_matches(window->Pool, frozen_budget) || !safe_private(&native))
-        return reject_private("AP_TRANSITION_FREEZE_REJECTED");
-    if (!kernel_log(0, "KERNEL_AP_TRANSITION_FROZEN_RETAINED")) return 0;
-#endif
-#ifdef KERNEL_TEST_AP_TRANSITION
-    if (!kernel_log(0, "KERNEL_AP_TRANSITION_TEST_READY")) return 0;
-    x86_kernel_stop(0x5452414e53505245ULL);
-#else
 #ifdef KERNEL_AP_RUNTIME
     return x86_ap_runtime_start(&transition, lapic);
 #else
     return 1;
-#endif
-#endif
 #endif
 }

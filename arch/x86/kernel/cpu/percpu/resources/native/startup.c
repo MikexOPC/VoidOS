@@ -127,39 +127,13 @@ static int start_private(const KERNEL_BOOT_CONTEXT *context, X86_PAGE_WINDOW *wi
     BOOT_U32 cpus = identities->Count;
     if (cpus == 1) { started = 1; return report_private(cpus); }
     if (!x86_ap_bind(context, window, lapic, inventory, x86_paging_inventory_capture_lapic, cpus, &resources) || !verify_private()) return 0;
-#ifdef KERNEL_TEST_SYNC
-    if (!x86_ap_unbind(&resources) || x86_ap_owner() ||
-        !kernel_log(0, "KERNEL_AP_ROLLBACK_OK") ||
-        !x86_ap_bind(context, window, lapic, inventory, x86_paging_inventory_capture_lapic, cpus, &resources) || !verify_private()) return 0;
-#endif
     if (!contexts_private(cpus)) {
         if (!x86_ap_unbind(&resources)) ks_fail_stop("AP_RESOURCES_ROLLBACK_FAILED");
         return 0;
     }
-#ifdef KERNEL_TEST_SYNC
-    for (BOOT_U32 index = cpus; index > 1; --index)
-        if (!x86_percpu_wait_ap_cancel(index - 1)) ks_fail_stop("AP_CONTEXT_ROLLBACK_FAILED");
-    if (!kernel_log(0, "KERNEL_AP_CONTEXT_ROLLBACK_OK") || !contexts_private(cpus)) return 0;
-#endif
     if (!contexts_report_private(cpus) || !report_private(cpus)) return 0;
-#ifdef KERNEL_TEST_AP_COMMIT
-    if (!x86_ap_resources_commit() || x86_ap_resources_commit()) ks_fail_stop("AP_COMMIT_FAILED");
-    if (x86_ap_unbind(&resources) || x86_percpu_wait_ap_cancel(1) ||
-        !verify_private() || !kernel_log(0, "KERNEL_AP_COMMIT_RETAINED")) ks_fail_stop("AP_COMMIT_RELEASED");
-#endif
-#ifdef KERNEL_TEST_AP_RESOURCE_FAULT
-    if (!kernel_log(1, "KERNEL_AP_FAULT_ARMED")) return 0;
-#if KERNEL_TEST_AP_RESOURCE_FAULT == 1
-    volatile unsigned char value = *(volatile unsigned char *)X86_AP_CPU_BASE(1);
-    (void)value;
-#else
-    ((void (*)(void))X86_AP_STACK_BASE(1))();
-#endif
-    ks_fail_stop("AP_EXPECTED_FAULT_MISSING");
-#else
     started = 1;
     return 1;
-#endif
 }
 
 // ====== x86_ap_resources_start ======

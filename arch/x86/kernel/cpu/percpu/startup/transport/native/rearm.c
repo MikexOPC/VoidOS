@@ -66,9 +66,6 @@ int xn_next(XN_LAUNCH *m) {
     m->Error = 9;
     if (!xn_safe(m) || !t->Io.Transfer(t->Io.Context, t->Data.Base, image->Scratch, 0)) return 0;
     m->Error = 10;
-#ifdef KERNEL_TEST_AP_SEQUENCE_FAULT
-    image->Scratch[0] ^= 1;
-#endif
     if (!equal_private(image->Scratch, next_data, XB_PAGE)) return 0;
     m->Error = 11;
     if (!xt_verify_live_tables(t) || !xn_safe(m) ||

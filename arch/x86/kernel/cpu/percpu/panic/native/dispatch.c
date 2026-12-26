@@ -1,8 +1,5 @@
 #include "runtime.h"
 #include "arch/x86/kernel/descriptors/stacks.h"
-#ifdef KERNEL_TEST_AP_STRESS_BARRIER
-#include "test/arch/x86/kernel/cpu/percpu/panic/concurrency/barrier.h"
-#endif
 
 // ====== current_private ======
 
@@ -33,9 +30,6 @@ static void registers_private(volatile XP_PANIC_INPUT *input, const volatile uin
 
 __declspec(noreturn) static void terminal_private(uint32_t index, const XP_PANIC_INPUT *input) {
     (void)xp_panic_record_capture(xp_panic_native.Records[index], input);
-#ifdef KERNEL_TEST_AP_STRESS_BARRIER
-    xp_stress_before_elect(index);
-#endif
     uint32_t role = xp_panic_elect(index);
     if (role == 3) {
         uint64_t value = ks_atomic_load_acquire(&xp_panic_recursion);
@@ -43,18 +37,10 @@ __declspec(noreturn) static void terminal_private(uint32_t index, const XP_PANIC
         xp_panic_quiet_stop(UINT64_C(0x50414e4943524543));
     }
     if (role == 2) {
-#ifdef KERNEL_TEST_AP_STRESS_WITHHOLD_ACK
-        if (index == xp_panic_value(XP_PANIC_OWNER) % xp_panic_native.Count)
-            xp_panic_quiet_stop(UINT64_C(0x50414e494353544f));
-#endif
         (void)xp_panic_acknowledge(index);
         xp_panic_quiet_stop(UINT64_C(0x50414e494353544f));
     }
     if (role != 1) xp_panic_quiet_stop(UINT64_C(0x50414e49434e4f57));
-#ifdef KERNEL_TEST_SMP_PANIC
-    extern volatile uint64_t xp_panic_test_mode;
-    if (xp_panic_test_mode == 8) xp_panic_voluntary(UINT64_C(0x5245435552534956));
-#endif
     X86_APIC_RAW cpu;
     if (!x86_apic_read_profile(&cpu) || !xp_panic_profile_valid(cpu.ApicBase, xp_panic_native.Lapic->Physical,
         cpu.Pat, xp_panic_native.Pat, cpu.PhysicalBits, xp_panic_native.Lapic->PhysicalBits, index == 0) ||
