@@ -247,6 +247,10 @@ int x86_console_mouse(X86_PS2_SESSION *session, int32_t dx, int32_t dy, uint32_t
     X86_CONSOLE *self = console_private(session);
     if (!task_valid(self, session, 3)) return 0;
     if (self->Absent || session->Stop) return 1;
+#ifdef KERNEL_USER_PROCESS
+    KERNEL_GUI *gui = kernel_gui_global();
+    if (gui && kernel_gui_display_owner(gui) != 0) return 1;
+#endif
     KERNEL_LOCK_GUARD guard = {0};
     uint64_t saved_if = pointer_lock(self, &guard);
     int accepted = 0, moved = 0;
@@ -305,6 +309,10 @@ int x86_console_edit(X86_PS2_SESSION *session)
     X86_CONSOLE *self = console_private(session);
     if (!task_valid(self, session, 0)) return 0;
     if (self->Absent || session->Stop) return 1;
+#ifdef KERNEL_USER_PROCESS
+    KERNEL_GUI *gui = kernel_gui_global();
+    if (gui && kernel_gui_display_owner(gui) != 0) return 1;
+#endif
     return x86_console_requests_send(self, KCR_EDIT, session->Line.Data, session->Line.Length,
         sizeof(session->Line.Data));
 }
@@ -316,6 +324,10 @@ int x86_console_submit(X86_PS2_SESSION *session)
     X86_CONSOLE *self = console_private(session);
     if (!task_valid(self, session, 0)) return 0;
     if (self->Absent || session->Stop) return 1;
+#ifdef KERNEL_USER_PROCESS
+    KERNEL_GUI *gui = kernel_gui_global();
+    if (gui && kernel_gui_display_owner(gui) != 0) return 1;
+#endif
     return x86_console_requests_send(self, KCR_SUBMIT, NULL, 0, 0);
 }
 
@@ -398,6 +410,10 @@ int x86_console_audit(X86_PS2_SESSION *session)
     X86_CONSOLE *self = console_private(session);
     if (!task_valid(self, session, 1)) return 0;
     if (self->Absent || session->Stop) return 1;
+#ifdef KERNEL_USER_PROCESS
+    KERNEL_GUI *gui = kernel_gui_global();
+    if (gui && kernel_gui_display_owner(gui) != 0) return 1;
+#endif
 
 #ifdef KERNEL_TEST_PAGING_TAMPER
     // Test-only: after 200 flushes one heap PTE is changed outside the APIs; the next audit stops.
