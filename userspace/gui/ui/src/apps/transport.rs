@@ -560,15 +560,17 @@ impl Application {
         let rw = msg.e as usize;
         let rh = msg.f as usize;
         let stride = self.width as usize;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
         self.image = Image::default();
         let dst = self.buffer.make_mut_slice();
-        let src_base = self.view.address as *const u32;
+        let src_base = self.view.address as *const core::sync::atomic::AtomicU32;
         for row in ry..(ry + rh) {
             let row_off = row * stride + rx;
-            for col in 0..rw {
-                let idx = row_off + col;
-                let source = unsafe { src_base.add(idx).read_volatile() };
-                dst[idx] = Rgb8Pixel {
+            let dst_row = &mut dst[row_off..row_off + rw];
+            let src_row = unsafe { core::slice::from_raw_parts(src_base.add(row_off), rw) };
+            for (out, src) in dst_row.iter_mut().zip(src_row.iter()) {
+                let source = src.load(core::sync::atomic::Ordering::Relaxed);
+                *out = Rgb8Pixel {
                     r: (source >> 16) as u8,
                     g: (source >> 8) as u8,
                     b: source as u8,
@@ -579,6 +581,12 @@ impl Application {
         if self.commits == 0 {
             if self.kind == 1 {
                 let _ = libvoid::write_console(b"VoidOS desktop sysmon ready\n");
+            }
+            else if self.kind == 2 {
+                let _ = libvoid::write_console(b"VoidOS desktop files ready\n");
+            }
+            else if self.kind == 3 {
+                let _ = libvoid::write_console(b"VoidOS desktop calc ready\n");
             }
             else if self.kind == 0 {
                 let _ = libvoid::write_console(b"VoidOS desktop terminal ready\n");
