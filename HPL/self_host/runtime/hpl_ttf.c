@@ -289,6 +289,107 @@ static int ttf_cmp_float(const void *a, const void *b) {
     return (fa > fb) - (fa < fb);
 }
 
+#define HPL_TTF_CACHE_SLOTS 128u
+#define HPL_TTF_CACHE_ATLAS (128u * 1024u)
+
+typedef struct {
+    const uint8_t *font_data;
+    size_t font_size;
+    uint32_t offset;
+    uint16_t gid;
+    int16_t pixel_height;
+    int16_t ix0;
+    int16_t iy0;
+    int16_t gw;
+    int16_t gh;
+    uint8_t italic;
+    uint8_t valid;
+} TtfGlyphCacheEntry;
+
+static TtfGlyphCacheEntry ttf_cache_entries[HPL_TTF_CACHE_SLOTS];
+static uint8_t ttf_cache_atlas[HPL_TTF_CACHE_ATLAS];
+static uint32_t ttf_cache_used = 0u;
+static const uint8_t *ttf_cache_font_data = NULL;
+static size_t ttf_cache_font_size = 0u;
+
+// ====== ttf_cache_reset ====== //
+static void ttf_cache_reset(const HplTtfFont *font) {
+    memset(ttf_cache_entries, 0, sizeof(ttf_cache_entries));
+    ttf_cache_used = 0u;
+    ttf_cache_font_data = font ? font->data : NULL;
+    ttf_cache_font_size = font ? font->size : 0u;
+}
+
+// ====== ttf_cache_slot ====== //
+static uint32_t ttf_cache_slot(uint16_t gid, int32_t pixel_height, int italic) {
+    uint32_t h = (uint32_t)gid * 2654435761u;
+    h ^= (uint32_t)pixel_height * 40503u;
+    h ^= (uint32_t)(italic ? 1u : 0u) * 12289u;
+    return h & (HPL_TTF_CACHE_SLOTS - 1u);
+}
+
+// ====== ttf_cache_find ====== //
+static const TtfGlyphCacheEntry *ttf_cache_find(
+    const HplTtfFont *font,
+    uint16_t gid,
+    int32_t pixel_height,
+    int italic
+) {
+    if (font->data != ttf_cache_font_data || font->size != ttf_cache_font_size) {
+        ttf_cache_reset(font);
+        return NULL;
+    }
+    const TtfGlyphCacheEntry *e = &ttf_cache_entries[ttf_cache_slot(gid, pixel_height, italic)];
+    if (!e->valid
+        || e->font_data != font->data
+        || e->font_size != font->size
+        || e->gid != gid
+        || e->pixel_height != (int16_t)pixel_height
+        || e->italic != (uint8_t)(italic ? 1u : 0u)) {
+        return NULL;
+    }
+    return e;
+}
+
+// ====== ttf_blit_row ====== //
+static void ttf_blit_row(
+    const uint8_t *cov,
+    int32_t gw,
+    int32_t origin_x,
+    int32_t ix0,
+    int32_t baseline_y,
+    int32_t py,
+    uint32_t rgb,
+    HplTtfStyle style,
+    HplTtfBlendFn blend,
+    void *user
+) {
+    float shear = style.italic ? 0.21f : 0.0f;
+    int32_t slant_dx = (int32_t)((float)(-py) * shear);
+    int32_t py_out = baseline_y + py;
+    for (int32_t dx = 0; dx < gw; dx++) {
+        uint32_t a = cov[dx];
+        if (a == 0u) continue;
+        if (style.weight > 0 && style.weight <= 300) {
+            a = (a * 198u) / 255u;
+        }
+        int32_t px = origin_x + ix0 + dx + slant_dx;
+        blend(px, py_out, rgb, a, user);
+        if (style.weight >= 500) {
+            uint32_t extra = style.weight >= 700 ? a : (style.weight >= 600 ? (a * 168u) / 255u : (a * 96u) / 255u);
+            if (extra > 0u) {
+                blend(px + 1, py_out, rgb, extra, user);
+            }
+        }
+        if (style.weight >= 800) {
+            uint32_t extra2 = (a * 150u) / 255u;
+            if (extra2 > 0u) {
+                blend(px + 2, py_out, rgb, extra2, user);
+            }
+        }
+    }
+}
+
 // ====== ttf_rasterize_glyph ====== //
 static void ttf_rasterize_glyph(
     const HplTtfFont *font,
@@ -304,6 +405,28 @@ static void ttf_rasterize_glyph(
     int depth
 ) {
     if (depth > 4) return;
+    int32_t pixel_height = (int32_t)(scale * (float)font->units_per_em + 0.5f);
+    if (pixel_height > 0 && pixel_height <= HPL_TTF_MAX_GLYPH_PX) {
+        const TtfGlyphCacheEntry *hit = ttf_cache_find(font, gid, pixel_height, style.italic);
+        if (hit) {
+            const uint8_t *base = ttf_cache_atlas + hit->offset;
+            for (int32_t ry = 0; ry < hit->gh; ry++) {
+                ttf_blit_row(
+                    base + (size_t)ry * (size_t)hit->gw,
+                    hit->gw,
+                    origin_x,
+                    hit->ix0,
+                    baseline_y,
+                    hit->iy0 + ry,
+                    rgb,
+                    style,
+                    blend,
+                    user
+                );
+            }
+            return;
+        }
+    }
     uint32_t goff = 0, glen = 0;
     if (!ttf_glyph_range(font, gid, &goff, &glen) || glen < 10u) return;
     int16_t num_contours = 0;
@@ -476,10 +599,37 @@ static void ttf_rasterize_glyph(
     if (ix1 - ix0 > HPL_TTF_MAX_GLYPH_PX || iy1 - iy0 > HPL_TTF_MAX_GLYPH_PX) return;
 
     int32_t gw = ix1 - ix0;
+    int32_t gh = iy1 - iy0;
+    TtfGlyphCacheEntry *cache_slot = NULL;
+    uint8_t *cache_dst = NULL;
+    if (pixel_height > 0 && pixel_height <= HPL_TTF_MAX_GLYPH_PX && gw > 0 && gh > 0) {
+        uint32_t need = (uint32_t)gw * (uint32_t)gh;
+        if (need <= HPL_TTF_CACHE_ATLAS) {
+            if (need > HPL_TTF_CACHE_ATLAS - ttf_cache_used) {
+                ttf_cache_reset(font);
+            }
+            uint32_t slot = ttf_cache_slot(gid, pixel_height, style.italic);
+            cache_slot = &ttf_cache_entries[slot];
+            cache_dst = ttf_cache_atlas + ttf_cache_used;
+            cache_slot->font_data = font->data;
+            cache_slot->font_size = font->size;
+            cache_slot->offset = ttf_cache_used;
+            cache_slot->gid = gid;
+            cache_slot->pixel_height = (int16_t)pixel_height;
+            cache_slot->ix0 = (int16_t)ix0;
+            cache_slot->iy0 = (int16_t)iy0;
+            cache_slot->gw = (int16_t)gw;
+            cache_slot->gh = (int16_t)gh;
+            cache_slot->italic = (uint8_t)(style.italic ? 1u : 0u);
+            cache_slot->valid = 1u;
+            ttf_cache_used += need;
+        }
+    }
     float xs[256];
     for (int32_t py = iy0; py < iy1; py++) {
         uint8_t cov[HPL_TTF_MAX_GLYPH_PX];
-        memset(cov, 0, (size_t)gw);
+        uint8_t *row_cov = cache_dst ? (cache_dst + (size_t)(py - iy0) * (size_t)gw) : cov;
+        memset(row_cov, 0, (size_t)gw);
         for (int sy = 0; sy < 4; sy++) {
             float sample_y = (float)py + ((float)sy + 0.5f) * 0.25f;
             int n_xs = 0;
@@ -503,36 +653,13 @@ static void ttf_rasterize_glyph(
                     float seg_b = b < (float)(px + 1) ? b : (float)(px + 1);
                     if (seg_b > seg_a) {
                         int add = (int)((seg_b - seg_a) * 64.0f + 0.5f);
-                        int v = (int)cov[px - ix0] + add;
-                        cov[px - ix0] = (uint8_t)(v > 255 ? 255 : v);
+                        int v = (int)row_cov[px - ix0] + add;
+                        row_cov[px - ix0] = (uint8_t)(v > 255 ? 255 : v);
                     }
                 }
             }
         }
-        float shear = style.italic ? 0.21f : 0.0f;
-        int32_t slant_dx = (int32_t)((float)(-py) * shear);
-        for (int32_t dx = 0; dx < gw; dx++) {
-            uint32_t a = cov[dx];
-            if (a == 0u) continue;
-            if (style.weight > 0 && style.weight <= 300) {
-                a = (a * 198u) / 255u;
-            }
-            int32_t px = origin_x + ix0 + dx + slant_dx;
-            int32_t py_out = baseline_y + py;
-            blend(px, py_out, rgb, a, user);
-            if (style.weight >= 500) {
-                uint32_t extra = style.weight >= 700 ? a : (style.weight >= 600 ? (a * 168u) / 255u : (a * 96u) / 255u);
-                if (extra > 0u) {
-                    blend(px + 1, py_out, rgb, extra, user);
-                }
-            }
-            if (style.weight >= 800) {
-                uint32_t extra2 = (a * 150u) / 255u;
-                if (extra2 > 0u) {
-                    blend(px + 2, py_out, rgb, extra2, user);
-                }
-            }
-        }
+        ttf_blit_row(row_cov, gw, origin_x, ix0, baseline_y, py, rgb, style, blend, user);
     }
 }
 
