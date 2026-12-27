@@ -171,7 +171,7 @@ impl Applications {
             0 => b"/bin/terminal.elf",
             1 => b"/bin/sysmon.elf",
             2 => b"/bin/files.elf",
-            3 => b"/bin/hplui.elf",
+            3 => b"/bin/calc.elf",
             _ => return false,
         };
         self.focused = kind;
@@ -201,6 +201,7 @@ impl Applications {
         let (init_x, init_y) = match kind {
             0 => (96.0, 84.0),
             1 => (810.0, 84.0),
+            3 => (360.0, 100.0),
             _ => (220.0, 120.0),
         };
         self.windows.push(Application {
@@ -783,9 +784,11 @@ impl Applications {
         ui.set_terminal_open(self.windows.iter().any(|app| app.kind == 0 && !app.minimized && app.anim_mode != 3));
         ui.set_sysmon_open(self.windows.iter().any(|app| app.kind == 1 && !app.minimized && app.anim_mode != 3));
         ui.set_files_open(self.windows.iter().any(|app| app.kind == 2 && !app.minimized && app.anim_mode != 3));
+        ui.set_calc_open(self.windows.iter().any(|app| app.kind == 3 && !app.minimized && app.anim_mode != 3));
         ui.set_terminal_minimized(self.windows.iter().any(|app| app.kind == 0 && (app.minimized || app.anim_mode == 3)));
         ui.set_sysmon_minimized(self.windows.iter().any(|app| app.kind == 1 && (app.minimized || app.anim_mode == 3)));
         ui.set_files_minimized(self.windows.iter().any(|app| app.kind == 2 && (app.minimized || app.anim_mode == 3)));
+        ui.set_calc_minimized(self.windows.iter().any(|app| app.kind == 3 && (app.minimized || app.anim_mode == 3)));
     }
 
     // ====== refresh ======
@@ -806,7 +809,7 @@ impl Applications {
                 title: match app.kind {
                     1 => "System Monitor",
                     2 => "Files",
-                    3 => "HPL",
+                    3 => "Calcolatrice",
                     _ => "Terminale",
                 }.into(),
                 pixels: app.image.clone(),

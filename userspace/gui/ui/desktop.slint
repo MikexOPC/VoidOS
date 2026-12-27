@@ -36,9 +36,11 @@ export component VoidDesktop inherits Window {
     in-out property <bool> terminal-open: true;
     in-out property <bool> sysmon-open: false;
     in-out property <bool> files-open: false;
+    in-out property <bool> calc-open: false;
     in-out property <bool> terminal-minimized: false;
     in-out property <bool> sysmon-minimized: false;
     in-out property <bool> files-minimized: false;
+    in-out property <bool> calc-minimized: false;
     in-out property <int> focused-window: 0;
     in-out property <string> overlay-text: "";
     in-out property <string> status: "";
@@ -189,6 +191,8 @@ export component VoidDesktop inherits Window {
         terminal-minimized: root.terminal-minimized;
         sysmon-minimized: root.sysmon-minimized;
         files-minimized: root.files-minimized;
+        calc-open: root.calc-open;
+        calc-minimized: root.calc-minimized;
         clock-text: root.display-label;
         sub-clock-text: root.uptime-label;
         search-active: root.search-active;
@@ -224,6 +228,16 @@ export component VoidDesktop inherits Window {
                 root.files-open = true;
                 root.files-minimized = false;
                 root.launch-app(2);
+            }
+        }
+        toggle-calc => {
+            if (root.calc-open) {
+                root.calc-open = false;
+                root.close-app(3);
+            } else {
+                root.calc-open = true;
+                root.calc-minimized = false;
+                root.launch-app(3);
             }
         }
         shutdown-clicked => {

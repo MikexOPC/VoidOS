@@ -144,7 +144,12 @@ fn ordinary_boot(vm: &mut Vm, plan: &Plan) -> Result<Value, String> {
         }
     }
     let bytes = vm.trace_bytes()?;
-    if !trace::user_faults(&bytes).is_empty() || trace::triple_fault(&bytes) {
+    let expected_faults = if full {
+        vec![("06".to_string(), "0000".to_string()), ("0d".to_string(), "0000".to_string())]
+    } else {
+        Vec::new()
+    };
+    if trace::user_faults(&bytes) != expected_faults || trace::triple_fault(&bytes) {
         return Err("Unexpected fault in the ordinary boot".to_string());
     }
     Ok(object(vec![

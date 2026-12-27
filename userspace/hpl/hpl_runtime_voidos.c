@@ -36,6 +36,14 @@ static const size_t HPL_MAX_BUFFER_BYTES = 1048576u;
 static const size_t HPL_MAX_TEXT_BYTES = 16u * 1024u * 1024u;
 static const size_t HPL_MAX_INPUT_LINE = 16384u;
 
+// ====== hpl_trap ======
+
+__attribute__((weak, noreturn)) void hpl_trap(void) {
+    exit(1);
+    for (;;) {
+    }
+}
+
 // ====== hpl_buffer_new ======
 
 void hpl_buffer_new(HplBuffer *out, int32_t len) {

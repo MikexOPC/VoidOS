@@ -12,9 +12,11 @@ export component DefaultDock inherits Rectangle {
     in property <bool> terminal-open: true;
     in property <bool> sysmon-open: false;
     in property <bool> files-open: false;
+    in property <bool> calc-open: false;
     in property <bool> terminal-minimized: false;
     in property <bool> sysmon-minimized: false;
     in property <bool> files-minimized: false;
+    in property <bool> calc-minimized: false;
     in property <image> backdrop-image;
     in property <string> clock-text: "15:44";
     in property <string> sub-clock-text: "24 Nov 2026";
@@ -24,6 +26,7 @@ export component DefaultDock inherits Rectangle {
     callback toggle-terminal();
     callback toggle-sysmon();
     callback toggle-files();
+    callback toggle-calc();
     callback shutdown-clicked();
     callback search-clicked();
 
@@ -314,6 +317,58 @@ export component DefaultDock inherits Rectangle {
                             height: root.files-minimized ? 4px : 2px;
                             border-radius: root.files-minimized ? 2px : 1px;
                             background: root.files-minimized ? #334155 : #1E2436;
+                            animate width { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            animate height { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            animate border-radius { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            animate y { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        }
+                    }
+                }
+
+                // App 4: Calcolatrice (HPL)
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    background: transparent;
+
+                    app4 := Rectangle {
+                        x: calc-ta.has-hover ? -2px : 0px;
+                        y: calc-ta.pressed ? -3px : (calc-ta.has-hover ? -8px : 0px);
+                        width: calc-ta.has-hover ? 42px : 38px;
+                        height: calc-ta.has-hover ? 42px : 38px;
+                        border-radius: calc-ta.has-hover ? 13px : 11px;
+                        border-width: 1px;
+                        border-color: calc-ta.has-hover ? #FFFFFFCC : (root.calc-open ? #FFFFFF88 : (root.calc-minimized ? #FFFFFF6C : #FFFFFF48));
+                        background: calc-ta.pressed ? #FFFFFFBA : (calc-ta.has-hover ? #FFFFFF96 : (root.calc-open ? #FFFFFF58 : (root.calc-minimized ? #FFFFFF46 : #FFFFFF34)));
+                        animate x { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        animate width { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        animate height { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        animate background { duration: 150ms; easing: ease-out; }
+                        animate border-color { duration: 150ms; easing: ease-out; }
+
+                        calc-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-calc(); }
+                        }
+
+                        Image {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: calc-ta.has-hover ? 26px : 24px;
+                            height: calc-ta.has-hover ? 26px : 24px;
+                            animate width { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            animate height { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            source: @image-url("../../../../application/calculator/icon/calculator.png");
+                        }
+
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: parent.height - (root.calc-minimized ? 5px : 4px);
+                            width: root.calc-open ? 14px : (root.calc-minimized ? 4px : 0px);
+                            height: root.calc-minimized ? 4px : 2px;
+                            border-radius: root.calc-minimized ? 2px : 1px;
+                            background: root.calc-minimized ? #334155 : #1E2436;
                             animate width { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                             animate height { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                             animate border-radius { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
