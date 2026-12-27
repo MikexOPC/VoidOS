@@ -352,14 +352,95 @@ export component DefaultDock inherits Rectangle {
                             clicked => { root.toggle-calc(); }
                         }
 
-                        Image {
+                        Rectangle {
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            width: calc-ta.has-hover ? 26px : 24px;
+                            width: calc-ta.has-hover ? 22px : 20px;
                             height: calc-ta.has-hover ? 26px : 24px;
+                            border-radius: 4px;
+                            background: #1F242D;
                             animate width { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                             animate height { duration: 190ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
-                            source: @image-url("../../../../application/calculator/icon/calculator.png");
+
+                            // Display
+                            Rectangle {
+                                x: 3px;
+                                y: 3px;
+                                width: parent.width - 6px;
+                                height: 6px;
+                                border-radius: 2px;
+                                background: #8E95A0;
+                            }
+
+                            // Row 1
+                            Rectangle {
+                                x: 3px;
+                                y: 11px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #E5E7EB;
+                            }
+                            Rectangle {
+                                x: 8px;
+                                y: 11px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #E5E7EB;
+                            }
+                            Rectangle {
+                                x: parent.width - 7px;
+                                y: 11px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #FF9500;
+                            }
+
+                            // Row 2
+                            Rectangle {
+                                x: 3px;
+                                y: 15px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #E5E7EB;
+                            }
+                            Rectangle {
+                                x: 8px;
+                                y: 15px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #E5E7EB;
+                            }
+                            Rectangle {
+                                x: parent.width - 7px;
+                                y: 15px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #FF9500;
+                            }
+
+                            // Row 3
+                            Rectangle {
+                                x: 3px;
+                                y: 19px;
+                                width: 9px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #E5E7EB;
+                            }
+                            Rectangle {
+                                x: parent.width - 7px;
+                                y: 19px;
+                                width: 4px;
+                                height: 3px;
+                                border-radius: 1px;
+                                background: #FF9500;
+                            }
                         }
 
                         Rectangle {
