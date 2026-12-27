@@ -185,8 +185,13 @@ static int32_t ttf_kern_advance(const HplTtfFont *font, uint16_t left_gid, uint1
     return 0;
 }
 
-// ====== ttf_glyph_index ====== //
-static uint16_t ttf_glyph_index(const HplTtfFont *font, uint32_t codepoint) {
+static uint16_t ttf_ascii_gid[128];
+static uint16_t ttf_ascii_adv[128];
+static const uint8_t *ttf_ascii_font_data = NULL;
+static size_t ttf_ascii_font_size = 0u;
+
+// ====== ttf_glyph_index_uncached ====== //
+static uint16_t ttf_glyph_index_uncached(const HplTtfFont *font, uint32_t codepoint) {
     if (!font->valid || codepoint > 0xFFFFu) return 0u;
     uint16_t seg_count_x2 = 0;
     uint32_t base = font->cmap4_off;
@@ -223,6 +228,30 @@ static int32_t ttf_glyph_advance(const HplTtfFont *font, uint16_t gid) {
     uint16_t adv = 0;
     if (!ttf_u16(font->data, font->size, (size_t)font->hmtx_off + (size_t)idx * 4u, &adv)) return 0;
     return (int32_t)adv;
+}
+
+// ====== ttf_ascii_sync ====== //
+static void ttf_ascii_sync(const HplTtfFont *font) {
+    if (font->data == ttf_ascii_font_data && font->size == ttf_ascii_font_size) {
+        return;
+    }
+    ttf_ascii_font_data = font->data;
+    ttf_ascii_font_size = font->size;
+    for (uint32_t cp = 0u; cp < 128u; cp++) {
+        uint16_t gid = ttf_glyph_index_uncached(font, cp);
+        ttf_ascii_gid[cp] = gid;
+        ttf_ascii_adv[cp] = (uint16_t)ttf_glyph_advance(font, gid);
+    }
+}
+
+// ====== ttf_glyph_index ====== //
+static uint16_t ttf_glyph_index(const HplTtfFont *font, uint32_t codepoint) {
+    if (!font->valid || codepoint > 0xFFFFu) return 0u;
+    if (codepoint < 128u) {
+        ttf_ascii_sync(font);
+        return ttf_ascii_gid[codepoint];
+    }
+    return ttf_glyph_index_uncached(font, codepoint);
 }
 
 // ====== ttf_glyph_range ====== //
@@ -701,10 +730,11 @@ int hpl_ttf_measure_text(const HplTtfFont *font, const char *text, int32_t pixel
     while (*p != '\0') {
         uint32_t cp = ttf_next_utf8(&p);
         uint16_t gid = ttf_glyph_index(font, cp);
+        int32_t raw_adv = cp < 128u ? (int32_t)ttf_ascii_adv[cp] : ttf_glyph_advance(font, gid);
         if (has_prev) {
             width += (float)ttf_kern_advance(font, prev_gid, gid) * scale;
         }
-        width += (float)ttf_glyph_advance(font, gid) * scale;
+        width += (float)raw_adv * scale;
         prev_gid = gid;
         has_prev = 1;
     }
@@ -737,13 +767,14 @@ void hpl_ttf_draw_text_styled(
     while (*p != '\0') {
         uint32_t cp = ttf_next_utf8(&p);
         uint16_t gid = ttf_glyph_index(font, cp);
+        int32_t raw_adv = cp < 128u ? (int32_t)ttf_ascii_adv[cp] : ttf_glyph_advance(font, gid);
         if (has_prev) {
             pen_x += (float)ttf_kern_advance(font, prev_gid, gid) * scale;
         }
-        int32_t adv = (int32_t)((float)ttf_glyph_advance(font, gid) * scale + 0.5f);
+        int32_t adv = (int32_t)((float)raw_adv * scale + 0.5f);
         if ((int32_t)(pen_x - (float)x) + adv > max_w) break;
         ttf_rasterize_glyph(font, gid, (int32_t)(pen_x + 0.5f), baseline_y, scale, rgb, style, blend, user, scratch, 0);
-        pen_x += (float)ttf_glyph_advance(font, gid) * scale;
+        pen_x += (float)raw_adv * scale;
         prev_gid = gid;
         has_prev = 1;
     }
