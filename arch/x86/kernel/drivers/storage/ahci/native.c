@@ -216,6 +216,109 @@ static int ecam_rw_private(
     return 1;
 }
 
+typedef struct {
+    uint32_t  Id;
+    uint32_t  ClassRev;
+    uint32_t  Header;
+} ECAM_PROBE_REQ;
+
+typedef struct {
+    uint8_t  *ConfigOut;
+} ECAM_DUMP_REQ;
+
+typedef struct {
+    uint32_t  MsiCap;
+    uint32_t  BspApicId;
+    int       Ok;
+} ECAM_MSI_REQ;
+
+// ====== ecam_probe_cb ======
+
+// PCIe Base Spec 5.0 §7.2.2 (ECAM 4 KiB/fn) & PCI 3.0 §6.2.1 (0x00 ID, 0x08 Class/Rev, 0x0C Header Type).
+static int ecam_probe_cb(void *opaque)
+{
+    ECAM_PROBE_REQ *req = (ECAM_PROBE_REQ *)opaque;
+    const volatile uint32_t *cfg = (const volatile uint32_t *)x86_window_bytes();
+    if (!cfg)
+        return 0;
+
+    _ReadWriteBarrier();
+    req->Id = cfg[0U];
+    if ((req->Id & 0xFFFFU) != 0xFFFFU) {
+        req->ClassRev = cfg[2U];
+        req->Header = cfg[3U];
+    }
+    _ReadWriteBarrier();
+    return 1;
+}
+
+// ====== ecam_enable_and_dump_cb ======
+
+// PCI 3.0 §6.2.2: Command 0x04 bit 1 (Memory Space) | bit 2 (Bus Master); dump 256 B config space in 1 borrow.
+static int ecam_enable_and_dump_cb(void *opaque)
+{
+    ECAM_DUMP_REQ *req = (ECAM_DUMP_REQ *)opaque;
+    volatile uint8_t *base = (volatile uint8_t *)x86_window_bytes();
+    if (!base)
+        return 0;
+
+    volatile uint16_t *cmd = (volatile uint16_t *)(base + 0x04U);
+    _ReadWriteBarrier();
+    *cmd = (uint16_t)(*cmd | 0x06U);
+    _ReadWriteBarrier();
+
+    const volatile uint32_t *words = (const volatile uint32_t *)base;
+    for (uint32_t word = 0; word < 64U; ++word) {
+        uint32_t val = words[word];
+        req->ConfigOut[word * 4U + 0U] = (uint8_t)(val & 0xFFU);
+        req->ConfigOut[word * 4U + 1U] = (uint8_t)((val >> 8) & 0xFFU);
+        req->ConfigOut[word * 4U + 2U] = (uint8_t)((val >> 16) & 0xFFU);
+        req->ConfigOut[word * 4U + 3U] = (uint8_t)((val >> 24) & 0xFFU);
+    }
+    _ReadWriteBarrier();
+    return 1;
+}
+
+// ====== ecam_msi_cb ======
+
+// PCI 3.0 §6.8.1 (MSI Cap 0x05) & Intel SDM Vol. 3A §11.11 (LAPIC MSI 0xFEE00000); full MSI setup in 1 borrow.
+static int ecam_msi_cb(void *opaque)
+{
+    ECAM_MSI_REQ *req = (ECAM_MSI_REQ *)opaque;
+    volatile uint8_t *base = (volatile uint8_t *)x86_window_bytes();
+    if (!base)
+        return 0;
+
+    volatile uint16_t *ctrl_reg = (volatile uint16_t *)(base + req->MsiCap + 2U);
+    _ReadWriteBarrier();
+    uint16_t ctrl = *ctrl_reg;
+    int is_64 = (ctrl & 0x0080U) != 0U;
+    uint32_t addr_lo = 0xFEE00000U | ((req->BspApicId & 0xFFU) << 12);
+
+    *(volatile uint32_t *)(base + req->MsiCap + 4U) = addr_lo;
+    if (is_64) {
+        *(volatile uint32_t *)(base + req->MsiCap + 8U) = 0U;
+        *(volatile uint16_t *)(base + req->MsiCap + 12U) = (uint16_t)X86_AHCI_VECTOR;
+    } else {
+        *(volatile uint16_t *)(base + req->MsiCap + 8U) = (uint16_t)X86_AHCI_VECTOR;
+    }
+    _ReadWriteBarrier();
+
+    // Multiple Message Enable = 000 (1 vector), MSI Enable (bit 0) = 1.
+    *ctrl_reg = (uint16_t)((ctrl & ~0x0070U) | 0x0001U);
+    _ReadWriteBarrier();
+    uint16_t readback = *ctrl_reg;
+    if ((readback & 0x0001U) == 0U)
+        return 1;
+
+    // PCI 3.0 §6.2.2: Command bit 10 disables legacy INTx while MSI is active.
+    volatile uint16_t *cmd_reg = (volatile uint16_t *)(base + 0x04U);
+    *cmd_reg = (uint16_t)(*cmd_reg | 0x0400U);
+    _ReadWriteBarrier();
+    req->Ok = 1;
+    return 1;
+}
+
 // ====== discover_pci_private ======
 
 static int discover_pci_private(
@@ -250,37 +353,30 @@ static int discover_pci_private(
         for (uint32_t bus = range->First; bus <= last_bus && !found; ++bus) {
             for (uint32_t dev = 0; dev < 32U && !found; ++dev) {
                 for (uint32_t fn = 0; fn < 8U && !found; ++fn) {
-                    uint32_t id = 0xFFFFFFFFU;
-                    if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x00U, 4U, 0, &id))
+                    uint64_t page = x86_ecam_page(range->Base, bus, dev, fn);
+                    if (!page)
+                        break;
+
+                    ECAM_PROBE_REQ probe = {0xFFFFFFFFU, 0U, 0U};
+                    uint64_t saved_if = ks_irq_save();
+                    int ok = x86_apic_borrow(env->Window, page, uc_cache, 0, ecam_probe_cb, &probe);
+                    ks_irq_restore(saved_if);
+                    if (!ok)
                         continue;
-                    if ((id & 0xFFFFU) == 0xFFFFU) {
+                    if ((probe.Id & 0xFFFFU) == 0xFFFFU) {
                         if (fn == 0U)
                             break;
                         continue;
                     }
 
-                    uint32_t class_rev = 0;
-                    if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x08U, 4U, 0, &class_rev))
-                        continue;
-
                     // Intel AHCI 1.3.1 §2.1.7: Class Code 01:06:01 (Serial ATA AHCI 1.0).
-                    if ((class_rev >> 8) == 0x010601U) {
-                        uint32_t cmd = 0;
-                        if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x04U, 2U, 0, &cmd))
+                    if ((probe.ClassRev >> 8) == 0x010601U) {
+                        ECAM_DUMP_REQ dump = {config_out};
+                        saved_if = ks_irq_save();
+                        ok = x86_apic_borrow(env->Window, page, uc_cache, 1, ecam_enable_and_dump_cb, &dump);
+                        ks_irq_restore(saved_if);
+                        if (!ok)
                             return -1;
-                        cmd |= 0x06U;
-                        if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x04U, 2U, 1, &cmd))
-                            return -1;
-
-                        for (uint32_t word = 0; word < 64U; ++word) {
-                            uint32_t val = 0;
-                            if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, word * 4U, 4U, 0, &val))
-                                return -1;
-                            config_out[word * 4U + 0U] = (uint8_t)(val & 0xFFU);
-                            config_out[word * 4U + 1U] = (uint8_t)((val >> 8) & 0xFFU);
-                            config_out[word * 4U + 2U] = (uint8_t)((val >> 16) & 0xFFU);
-                            config_out[word * 4U + 3U] = (uint8_t)((val >> 24) & 0xFFU);
-                        }
                         ahci_rt.EcamRangeBase = range->Base;
                         ahci_rt.Segment = range->Segment;
                         ahci_rt.Bus = bus;
@@ -290,12 +386,8 @@ static int discover_pci_private(
                         break;
                     }
 
-                    if (fn == 0U) {
-                        uint32_t hdr = 0;
-                        if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, 0U, 0x0CU, 4U, 0, &hdr) ||
-                            !((hdr >> 16) & 0x80U))
-                            break;
-                    }
+                    if (fn == 0U && !((probe.Header >> 16) & 0x80U))
+                        break;
                 }
             }
         }
@@ -342,47 +434,19 @@ static int enable_msi_private(const uint8_t pci_cfg[256], uint32_t bsp_apic_id)
             ahci_irq_handle_private, ahci_irq_quiet_private, &ahci_rt.IrqToken))
         return 0;
 
-    uint32_t ctrl = 0, readback = 0, cmd = 0;
-    if (!ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 2U, 2U, 0, &ctrl)) {
-        (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
-        return 0;
-    }
-    int is_64 = (ctrl & 0x0080U) != 0U;
-    uint32_t addr_lo = 0xFEE00000U | ((bsp_apic_id & 0xFFU) << 12);
-    uint32_t addr_hi = 0U;
-    uint32_t data = X86_AHCI_VECTOR;
-    int ok = ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-        ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 4U, 4U, 1, &addr_lo);
-    if (ok && is_64) {
-        ok = ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 8U, 4U, 1, &addr_hi) &&
-            ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 12U, 2U, 1, &data);
-    } else if (ok) {
-        ok = ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 8U, 2U, 1, &data);
-    }
-    if (!ok) {
+    uint64_t page = x86_ecam_page(ahci_rt.EcamRangeBase, ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function);
+    if (!page) {
         (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
         return 0;
     }
 
-    // Multiple Message Enable = 000 (1 vector), MSI Enable (bit 0) = 1.
-    ctrl = (ctrl & ~0x0070U) | 0x0001U;
-    if (!ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 2U, 2U, 1, &ctrl) ||
-        !ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, msi_cap + 2U, 2U, 0, &readback) ||
-        (readback & 0x0001U) == 0U) {
+    ECAM_MSI_REQ req = {msi_cap, bsp_apic_id, 0};
+    uint64_t saved_if = ks_irq_save();
+    int ok = x86_apic_borrow(ahci_rt.Window, page, ahci_rt.UcCacheBits, 1, ecam_msi_cb, &req);
+    ks_irq_restore(saved_if);
+    if (!ok || !req.Ok) {
         (void)x86_irq_registry_bsp_unbind(&ahci_rt.IrqToken);
         return 0;
-    }
-    if (ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, 0x04U, 2U, 0, &cmd)) {
-        cmd |= 0x0400U;
-        (void)ecam_rw_private(ahci_rt.Window, ahci_rt.UcCacheBits, ahci_rt.EcamRangeBase,
-            ahci_rt.Bus, ahci_rt.Device, ahci_rt.Function, 0x04U, 2U, 1, &cmd);
     }
     ahci_rt.MsiCapOffset = msi_cap;
     return 1;
