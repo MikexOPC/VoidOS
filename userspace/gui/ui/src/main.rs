@@ -668,12 +668,12 @@ extern "C" fn program_main(mode: u64) -> ! {
                     mouse_moved = true;
                 }
                 let buttons = ev.flags & 0x7;
-                if dragging.is_none() {
-                    applications.pointer(cx, cy, buttons);
-                }
                 let left_now = (buttons & 1) != 0;
                 let left_prev = (prev_buttons & 1) != 0;
                 if left_now != left_prev {
+                    if dragging.is_none() {
+                        applications.pointer(cx, cy, buttons);
+                    }
                     let pos = LogicalPosition::new(cx, cy);
                     if left_now {
                         if let Some(hit) = applications.hit_test(cx, cy) {
@@ -858,6 +858,7 @@ extern "C" fn program_main(mode: u64) -> ! {
                     applications.resize_live(kind, nw, nh, acq.width, acq.height);
                 }
                 None => {
+                    applications.pointer(cx, cy, prev_buttons);
                     window.dispatch_event(WindowEvent::PointerMoved {
                         position: LogicalPosition::new(cx, cy),
                     });
