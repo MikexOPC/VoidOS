@@ -1,0 +1,162 @@
+extern function void hpl_ui_open(string title, int width, int height);
+extern function hpl_ui_frame(): int;
+extern function void hpl_ui_clear(int color);
+extern function void hpl_ui_rect(int x, int y, int w, int h, int bg, int border, int border_w, int radius);
+extern function hpl_ui_button(int slot, int x, int y, int w, int h, int bg, int hover_bg, int active_bg, int border, int border_w, int radius): int;
+extern function void hpl_ui_text(int x, int y, int w, int h, string text, int color, int align, string font, int size, int weight);
+extern function void hpl_ui_text_int(int x, int y, int w, int h, string fmt, int value, int color, int align, string font, int size, int weight);
+extern function void hpl_ui_present();
+extern function void hpl_ui_close();
+
+// ====== calc_apply ======
+
+function calc_apply(int a, int b, int op, &let int err): int {
+    if (op == 1) {
+        return a + b;
+    }
+    if (op == 2) {
+        return a - b;
+    }
+    if (op == 3) {
+        return a * b;
+    }
+    if (op == 4) {
+        if (b == 0) {
+            let err = 1;
+            return 0;
+        }
+        return a / b;
+    }
+    return b;
+}
+
+// ====== calc_btn ======
+
+function calc_btn(int slot, int x, int y, int w, int h, string label, int bg, int hover_bg, int active_bg, int fg): int {
+    int clicked = hpl_ui_button(slot, x, y, w, h, bg, hover_bg, active_bg, 0x333B48, 1, 8);
+    hpl_ui_text(x, y, w, h, label, fg, 1, "Segoe UI", 18, 600);
+    return clicked;
+}
+
+// ====== calc_digit ======
+
+function void calc_digit(int d, &let int cur, &let int fresh, &let int err) {
+    if (err == 1) {
+        let err = 0;
+        let cur = 0;
+        let fresh = 1;
+    }
+    if (fresh == 1) {
+        let cur = d;
+        let fresh = 0;
+        return;
+    }
+    if (cur > 99999999 || cur < -99999999) {
+        return;
+    }
+    if (cur < 0) {
+        let cur = cur * 10 - d;
+    } else {
+        let cur = cur * 10 + d;
+    }
+}
+
+// ====== calc_op ======
+
+function void calc_op(int next_op, &let int acc, &let int cur, &let int op, &let int fresh, &let int err) {
+    if (err == 1) {
+        return;
+    }
+    if (op != 0 && fresh == 0) {
+        let acc = calc_apply(acc, cur, op, &let err);
+        let cur = acc;
+    } else {
+        let acc = cur;
+    }
+    let op = next_op;
+    let fresh = 1;
+}
+
+// ====== calc_equals ======
+
+function void calc_equals(&let int acc, &let int cur, &let int op, &let int fresh, &let int err) {
+    if (err == 1 || op == 0) {
+        return;
+    }
+    let cur = calc_apply(acc, cur, op, &let err);
+    let acc = 0;
+    let op = 0;
+    let fresh = 1;
+}
+
+// ====== calc_clear ======
+
+function void calc_clear(&let int acc, &let int cur, &let int op, &let int fresh, &let int err) {
+    let acc = 0;
+    let cur = 0;
+    let op = 0;
+    let fresh = 1;
+    let err = 0;
+}
+
+// ====== main ======
+
+int main() {
+    int acc = 0;
+    int cur = 0;
+    int op = 0;
+    int fresh = 1;
+    int err = 0;
+
+    int bg = 0x161B22;
+    int panel = 0x0D1117;
+    int btn_num = 0x21262D;
+    int btn_num_h = 0x30363D;
+    int btn_num_a = 0x3E4650;
+    int btn_op = 0x1F6FEB;
+    int btn_op_h = 0x388BFD;
+    int btn_op_a = 0x1158C7;
+    int btn_clr = 0xDA3633;
+    int btn_clr_h = 0xF85149;
+    int btn_clr_a = 0xB62324;
+    int fg = 0xF0F6FC;
+
+    hpl_ui_open("VoidOS Calcolatrice", 312, 396);
+    while (hpl_ui_frame() != 0) {
+        hpl_ui_clear(bg);
+        hpl_ui_rect(16, 16, 280, 68, panel, 0x30363D, 1, 10);
+        if (err == 1) {
+            hpl_ui_text(24, 16, 264, 68, "Errore: div/0", 0xF85149, 2, "Segoe UI", 24, 700);
+        } else {
+            hpl_ui_text_int(24, 16, 264, 68, "%d", cur, fg, 2, "Segoe UI", 28, 700);
+        }
+
+        // Row 1: 7 8 9 /
+        if (calc_btn(1, 16, 100, 64, 56, "7", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(7, &let cur, &let fresh, &let err); }
+        if (calc_btn(2, 88, 100, 64, 56, "8", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(8, &let cur, &let fresh, &let err); }
+        if (calc_btn(3, 160, 100, 64, 56, "9", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(9, &let cur, &let fresh, &let err); }
+        if (calc_btn(4, 232, 100, 64, 56, "/", btn_op, btn_op_h, btn_op_a, fg) == 1) { calc_op(4, &let acc, &let cur, &let op, &let fresh, &let err); }
+
+        // Row 2: 4 5 6 *
+        if (calc_btn(5, 16, 164, 64, 56, "4", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(4, &let cur, &let fresh, &let err); }
+        if (calc_btn(6, 88, 164, 64, 56, "5", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(5, &let cur, &let fresh, &let err); }
+        if (calc_btn(7, 160, 164, 64, 56, "6", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(6, &let cur, &let fresh, &let err); }
+        if (calc_btn(8, 232, 164, 64, 56, "*", btn_op, btn_op_h, btn_op_a, fg) == 1) { calc_op(3, &let acc, &let cur, &let op, &let fresh, &let err); }
+
+        // Row 3: 1 2 3 -
+        if (calc_btn(9, 16, 228, 64, 56, "1", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(1, &let cur, &let fresh, &let err); }
+        if (calc_btn(10, 88, 228, 64, 56, "2", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(2, &let cur, &let fresh, &let err); }
+        if (calc_btn(11, 160, 228, 64, 56, "3", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(3, &let cur, &let fresh, &let err); }
+        if (calc_btn(12, 232, 228, 64, 56, "-", btn_op, btn_op_h, btn_op_a, fg) == 1) { calc_op(2, &let acc, &let cur, &let op, &let fresh, &let err); }
+
+        // Row 4: C 0 = +
+        if (calc_btn(13, 16, 292, 64, 56, "C", btn_clr, btn_clr_h, btn_clr_a, fg) == 1) { calc_clear(&let acc, &let cur, &let op, &let fresh, &let err); }
+        if (calc_btn(14, 88, 292, 64, 56, "0", btn_num, btn_num_h, btn_num_a, fg) == 1) { calc_digit(0, &let cur, &let fresh, &let err); }
+        if (calc_btn(15, 160, 292, 64, 56, "=", btn_op, btn_op_h, btn_op_a, fg) == 1) { calc_equals(&let acc, &let cur, &let op, &let fresh, &let err); }
+        if (calc_btn(16, 232, 292, 64, 56, "+", btn_op, btn_op_h, btn_op_a, fg) == 1) { calc_op(1, &let acc, &let cur, &let op, &let fresh, &let err); }
+
+        hpl_ui_present();
+    }
+    hpl_ui_close();
+    return 0;
+}
