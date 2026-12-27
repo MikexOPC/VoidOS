@@ -152,11 +152,31 @@ int kernel_startup_services(const LIFECYCLE_BOOT_HANDOFF *handoff,
         if (st.FailedNodes > 0U) {
             (void)kernel_log(1, "KERNEL_LIFECYCLE_BOOT_DEGRADED");
         }
+        LIFECYCLE_NODE_STATUS slowest = {0};
+        int has_slowest = 0;
+        for (uint32_t i = 0U; i < st.RegisteredNodes; ++i) {
+            LIFECYCLE_NODE_STATUS ns = {0};
+            if (lifecycle_query_node(i, &ns) == LIFECYCLE_OK &&
+                (ns.State == LIFECYCLE_STATE_STARTED || ns.State == LIFECYCLE_STATE_DEGRADED) &&
+                (!has_slowest || ns.StartMs > slowest.StartMs)
+            ) {
+                slowest = ns;
+                has_slowest = 1;
+            }
+        }
         if (!kernel_text("KERNEL_LIFECYCLE_WORKERS: ") ||
             !kernel_number(parallel.MaxWorkers) ||
+            !kernel_text("\nKERNEL_LIFECYCLE_WAVES: ") ||
+            !kernel_number(st.WaveCount) ||
             !kernel_text("\nKERNEL_LIFECYCLE_START_MS: ") ||
             !kernel_number(st.TotalStartMs) ||
-            !kernel_text("\n")
+            !kernel_text("\n") ||
+            (has_slowest &&
+                (!kernel_text("KERNEL_LIFECYCLE_SLOWEST: ") ||
+                 !kernel_text(slowest.Name) ||
+                 !kernel_text(" ") ||
+                 !kernel_number(slowest.StartMs) ||
+                 !kernel_text("\n")))
         ) {
             (void)kernel_services_shutdown(kernel_services_sync());
             return 0;
