@@ -235,30 +235,112 @@ static int nvme_irq_quiet(void)
     return 1;
 }
 
-// ====== ecam_rw_private ======
+typedef struct {
+    uint32_t  Id;
+    uint32_t  ClassReg;
+    uint32_t  Header;
+} ECAM_PROBE_REQ;
 
-static int ecam_rw_private(
-    X86_PAGE_WINDOW *window,
-    uint64_t uc_cache,
-    uint64_t range_base,
-    uint32_t bus,
-    uint32_t dev,
-    uint32_t fn,
-    uint32_t offset,
-    uint32_t width,
-    int write,
-    uint32_t *value
-)
+typedef struct {
+    uint8_t  *ConfigOut;
+} ECAM_DUMP_REQ;
+
+typedef struct {
+    uint32_t  InPageOffset;
+    uint32_t  AddrLo;
+    uint32_t  AddrHi;
+    uint32_t  Data;
+    uint32_t  Ctrl;
+} MSIX_TABLE_REQ;
+
+typedef struct {
+    uint32_t  CapOffset;
+} ECAM_MSIX_REQ;
+
+// ====== ecam_probe_cb ======
+
+// PCIe Base Spec 5.0 §7.2.2 (ECAM 4 KiB/fn) & PCI 3.0 §6.2.1 (0x00 ID, 0x08 Class/Rev, 0x0C Header Type).
+static int ecam_probe_cb(void *opaque)
 {
-    uint64_t page = x86_ecam_page(range_base, bus, dev, fn);
-    if (!page || offset + width > 4096U || (offset & (width - 1U)))
+    ECAM_PROBE_REQ *req = (ECAM_PROBE_REQ *)opaque;
+    const volatile uint32_t *cfg = (const volatile uint32_t *)x86_window_bytes();
+    if (!cfg)
         return 0;
-    uint64_t v = write ? *value : 0ULL;
-    if (!mmio_phys_rw_private(window, uc_cache, page + offset, width, write, &v))
-        return 0;
-    if (!write)
-        *value = (uint32_t)v;
+
+    _ReadWriteBarrier();
+    req->Id = cfg[0U];
+    if ((req->Id & 0xFFFFU) != 0xFFFFU) {
+        req->ClassReg = cfg[2U];
+        req->Header = cfg[3U];
+    }
+    _ReadWriteBarrier();
     return 1;
+}
+
+// ====== ecam_enable_and_dump_cb ======
+
+// PCI 3.0 §6.2.2: Command 0x04 bit 1 (Memory Space) | bit 2 (Bus Master); dump 256 B config space in 1 borrow.
+static int ecam_enable_and_dump_cb(void *opaque)
+{
+    ECAM_DUMP_REQ *req = (ECAM_DUMP_REQ *)opaque;
+    volatile uint8_t *base = (volatile uint8_t *)x86_window_bytes();
+    if (!base)
+        return 0;
+
+    volatile uint16_t *cmd = (volatile uint16_t *)(base + 0x04U);
+    _ReadWriteBarrier();
+    *cmd = (uint16_t)(*cmd | 0x06U);
+    _ReadWriteBarrier();
+
+    const volatile uint32_t *words = (const volatile uint32_t *)base;
+    for (uint32_t w = 0; w < 64U; ++w) {
+        uint32_t val = words[w];
+        req->ConfigOut[w * 4U + 0U] = (uint8_t)(val & 0xFFU);
+        req->ConfigOut[w * 4U + 1U] = (uint8_t)((val >> 8) & 0xFFU);
+        req->ConfigOut[w * 4U + 2U] = (uint8_t)((val >> 16) & 0xFFU);
+        req->ConfigOut[w * 4U + 3U] = (uint8_t)((val >> 24) & 0xFFU);
+    }
+    _ReadWriteBarrier();
+    return 1;
+}
+
+// ====== msix_table_cb ======
+
+// PCI 3.0 §6.8.2.9: MSI-X table entry is 16 bytes (MsgAddrLo, MsgAddrHi, MsgData, VectorControl).
+static int msix_table_cb(void *opaque)
+{
+    MSIX_TABLE_REQ *req = (MSIX_TABLE_REQ *)opaque;
+    volatile uint8_t *base = (volatile uint8_t *)x86_window_bytes();
+    if (!base || req->InPageOffset + 16U > 4096U)
+        return 0;
+
+    volatile uint32_t *entry = (volatile uint32_t *)(base + req->InPageOffset);
+    _ReadWriteBarrier();
+    entry[0U] = req->AddrLo;
+    entry[1U] = req->AddrHi;
+    entry[2U] = req->Data;
+    entry[3U] = req->Ctrl;
+    _ReadWriteBarrier();
+    return 1;
+}
+
+// ====== ecam_msix_enable_cb ======
+
+// PCI 3.0 §6.8.2.3: MSI-X Message Control bit 15 = Enable, bit 14 = Function Mask.
+static int ecam_msix_enable_cb(void *opaque)
+{
+    ECAM_MSIX_REQ *req = (ECAM_MSIX_REQ *)opaque;
+    volatile uint8_t *base = (volatile uint8_t *)x86_window_bytes();
+    if (!base || req->CapOffset + 4U > 4096U)
+        return 0;
+
+    volatile uint16_t *mc_reg = (volatile uint16_t *)(base + req->CapOffset + 2U);
+    _ReadWriteBarrier();
+    uint16_t mc = *mc_reg;
+    mc = (uint16_t)((mc | 0x8000U) & ~0x4000U);
+    *mc_reg = mc;
+    _ReadWriteBarrier();
+    return (*mc_reg & 0x8000U) != 0U;
 }
 
 // ====== discover_pci_private ======
@@ -289,42 +371,41 @@ static int discover_pci_private(
         for (uint32_t bus = range->First; bus <= last_bus; ++bus) {
             for (uint32_t dev = 0; dev < 32U; ++dev) {
                 for (uint32_t fn = 0; fn < 8U; ++fn) {
-                    uint32_t id = 0xFFFFFFFFU;
-                    if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x00U, 4U, 0, &id))
+                    uint64_t page = x86_ecam_page(range->Base, bus, dev, fn);
+                    if (!page)
+                        break;
+
+                    ECAM_PROBE_REQ probe = {0xFFFFFFFFU, 0U, 0U};
+                    uint64_t saved_if = ks_irq_save();
+                    int ok = x86_apic_borrow(env->Window, page, uc_cache, 0, ecam_probe_cb, &probe);
+                    ks_irq_restore(saved_if);
+                    if (!ok)
                         continue;
-                    if ((id & 0xFFFFU) == 0xFFFFU) {
+                    if ((probe.Id & 0xFFFFU) == 0xFFFFU) {
                         if (fn == 0U)
                             break;
                         continue;
                     }
-                    uint32_t class_reg = 0U;
-                    if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x08U, 4U, 0, &class_reg))
-                        continue;
-                    uint8_t base_class = (uint8_t)(class_reg >> 24);
-                    uint8_t sub_class = (uint8_t)((class_reg >> 16) & 0xFFU);
-                    uint8_t prog_if = (uint8_t)((class_reg >> 8) & 0xFFU);
+
+                    uint8_t base_class = (uint8_t)(probe.ClassReg >> 24);
+                    uint8_t sub_class = (uint8_t)((probe.ClassReg >> 16) & 0xFFU);
+                    uint8_t prog_if = (uint8_t)((probe.ClassReg >> 8) & 0xFFU);
                     if (base_class == 0x01U && sub_class == 0x08U && prog_if == 0x02U) {
-                        uint32_t cmd = 0U;
-                        if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x04U, 2U, 0, &cmd))
+                        ECAM_DUMP_REQ dump = {cfg_out};
+                        saved_if = ks_irq_save();
+                        ok = x86_apic_borrow(env->Window, page, uc_cache, 1, ecam_enable_and_dump_cb, &dump);
+                        ks_irq_restore(saved_if);
+                        if (!ok)
                             return -1;
-                        cmd |= 0x06U; // Memory Space + Bus Master
-                        if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, 0x04U, 2U, 1, &cmd))
-                            return -1;
-                        for (uint32_t w = 0; w < 64U; ++w) {
-                            uint32_t val = 0U;
-                            if (!ecam_rw_private(env->Window, uc_cache, range->Base, bus, dev, fn, w * 4U, 4U, 0, &val))
-                                return -1;
-                            cfg_out[w * 4U + 0U] = (uint8_t)(val & 0xFFU);
-                            cfg_out[w * 4U + 1U] = (uint8_t)((val >> 8) & 0xFFU);
-                            cfg_out[w * 4U + 2U] = (uint8_t)((val >> 16) & 0xFFU);
-                            cfg_out[w * 4U + 3U] = (uint8_t)((val >> 24) & 0xFFU);
-                        }
                         nvme_rt.Bus = bus;
                         nvme_rt.Device = dev;
                         nvme_rt.Function = fn;
                         *ecam_range_out = range->Base;
                         return 1;
                     }
+
+                    if (fn == 0U && !((probe.Header >> 16) & 0x80U))
+                        break;
                 }
             }
         }
@@ -350,25 +431,37 @@ static int enable_msix_private(uint64_t range_base, const uint8_t cfg[256], uint
             if (bir != 0U || !nvme_rt.Bar0Phys)
                 return 0;
             uint64_t entry_phys = nvme_rt.Bar0Phys + off;
-            uint64_t addr_lo = 0xFEE00000ULL | ((uint64_t)(apic_id & 0xFFU) << 12);
-            uint64_t addr_hi = 0ULL;
-            uint64_t data = X86_NVME_VECTOR;
-            uint64_t ctrl = 0ULL;
+            uint64_t entry_page = entry_phys & ~4095ULL;
+            uint32_t entry_in_page = (uint32_t)(entry_phys & 4095ULL);
+            uint64_t ecam_page = x86_ecam_page(range_base, nvme_rt.Bus, nvme_rt.Device, nvme_rt.Function);
+            if (!ecam_page || entry_in_page + 16U > 4096U)
+                return 0;
             if (!x86_irq_registry_bsp_bind(X86_NVME_VECTOR, nvme_irq_handle, nvme_irq_quiet, &nvme_rt.IrqToken))
                 return 0;
-            if (!mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 0U, 4U, 1, &addr_lo) ||
-                !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 4U, 4U, 1, &addr_hi) ||
-                !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 8U, 4U, 1, &data) ||
-                !mmio_phys_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, entry_phys + 12U, 4U, 1, &ctrl)) {
+
+            MSIX_TABLE_REQ treq = {
+                entry_in_page,
+                0xFEE00000U | ((apic_id & 0xFFU) << 12),
+                0U,
+                X86_NVME_VECTOR,
+                0U
+            };
+            uint64_t saved_if = ks_irq_save();
+            int ok = x86_apic_borrow(nvme_rt.Window, entry_page, nvme_rt.UcCacheBits, 1, msix_table_cb, &treq);
+            ks_irq_restore(saved_if);
+            if (!ok) {
                 (void)x86_irq_registry_bsp_unbind(&nvme_rt.IrqToken);
                 return 0;
             }
-            uint32_t mc = 0U;
-            if (!ecam_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, range_base, nvme_rt.Bus, nvme_rt.Device, nvme_rt.Function, cap + 2U, 2U, 0, &mc))
+
+            ECAM_MSIX_REQ mreq = {cap};
+            saved_if = ks_irq_save();
+            ok = x86_apic_borrow(nvme_rt.Window, ecam_page, nvme_rt.UcCacheBits, 1, ecam_msix_enable_cb, &mreq);
+            ks_irq_restore(saved_if);
+            if (!ok) {
+                (void)x86_irq_registry_bsp_unbind(&nvme_rt.IrqToken);
                 return 0;
-            mc = (mc | 0x8000U) & ~0x4000U;
-            if (!ecam_rw_private(nvme_rt.Window, nvme_rt.UcCacheBits, range_base, nvme_rt.Bus, nvme_rt.Device, nvme_rt.Function, cap + 2U, 2U, 1, &mc))
-                return 0;
+            }
             nvme_rt.TargetApicId = apic_id;
             return 1;
         }
