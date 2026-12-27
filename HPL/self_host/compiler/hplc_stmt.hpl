@@ -179,8 +179,13 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
     int radius = 0;
     int shadow = 0;
     int pad = 0;
+    int pad_top = 0;
+    int pad_right = 0;
+    int pad_bottom = 0;
+    int pad_left = 0;
     int gap = 0;
     int is_row = 0;
+    if (u.kind == "Row") { let is_row = 1; }
     bool has_container_style = false;
     if (ridx >= 0) {
         UiStyleRule r = rules[ridx];
@@ -195,8 +200,14 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
         let radius = r.border_radius;
         let shadow = r.shadow;
         let pad = r.padding;
+        let pad_top = r.padding_top;
+        let pad_right = r.padding_right;
+        let pad_bottom = r.padding_bottom;
+        let pad_left = r.padding_left;
         let gap = r.gap;
-        let is_row = r.direction_row;
+        if (u.kind == "Row") { let is_row = 1; }
+        else if (u.kind == "Column") { let is_row = 0; }
+        else { let is_row = r.direction_row; }
     }
     string rad_v = int_to_str(radius);
     int rslot = find_target_anim_slot(u.id, "radius", &anims);
@@ -204,7 +215,7 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
         let rad_v = next_reg(&let st);
         emit(&let lines, str_concat("  ", str_concat(rad_v, str_concat(" = call i32 @hpl_ui_anim_get(i32 ", str_concat(int_to_str(rslot), ")")))));
     }
-    if (u.kind == "Rectangle" || (u.kind == "Container" && has_container_style)) {
+    if (u.kind == "Rectangle" || ((u.kind == "Container" || u.kind == "Row" || u.kind == "Column") && has_container_style)) {
         if (shadow > 0) {
             string sh_ir = str_concat("  call void @hpl_ui_shadow(i32 ", rx);
             let sh_ir = str_concat(sh_ir, str_concat(", i32 ", ry));
@@ -293,15 +304,16 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
         return;
     }
 
-    int pad2 = pad * 2;
+    int pad_x = pad_left + pad_right;
+    int pad_y = pad_top + pad_bottom;
     string in_x = next_reg(&let st);
     string in_y = next_reg(&let st);
     string in_w = next_reg(&let st);
     string in_h = next_reg(&let st);
-    emit(&let lines, str_concat("  ", str_concat(in_x, str_concat(" = add i32 ", str_concat(rx, str_concat(", ", int_to_str(pad)))))));
-    emit(&let lines, str_concat("  ", str_concat(in_y, str_concat(" = add i32 ", str_concat(ry, str_concat(", ", int_to_str(pad)))))));
-    emit(&let lines, str_concat("  ", str_concat(in_w, str_concat(" = sub i32 ", str_concat(rw, str_concat(", ", int_to_str(pad2)))))));
-    emit(&let lines, str_concat("  ", str_concat(in_h, str_concat(" = sub i32 ", str_concat(rh, str_concat(", ", int_to_str(pad2)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_x, str_concat(" = add i32 ", str_concat(rx, str_concat(", ", int_to_str(pad_left)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_y, str_concat(" = add i32 ", str_concat(ry, str_concat(", ", int_to_str(pad_top)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_w, str_concat(" = sub i32 ", str_concat(rw, str_concat(", ", int_to_str(pad_x)))))));
+    emit(&let lines, str_concat("  ", str_concat(in_h, str_concat(" = sub i32 ", str_concat(rh, str_concat(", ", int_to_str(pad_y)))))));
 
     int child_count = 0;
     int flex_count = 0;
@@ -411,7 +423,7 @@ public function void emit_ui_window(string source, &list<Token> tokens, &let Emi
     while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
         string item = cur_text(source, &tokens, &st);
         let st.pos = st.pos + 1;
-        if (item == "Container" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+        if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
             ui_parse_node(item, 0, source, &tokens, &let st, &let nodes);
         } else {
             report_err(source, &tokens, &let st, "E1402 elemento o componente UI non definito");

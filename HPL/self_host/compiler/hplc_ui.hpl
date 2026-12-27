@@ -75,7 +75,7 @@ public function read_ui_component(string source, &list<Token> tokens, &let list<
     string name = tok_text(source, &tokens, index + 1);
     Token name_token = tokens[index + 1];
     if (name_token.kind != TokenKind.Identifier) { report_err(source, &tokens, &let state, "E1402 nome UI non valido"); return -1; }
-    if (name == "Container" || name == "Rectangle" || name == "Button" || name == "Text" || name == "Image") { report_err(source, &tokens, &let state, "E1402 nome UI riservato"); return -1; }
+    if (name == "Container" || name == "Row" || name == "Column" || name == "Rectangle" || name == "Button" || name == "Text" || name == "Image") { report_err(source, &tokens, &let state, "E1402 nome UI riservato"); return -1; }
     if (find_ui_component(name, &components) >= 0) { report_err(source, &tokens, &let state, "E1402 componente UI duplicato"); return -1; }
     if (list_len(&components) >= UI_COMPONENT_MAXIMUM_DEFINITIONS) { report_err(source, &tokens, &let state, "E1402 troppe definizioni UI"); return -1; }
     Token opening = tokens[index + 2];
@@ -711,7 +711,7 @@ public function void ui_parse_node(string kind, int parent_idx, string source, &
     while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
         string item = cur_text(source, &tokens, &st);
         let st.pos = st.pos + 1;
-        if (item == "Container" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+        if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
             ui_parse_node(item, my_idx, source, &tokens, &let st, &let nodes);
             continue;
         }
