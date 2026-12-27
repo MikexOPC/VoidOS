@@ -658,12 +658,19 @@ static int par_start_private(void *ctx) {
     }
     LONG cur = InterlockedIncrement(p->InFlight);
     for (;;) {
-        LONG prev = *p->MaxInFlight;
+        LONG prev = InterlockedCompareExchange(p->MaxInFlight, 0, 0);
         if (cur <= prev || InterlockedCompareExchange(p->MaxInFlight, cur, prev) == prev) {
             break;
         }
     }
-    Sleep(15);
+    if (!p->ExpectBsp) {
+        ULONGLONG start = GetTickCount64();
+        while (InterlockedCompareExchange(p->MaxInFlight, 0, 0) < 2 &&
+            GetTickCount64() - start < 5000ULL
+        ) {
+            Sleep(1);
+        }
+    }
     InterlockedDecrement(p->InFlight);
     return p->Fail ? LIFECYCLE_STEP_FAILED : LIFECYCLE_STEP_OK;
 }
@@ -894,10 +901,91 @@ static void test_batch_slot(void) {
         x86_boot_wait_expired(&wait), "stalled clock bounded");
 }
 
+// ====== test_deferred ======
+
+static void test_deferred(int parallel) {
+    TRACE_CTX trace = {0};
+    NODE_BINDING b[5] = {
+        { 1, 0, &trace },
+        { 2, 0, &trace },
+        { 3, 0, &trace },
+        { 4, 0, &trace },
+        { 5, 0, &trace },
+    };
+    volatile LONG in_flight = 0;
+    volatile LONG max_in_flight = 0;
+    volatile LONG stop_count = 0;
+    DWORD main_tid = GetCurrentThreadId();
+    uint32_t batches = 0U;
+    PAR_NODE_CTX pc[5] = {
+        { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 },
+        { &in_flight, &max_in_flight, &stop_count, main_tid, 0, 0 },
+        { &in_flight, &max_in_flight, &stop_count, main_tid, 0, 0 },
+        { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 },
+        { &in_flight, &max_in_flight, &stop_count, main_tid, 1, 0 },
+    };
+    LIFECYCLE_BOOT_HANDOFF handoff;
+    lifecycle_handoff_init(&handoff, LIFECYCLE_PROFILE_FAST, 4U, 10U);
+    check_private(lifecycle_init(&handoff) == LIFECYCLE_OK, "deferred init");
+    LIFECYCLE_STEP_FN sfn = parallel ? par_start_private : step_start_private;
+    LIFECYCLE_STEP_FN efn = parallel ? par_stop_private : step_stop_private;
+    LIFECYCLE_NODE_DESC nodes[5] = {
+        { 1, LIFECYCLE_PARENT_NONE, 1, 0, LIFECYCLE_FLAG_ESSENTIAL | LIFECYCLE_FLAG_DEFER_OK, "core", sfn, efn, parallel ? (void *)&pc[0] : (void *)&b[0] },
+        { 2, 1, 2, 0, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK, "net", sfn, efn, parallel ? (void *)&pc[1] : (void *)&b[1] },
+        { 3, 1, 2, 1, LIFECYCLE_FLAG_PARALLEL | LIFECYCLE_FLAG_DEFER_OK, "diag", sfn, efn, parallel ? (void *)&pc[2] : (void *)&b[2] },
+        { 4, 2, 3, 0, LIFECYCLE_FLAG_BSP_ONLY, "net_child", sfn, efn, parallel ? (void *)&pc[3] : (void *)&b[3] },
+        { 5, 1, 2, 0, LIFECYCLE_FLAG_BSP_ONLY, "shell", sfn, efn, parallel ? (void *)&pc[4] : (void *)&b[4] },
+    };
+    for (uint32_t i = 0U; i < 5U; ++i) {
+        check_private(lifecycle_register(&nodes[i]) == LIFECYCLE_OK, "deferred register");
+    }
+    check_private(lifecycle_seal() == LIFECYCLE_OK, "deferred seal");
+    check_private(lifecycle_run_deferred(fake_clock_private, &trace) == LIFECYCLE_ERR_INVALID, "deferred before startup rejected");
+
+    const LIFECYCLE_PARALLEL_EXEC exec = { win32_run_batch_private, &batches, 2U };
+    if (parallel) {
+        check_private(lifecycle_run_startup_parallel(&exec, fake_clock_private, &trace) == LIFECYCLE_OK, "deferred parallel startup");
+    }
+    else {
+        check_private(lifecycle_run_startup(fake_clock_private, &trace) == LIFECYCLE_OK, "deferred seq startup");
+    }
+    LIFECYCLE_STATS st = {0};
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.StartedNodes == 2U && st.DeferredNodes == 3U, "essential not deferred, 3 deferred");
+    if (!parallel) {
+        check_private(trace.Count == 2U && trace.Log[0] == 1U && trace.Log[1] == 5U, "only core and shell started");
+    }
+
+    if (parallel) {
+        check_private(lifecycle_run_deferred_parallel(&exec, fake_clock_private, &trace) == LIFECYCLE_OK, "run deferred parallel");
+        check_private(batches == 1U && max_in_flight >= 2, "deferred wave ran in parallel");
+    }
+    else {
+        check_private(lifecycle_run_deferred(fake_clock_private, &trace) == LIFECYCLE_OK, "run deferred seq");
+        check_private(trace.Count == 5U && trace.Log[2] == 2U && trace.Log[3] == 4U && trace.Log[4] == 3U, "child started after deferred parent");
+    }
+    check_private(lifecycle_stats(&st) == LIFECYCLE_OK && st.StartedNodes == 5U && st.DeferredNodes == 0U, "all deferred started");
+    check_private(lifecycle_run_deferred(fake_clock_private, &trace) == LIFECYCLE_OK, "deferred idempotent");
+
+    check_private(lifecycle_run_shutdown(fake_clock_private, &trace) == LIFECYCLE_OK, "deferred shutdown");
+    if (parallel) {
+        check_private(stop_count == 5, "all 5 nodes stopped");
+    }
+    else {
+        check_private(trace.Count == 10U && trace.Log[5] == 1003U && trace.Log[6] == 1004U &&
+                      trace.Log[7] == 1002U && trace.Log[8] == 1005U && trace.Log[9] == 1001U,
+                      "reverse shutdown includes deferred");
+    }
+    check_private(lifecycle_run_deferred(fake_clock_private, &trace) == LIFECYCLE_ERR_INVALID, "deferred after shutdown rejected");
+}
+
 // ====== main ======
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        if (!strcmp(argv[1], "deferred") || !strcmp(argv[1], "deferred_parallel")) {
+            test_deferred(!strcmp(argv[1], "deferred_parallel"));
+            return 0;
+        }
         if (!strcmp(argv[1], "batch_slot")) {
             test_batch_slot();
             return 0;

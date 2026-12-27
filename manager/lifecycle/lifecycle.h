@@ -44,6 +44,7 @@
 #define LIFECYCLE_STATE_SKIPPED      4U
 #define LIFECYCLE_STATE_DEGRADED     5U
 #define LIFECYCLE_STATE_RECOVERING   6U
+#define LIFECYCLE_STATE_DEFERRED     7U
 
 #define LIFECYCLE_OK                 0
 #define LIFECYCLE_ERR_INVALID        (-1)
@@ -122,6 +123,7 @@ typedef struct {
     uint32_t  DegradedNodes;
     uint32_t  FailedNodes;
     uint32_t  SkippedNodes;
+    uint32_t  DeferredNodes;
     uint32_t  StoppedNodes;
     uint32_t  RecoveriesRun;
     uint32_t  TotalStartMs;
@@ -190,6 +192,10 @@ int lifecycle_run_startup(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_run_startup_parallel(const LIFECYCLE_PARALLEL_EXEC *exec,
                                    LIFECYCLE_CLOCK_FN clock_ms,
                                    void *clock_ctx);
+int lifecycle_run_deferred(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
+int lifecycle_run_deferred_parallel(const LIFECYCLE_PARALLEL_EXEC *exec,
+                                    LIFECYCLE_CLOCK_FN clock_ms,
+                                    void *clock_ctx);
 int lifecycle_recover_node(uint32_t id, LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_run_shutdown(LIFECYCLE_CLOCK_FN clock_ms, void *clock_ctx);
 int lifecycle_query_node(uint32_t index, LIFECYCLE_NODE_STATUS *out);

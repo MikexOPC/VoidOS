@@ -876,7 +876,7 @@ test('lifecycle_host', lifecycle_host, env: runtime)
 test('lifecycle_rollback', lifecycle_host, args: ['rollback'], env: runtime)
 test('lifecycle_shutdown', lifecycle_host, args: ['shutdown'], env: runtime)
 foreach scenario : ['seal', 'parent', 'reentry', 'registry', 'dag', 'oom', 'dynamic', 'degraded', 'recovery', 'parallel', 'parallel_rollback',
-                    'batch_partial', 'batch_stop_failure', 'batch_incomplete', 'batch_slot']
+                    'deferred', 'deferred_parallel', 'batch_partial', 'batch_stop_failure', 'batch_incomplete', 'batch_slot']
     test('lifecycle_' + scenario, lifecycle_host, args: [scenario], env: runtime)
 endforeach
 

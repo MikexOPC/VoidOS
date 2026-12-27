@@ -618,6 +618,7 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
         out->DegradedNodes = 0U;
         out->FailedNodes = 0U;
         out->SkippedNodes = 0U;
+        out->DeferredNodes = 0U;
         out->StoppedNodes = 0U;
         out->RecoveriesRun = 0U;
         out->TotalStartMs = 0U;
@@ -636,6 +637,7 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
     out->DegradedNodes = 0U;
     out->FailedNodes = 0U;
     out->SkippedNodes = 0U;
+    out->DeferredNodes = 0U;
     out->StoppedNodes = 0U;
     out->RecoveriesRun = g_lifecycle_rt.RecoveriesRun;
     for (uint32_t i = 0U; i < h->NodeCount; ++i) {
@@ -650,6 +652,9 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
         }
         else if (g_lifecycle_rt.Nodes[i].State == LIFECYCLE_STATE_SKIPPED) {
             out->SkippedNodes++;
+        }
+        else if (g_lifecycle_rt.Nodes[i].State == LIFECYCLE_STATE_DEFERRED) {
+            out->DeferredNodes++;
         }
         else if (g_lifecycle_rt.Nodes[i].State == LIFECYCLE_STATE_STOPPED) {
             out->StoppedNodes++;
