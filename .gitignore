@@ -34,6 +34,10 @@ reuse/
 *.swp
 *.swo
 
+# ====== Security ceck ====== #
+
+reports/
+
 # ====== Python cache ====== #
 
 __pycache__/
@@ -43,18 +47,20 @@ __pycache__/
 
 SKILL.md
 REVIEW_INSTRUCTION.md
-test.txt
+test.md
 !/SKILL.md
 !/REVIEW_INSTRUCTION.md
-!/test.txt
+!/test.md
 AGENTS.md
 CLAUDE.md
 REVIEW_INSTRUCTION.md
 SKILL.md
-test.txt
+test.md
 
-# HPL build artifacts
-HPL/target/
+# Cargo build artifacts
+target/
+
+!/test/arch/x86/kernel/cpu/percpu/startup/private/return/assembly/target/
 HPL/build/
 HPL/output/
 HPL/extension/dist/
