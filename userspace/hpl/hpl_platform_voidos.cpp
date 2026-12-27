@@ -57,6 +57,9 @@ namespace {
     int32_t          key_ring[16];
     uint32_t         key_head = 0;
     uint32_t         key_tail = 0;
+    uint64_t         btn_seen_mask = 0;
+    uint64_t         btn_hover_mask = 0;
+    bool             btn_just_drawn = true;
 
     // ====== dirty_reset ======
 
@@ -257,6 +260,9 @@ namespace {
         dirty_reset();
         key_head = 0;
         key_tail = 0;
+        btn_seen_mask = 0;
+        btn_hover_mask = 0;
+        btn_just_drawn = true;
         state = {};
         state.mouse_x = -1;
         state.mouse_y = -1;
@@ -342,23 +348,19 @@ namespace {
         ) {
             hpl_trap();
         }
+        if (!dirty_valid
+            || dirty_x1 <= dirty_x0
+            || dirty_y1 <= dirty_y0
+        ) {
+            return;
+        }
         Message commit{};
         commit.kind = COMMIT;
         commit.window = 1;
-        if (dirty_valid
-            && dirty_x1 > dirty_x0
-            && dirty_y1 > dirty_y0
-        ) {
-            commit.x = dirty_x0;
-            commit.y = dirty_y0;
-            commit.width = static_cast<uint32_t>(dirty_x1 - dirty_x0);
-            commit.height = static_cast<uint32_t>(dirty_y1 - dirty_y0);
-        } else {
-            commit.x = 0;
-            commit.y = 0;
-            commit.width = static_cast<uint32_t>(width);
-            commit.height = static_cast<uint32_t>(height);
-        }
+        commit.x = dirty_x0;
+        commit.y = dirty_y0;
+        commit.width = static_cast<uint32_t>(dirty_x1 - dirty_x0);
+        commit.height = static_cast<uint32_t>(dirty_y1 - dirty_y0);
         dirty_reset();
         if (!send_message(commit)) {
             hpl_platform_close();
@@ -446,6 +448,9 @@ namespace {
             dst[i] = argb;
         }
         dirty_mark(0, 0, state.width, state.height);
+        btn_seen_mask = 0;
+        btn_hover_mask = 0;
+        btn_just_drawn = true;
     }
 
     // ====== hpl_ui_rect ======
@@ -477,12 +482,13 @@ namespace {
             radius > border ? radius - border : 0, voidos::Color(bg | 0xFF000000U)
         );
         dirty_mark(x, y, width, height);
+        btn_just_drawn = true;
     }
 
     // ====== hpl_ui_button ======
 
     int32_t hpl_ui_button(
-        int32_t, int32_t x, int32_t y, int32_t width, int32_t height,
+        int32_t id, int32_t x, int32_t y, int32_t width, int32_t height,
         uint32_t bg, uint32_t hover, int32_t border, uint32_t edge,
         uint32_t hover_edge, int32_t radius
     ) {
@@ -492,7 +498,21 @@ namespace {
             && state.mouse_y >= y
             && state.mouse_x < static_cast<int64_t>(x) + width
             && state.mouse_y < static_cast<int64_t>(y) + height;
-        hpl_ui_rect(x, y, width, height, inside ? hover : bg, border, inside ? hover_edge : edge, radius);
+        bool tracked = id >= 0 && id < 64;
+        uint64_t bit = tracked ? (1ULL << id) : 0ULL;
+        bool seen = tracked && ((btn_seen_mask & bit) != 0ULL);
+        bool prev_inside = tracked && ((btn_hover_mask & bit) != 0ULL);
+        if (!tracked || !seen || inside != prev_inside) {
+            hpl_ui_rect(x, y, width, height, inside ? hover : bg, border, inside ? hover_edge : edge, radius);
+            if (tracked) {
+                btn_seen_mask |= bit;
+                if (inside) btn_hover_mask |= bit;
+                else btn_hover_mask &= ~bit;
+            }
+            btn_just_drawn = true;
+        } else {
+            btn_just_drawn = false;
+        }
         if (inside
             && state.mouse_clicked
         ) {
@@ -558,6 +578,11 @@ namespace {
         ) {
             hpl_trap();
         }
+        if (align == 1 && !btn_just_drawn) {
+            btn_just_drawn = true;
+            return;
+        }
+        btn_just_drawn = true;
         int32_t length = hpl_ttf_measure_text(font, text, size);
         if (length > 0
             && length < width
@@ -575,6 +600,7 @@ namespace {
         HplTtfStyle style{weight, 0, 0, 0};
         hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, surface->pixels());
         dirty_mark(x, y, width, height);
+        btn_just_drawn = true;
     }
 
     // ====== hpl_ui_shadow ======
