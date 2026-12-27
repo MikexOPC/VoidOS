@@ -311,13 +311,6 @@ static void ttf_push_quad(TtfEdge *edges, int *count, float x0, float y0, float 
     }
 }
 
-// ====== ttf_cmp_float ====== //
-static int ttf_cmp_float(const void *a, const void *b) {
-    float fa = *(const float *)a;
-    float fb = *(const float *)b;
-    return (fa > fb) - (fa < fb);
-}
-
 #define HPL_TTF_CACHE_SLOTS 128u
 #define HPL_TTF_CACHE_ATLAS (128u * 1024u)
 
@@ -670,7 +663,15 @@ static void ttf_rasterize_glyph(
                 }
             }
             if (n_xs < 2) continue;
-            qsort(xs, (size_t)n_xs, sizeof(float), ttf_cmp_float);
+            for (int i = 1; i < n_xs; i++) {
+                float key = xs[i];
+                int j = i - 1;
+                while (j >= 0 && xs[j] > key) {
+                    xs[j + 1] = xs[j];
+                    j--;
+                }
+                xs[j + 1] = key;
+            }
             for (int k = 0; k + 1 < n_xs; k += 2) {
                 float a = xs[k];
                 float b = xs[k + 1];
