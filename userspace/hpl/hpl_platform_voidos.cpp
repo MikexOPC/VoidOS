@@ -49,9 +49,59 @@ namespace {
     HplPlatformEvent state;
     bool             managed_pixels;
     bool             first_frame = true;
+    bool             dirty_valid = false;
+    int32_t          dirty_x0 = 0;
+    int32_t          dirty_y0 = 0;
+    int32_t          dirty_x1 = 0;
+    int32_t          dirty_y1 = 0;
     int32_t          key_ring[16];
     uint32_t         key_head = 0;
     uint32_t         key_tail = 0;
+
+    // ====== dirty_reset ======
+
+    void dirty_reset() {
+        dirty_valid = false;
+        dirty_x0 = 0;
+        dirty_y0 = 0;
+        dirty_x1 = 0;
+        dirty_y1 = 0;
+    }
+
+    // ====== dirty_mark ======
+
+    void dirty_mark(int32_t x, int32_t y, int32_t w, int32_t h) {
+        if (w <= 0
+            || h <= 0
+            || state.width <= 0
+            || state.height <= 0
+        ) {
+            return;
+        }
+        int32_t x0 = x < 0 ? 0 : x;
+        int32_t y0 = y < 0 ? 0 : y;
+        int64_t ex = static_cast<int64_t>(x) + w;
+        int64_t ey = static_cast<int64_t>(y) + h;
+        int32_t x1 = ex > state.width ? state.width : static_cast<int32_t>(ex);
+        int32_t y1 = ey > state.height ? state.height : static_cast<int32_t>(ey);
+        if (x0 >= x1
+            || y0 >= y1
+        ) {
+            return;
+        }
+        if (!dirty_valid) {
+            dirty_x0 = x0;
+            dirty_y0 = y0;
+            dirty_x1 = x1;
+            dirty_y1 = y1;
+            dirty_valid = true;
+        } else {
+            if (x0 < dirty_x0) dirty_x0 = x0;
+            if (y0 < dirty_y0) dirty_y0 = y0;
+            if (x1 > dirty_x1) dirty_x1 = x1;
+            if (y1 > dirty_y1) dirty_y1 = y1;
+        }
+    }
 
     // ====== push_key ======
 
@@ -204,6 +254,7 @@ namespace {
             return 0;
         }
         first_frame = true;
+        dirty_reset();
         key_head = 0;
         key_tail = 0;
         state = {};
@@ -294,8 +345,21 @@ namespace {
         Message commit{};
         commit.kind = COMMIT;
         commit.window = 1;
-        commit.width = width;
-        commit.height = height;
+        if (dirty_valid
+            && dirty_x1 > dirty_x0
+            && dirty_y1 > dirty_y0
+        ) {
+            commit.x = dirty_x0;
+            commit.y = dirty_y0;
+            commit.width = static_cast<uint32_t>(dirty_x1 - dirty_x0);
+            commit.height = static_cast<uint32_t>(dirty_y1 - dirty_y0);
+        } else {
+            commit.x = 0;
+            commit.y = 0;
+            commit.width = static_cast<uint32_t>(width);
+            commit.height = static_cast<uint32_t>(height);
+        }
+        dirty_reset();
         if (!send_message(commit)) {
             hpl_platform_close();
             hpl_trap();
@@ -368,7 +432,20 @@ namespace {
     // ====== hpl_ui_clear ======
 
     void hpl_ui_clear(uint32_t rgb) {
-        voidos::Canvas(*surface).clear(voidos::Color(0xFF000000U | rgb));
+        if (!surface
+            || !surface->valid()
+            || state.width <= 0
+            || state.height <= 0
+        ) {
+            return;
+        }
+        uint32_t argb = 0xFF000000U | rgb;
+        uint32_t *dst = surface->pixels();
+        size_t count = static_cast<size_t>(state.width) * static_cast<size_t>(state.height);
+        for (size_t i = 0; i < count; ++i) {
+            dst[i] = argb;
+        }
+        dirty_mark(0, 0, state.width, state.height);
     }
 
     // ====== hpl_ui_rect ======
@@ -399,6 +476,7 @@ namespace {
             {x + border, y + border, width - 2 * border, height - 2 * border},
             radius > border ? radius - border : 0, voidos::Color(bg | 0xFF000000U)
         );
+        dirty_mark(x, y, width, height);
     }
 
     // ====== hpl_ui_button ======
@@ -428,16 +506,30 @@ namespace {
 
     static void blend_pixel(int32_t x, int32_t y, uint32_t rgb, uint32_t alpha, void *user) {
         if (!user
-            || x < 0
-            || y < 0
-            || x >= state.width
-            || y >= state.height
-            || alpha > 255
+            || static_cast<uint32_t>(x) >= static_cast<uint32_t>(state.width)
+            || static_cast<uint32_t>(y) >= static_cast<uint32_t>(state.height)
+            || alpha == 0U
+            || alpha > 255U
         ) {
             return;
         }
-        auto *canvas = static_cast<voidos::Canvas *>(user);
-        canvas->put_pixel(x, y, voidos::Color((alpha << 24) | (rgb & 0xFFFFFFU)));
+        uint32_t *dst = static_cast<uint32_t *>(user) + static_cast<size_t>(y) * static_cast<size_t>(state.width) + static_cast<size_t>(x);
+        if (alpha == 255U) {
+            *dst = 0xFF000000U | (rgb & 0xFFFFFFU);
+            return;
+        }
+        uint32_t bg = *dst;
+        uint32_t inv = 255U - alpha;
+        uint32_t sr = (rgb >> 16) & 0xFFU;
+        uint32_t sg = (rgb >> 8) & 0xFFU;
+        uint32_t sb = rgb & 0xFFU;
+        uint32_t dr = (bg >> 16) & 0xFFU;
+        uint32_t dg = (bg >> 8) & 0xFFU;
+        uint32_t db = bg & 0xFFU;
+        uint32_t r = (sr * alpha + dr * inv + 127U) / 255U;
+        uint32_t g = (sg * alpha + dg * inv + 127U) / 255U;
+        uint32_t b = (sb * alpha + db * inv + 127U) / 255U;
+        *dst = 0xFF000000U | (r << 16) | (g << 8) | b;
     }
 
     // ====== hpl_ui_text ======
@@ -480,9 +572,9 @@ namespace {
         ) {
             y += (height - line_h) / 2;
         }
-        voidos::Canvas canvas(*surface);
         HplTtfStyle style{weight, 0, 0, 0};
-        hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, &canvas);
+        hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, surface->pixels());
+        dirty_mark(x, y, width, height);
     }
 
     // ====== hpl_ui_shadow ======
@@ -503,6 +595,7 @@ namespace {
         radius = bounded(radius, half + 1);
         voidos::Canvas canvas(*surface);
         canvas.fill_rounded_rect({x, y + dy, width, height}, radius, voidos::Color(0x28000000U));
+        dirty_mark(x, y + dy, width, height);
     }
 
     // ====== hpl_ui_text_int ======
