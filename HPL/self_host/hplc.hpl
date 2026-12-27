@@ -5,7 +5,7 @@
 #use "compiler/hplc_stmt.hpl";
 
 // ====== prescan_program ====== //
-function void prescan_program(string source, &list<Token> tokens, &let list<EnumEntry> enums, &let list<StructField> sfields, &let list<FuncSig> funcs, &let list<string> type_decls, &let list<VarInfo> glob_vars, &let list<string> glob_decls) {
+function void prescan_program(string source, &list<Token> tokens, &let list<EnumEntry> enums, &let list<StructField> sfields, &let list<FuncSig> funcs, &let list<string> type_decls, &let list<VarInfo> glob_vars, &let list<string> glob_decls, &let list<string> extern_decls) {
     EmitState st = EmitState(0, 0, 0, 0, 0, "", "", "void", 0, 0, "", 0, "", 0);
     int total = list_len(&tokens);
     while (st.pos < total) {
@@ -61,6 +61,35 @@ function void prescan_program(string source, &list<Token> tokens, &let list<Enum
             list_push(&let type_decls, tdecl);
             continue;
         }
+        if (cur == "extern" && peek_text(source, &tokens, &st, 1) == "function") {
+            let st.pos = st.pos + 2;
+            bool is_void = consume(source, &tokens, &let st, "void");
+            string fname = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, "(");
+            int parameter_position = st.pos;
+            int parameter_count = 0;
+            string params_ir = "";
+            while (st.pos < total && cur_text(source, &tokens, &st) != ")") {
+                string pty = read_parameter_type(source, &tokens, &let st);
+                string plty = llvm_type(pty, &sfields);
+                if (str_len(pty) > 4 && str_slice(pty, 0, 4) == "ref:") { let plty = "ptr"; }
+                if (parameter_count > 0) { let params_ir = str_concat(params_ir, ", "); }
+                let params_ir = str_concat(params_ir, plty);
+                parameter_count++;
+            }
+            consume(source, &tokens, &let st, ")");
+            string ret_ty = "void";
+            if (!is_void && consume(source, &tokens, &let st, ":")) {
+                let ret_ty = read_type_text(source, &tokens, &let st);
+            }
+            consume(source, &tokens, &let st, ";");
+            list_push(&let funcs, FuncSig(fname, ret_ty, parameter_position, parameter_count, 1));
+            string ret_lty = llvm_type(ret_ty, &sfields);
+            string decl = str_concat("declare ", str_concat(ret_lty, str_concat(" @", str_concat(fname, str_concat("(", str_concat(params_ir, ")"))))));
+            list_push(&let extern_decls, decl);
+            continue;
+        }
         if (cur == "function") {
             let st.pos = st.pos + 1;
             bool is_void = consume(source, &tokens, &let st, "void");
@@ -84,7 +113,7 @@ function void prescan_program(string source, &list<Token> tokens, &let list<Enum
                     let ret_ty = str_concat("arr:", str_concat(rlen, str_concat(":", ret_ty)));
                 }
             }
-            list_push(&let funcs, FuncSig(fname, ret_ty, parameter_position, parameter_count));
+            list_push(&let funcs, FuncSig(fname, ret_ty, parameter_position, parameter_count, 0));
             skip_braces(source, &tokens, &let st);
             continue;
         }
@@ -171,12 +200,21 @@ function compile_program(string source, &list<Token> tokens, &let EmitState st):
     list<FuncSig> funcs = list_new();
     list<VarInfo> glob_vars = list_new();
     list<string> glob_decls = list_new();
-    prescan_program(source, &tokens, &let enums, &let sfields, &let funcs, &let type_decls, &let glob_vars, &let glob_decls);
+    list<string> extern_decls = list_new();
+    prescan_program(source, &tokens, &let enums, &let sfields, &let funcs, &let type_decls, &let glob_vars, &let glob_decls, &let extern_decls);
     int total = list_len(&tokens);
 
     while (st.pos < total) {
         consume(source, &tokens, &let st, "public");
         string cur = cur_text(source, &tokens, &st);
+
+        if (cur == "extern" && peek_text(source, &tokens, &st, 1) == "function") {
+            while (st.pos < total && cur_text(source, &tokens, &st) != ";") {
+                let st.pos = st.pos + 1;
+            }
+            consume(source, &tokens, &let st, ";");
+            continue;
+        }
 
         if (cur == "enum" || cur == "struct") {
             let st.pos = st.pos + 2;
@@ -311,6 +349,12 @@ function compile_program(string source, &list<Token> tokens, &let EmitState st):
     string out = "; HPL Self-Hosted Compiler v0.6 LLVM IR\n%hpl.buffer = type { ptr, i32 }\n%hpl.list = type { ptr, i32, i32 }\ndeclare i32 @printf(ptr, ...)\ndeclare void @hpl_trap()\ndeclare void @hpl_check_index(i32, i32)\ndeclare void @hpl_args_init(i32, ptr)\ndeclare i32 @hpl_arg_count()\ndeclare ptr @hpl_arg_get(i32)\ndeclare ptr @hpl_getline()\ndeclare i64 @hpl_parse_signed(ptr, i64, i64)\ndeclare i64 @hpl_parse_unsigned(ptr, i64)\ndeclare ptr @hpl_char_to_utf8(i32)\ndeclare i32 @hpl_str_len(ptr)\ndeclare i32 @hpl_str_byte_at(ptr, i32)\ndeclare ptr @hpl_str_slice(ptr, i32, i32)\ndeclare ptr @hpl_str_concat(ptr, ptr)\ndeclare ptr @hpl_int_to_str(i32)\ndeclare i32 @hpl_str_eq(ptr, ptr)\ndeclare i32 @hpl_file_exists(ptr)\ndeclare ptr @hpl_file_read(ptr)\ndeclare i32 @hpl_file_write(ptr, ptr)\ndeclare i32 @hpl_sys_exec(ptr)\ndeclare void @hpl_buffer_new(ptr, i32)\ndeclare i32 @hpl_buffer_len(ptr)\ndeclare i32 @hpl_buffer_get(ptr, i32)\ndeclare void @hpl_buffer_set(ptr, i32, i32)\ndeclare void @hpl_buffer_copy(ptr, ptr)\ndeclare void @hpl_buffer_free(ptr)\ndeclare void @hpl_list_new(ptr)\ndeclare i32 @hpl_list_len(ptr)\ndeclare ptr @hpl_list_push_slot(ptr, i64)\ndeclare ptr @hpl_list_elem_ptr(ptr, i32, i64)\ndeclare ptr @hpl_list_pop_ptr(ptr, i64)\ndeclare void @hpl_list_free(ptr, i64)\n";
     if (st.has_ui == 1) {
         let out = str_concat(out, "declare i32 @hpl_ui_width()\ndeclare i32 @hpl_ui_height()\ndeclare void @hpl_ui_open(ptr, i32, i32)\ndeclare void @hpl_ui_maximized_size(i32, i32)\ndeclare i32 @hpl_ui_frame()\ndeclare void @hpl_ui_clear(i32)\ndeclare void @hpl_ui_shadow(i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_rect(i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare i32 @hpl_ui_button(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_text(i32, i32, i32, i32, ptr, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_text_int(i32, i32, i32, i32, ptr, i32, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_anim_init(i32, i32)\ndeclare i32 @hpl_ui_anim_get(i32)\ndeclare void @hpl_ui_anim_start(i32, i32, i32)\ndeclare void @hpl_ui_present()\ndeclare void @hpl_ui_close()\n");
+    }
+    int ed = 0;
+    int ed_len = list_len(&extern_decls);
+    while (ed < ed_len) {
+        let out = str_concat(out, str_concat(extern_decls[ed], "\n"));
+        ed++;
     }
     int td = 0;
     int td_len = list_len(&type_decls);

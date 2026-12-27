@@ -35,6 +35,7 @@ public struct FuncSig {
     string ret_type;
     int parameter_position;
     int parameter_count;
+    int is_extern;
 }
 
 public struct VarInfo {
@@ -382,7 +383,7 @@ public function lookup_function_signature(string name, &list<FuncSig> functions)
         if (signature.name == name) { return signature; }
         index++;
     }
-    return FuncSig(name, "int", 0, -1);
+    return FuncSig(name, "int", 0, -1, 0);
 }
 
 // ====== read_parameter_type ====== //

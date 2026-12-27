@@ -476,12 +476,14 @@ public function emit_primary(string source, &list<Token> tokens, &let EmitState 
                 check_call_arity(source, &tokens, &let st, TypeAssignment(int_to_str(signature.parameter_count), int_to_str(argument_count), call_position, 0));
                 string ret_hpl = signature.ret_type;
                 string ret_lty = llvm_type(ret_hpl, &sfields);
+                string sym_prefix = "@hpl_";
+                if (signature.is_extern == 1) { let sym_prefix = "@"; }
                 if (ret_lty == "void") {
-                    emit(&let lines, str_concat("  call void @hpl_", str_concat(cur, str_concat("(", str_concat(args_ir, ")")))));
+                    emit(&let lines, str_concat("  call void ", str_concat(sym_prefix, str_concat(cur, str_concat("(", str_concat(args_ir, ")"))))));
                     return ExprRes("0", "void");
                 }
                 string res = next_reg(&let st);
-                emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call ", str_concat(ret_lty, str_concat(" @hpl_", str_concat(cur, str_concat("(", str_concat(args_ir, ")")))))))));
+                emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call ", str_concat(ret_lty, str_concat(" ", str_concat(sym_prefix, str_concat(cur, str_concat("(", str_concat(args_ir, ")"))))))))));
                 return ExprRes(res, ret_hpl);
             }
             if (!has_var(cur, &locals)) {
