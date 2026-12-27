@@ -1,0 +1,79 @@
+// Stile HPLS per VoidOS Calcolatrice (userspace/gui/application/calculator/calculator.hpl)
+
+window {
+    background: #161B22;
+}
+
+#root {
+    direction: column;
+    padding: 16px;
+    gap: 12px;
+}
+
+#display {
+    background: #0D1117;
+    border: 1px;
+    border_color: #30363D;
+    border_radius: 10px;
+    padding: 12px;
+}
+
+#keypad {
+    direction: column;
+    padding: 0px;
+    gap: 8px;
+}
+
+#row {
+    direction: row;
+    padding: 0px;
+    gap: 8px;
+}
+
+#btn_num {
+    background: #21262D;
+    border: 1px;
+    border_color: #333B48;
+    border_radius: 8px;
+}
+
+#btn_num:hover {
+    background: #30363D;
+    border_color: #485366;
+}
+
+#btn_op {
+    background: #1F6FEB;
+    border: 1px;
+    border_color: #388BFD;
+    border_radius: 8px;
+}
+
+#btn_op:hover {
+    background: #388BFD;
+    border_color: #79C0FF;
+}
+
+#btn_eq {
+    background: #238636;
+    border: 1px;
+    border_color: #2EA043;
+    border_radius: 8px;
+}
+
+#btn_eq:hover {
+    background: #2EA043;
+    border_color: #56D364;
+}
+
+#btn_clear {
+    background: #DA3633;
+    border: 1px;
+    border_color: #F85149;
+    border_radius: 8px;
+}
+
+#btn_clear:hover {
+    background: #F85149;
+    border_color: #FF7B72;
+}
