@@ -339,9 +339,19 @@ static int lease_frame_valid(const X86_PAGE_WINDOW *window, BOOT_U64 base, BOOT_
 
 static int zero_lease_chunks(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_LEASE *lease)
 {
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_GUARD wguard = {0};
+    int wlocked = 0;
+    if (!x86_window_lock_acquire(&wguard, &wlocked)) {
+        return 0;
+    }
+#endif
     volatile unsigned char *data = x86_window_bytes();
     volatile BOOT_U64 *entries = x86_window_entries(3);
     if (!data || !entries) {
+#ifdef KERNEL_AP_RUNTIME
+        x86_window_lock_release(&wguard, wlocked);
+#endif
         return 0;
     }
     BOOT_U64 done = 0;
@@ -360,11 +370,18 @@ static int zero_lease_chunks(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_LEAS
         }
         invalidate_span(chunk);
         if (!ok) {
+#ifdef KERNEL_AP_RUNTIME
+            x86_window_lock_release(&wguard, wlocked);
+#endif
             return 0;
         }
         done += chunk;
     }
-    return leaves_match(window);
+    int matched = leaves_match(window);
+#ifdef KERNEL_AP_RUNTIME
+    x86_window_lock_release(&wguard, wlocked);
+#endif
+    return matched;
 }
 
 // ====== x86_page_window_allocate_lease ======
@@ -397,24 +414,32 @@ int x86_page_window_allocate_lease(X86_PAGE_WINDOW *window, BOOT_U64 pages, KERN
 int x86_page_window_write_lease(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_LEASE *lease,
                                 BOOT_U64 byte_offset, const void *src, BOOT_U64 bytes)
 {
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_GUARD wguard = {0};
+    int wlocked = 0;
+    if (!x86_window_lock_acquire(&wguard, &wlocked)) {
+        return 0;
+    }
+#endif
+    int ok = 0;
     if (!src || !bytes || !lease || !x86_page_window_idle_valid(window) ||
         !lease_frame_valid(window, lease->Base, lease->Pages) ||
         !kernel_physical_is_pinned(window->Pool, lease)) {
-        return 0;
+        goto done;
     }
     BOOT_U64 total_bytes = lease->Pages * 4096ULL;
     if (byte_offset > total_bytes || bytes > total_bytes - byte_offset) {
-        return 0;
+        goto done;
     }
     BOOT_U64 src_addr = (BOOT_U64)src;
     if (src_addr > ~0ULL - bytes ||
         os_address_ranges_overlap(src_addr, bytes, X86_KERNEL_PAGE_WINDOW, X86_KERNEL_WINDOW_BYTES)) {
-        return 0;
+        goto done;
     }
     volatile unsigned char *target = x86_window_bytes();
     volatile BOOT_U64 *entries = x86_window_entries(3);
     if (!target || !entries) {
-        return 0;
+        goto done;
     }
     const unsigned char *input = (const unsigned char *)src;
     BOOT_U64 copied = 0;
@@ -435,7 +460,12 @@ int x86_page_window_write_lease(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_L
         x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
         copied += amount;
     }
-    return leaves_match(window);
+    ok = leaves_match(window);
+done:
+#ifdef KERNEL_AP_RUNTIME
+    x86_window_lock_release(&wguard, wlocked);
+#endif
+    return ok;
 }
 
 // ====== x86_page_window_read_lease ======
@@ -443,24 +473,32 @@ int x86_page_window_write_lease(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_L
 int x86_page_window_read_lease(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_LEASE *lease,
                                BOOT_U64 byte_offset, void *dst, BOOT_U64 bytes)
 {
+#ifdef KERNEL_AP_RUNTIME
+    KERNEL_LOCK_GUARD wguard = {0};
+    int wlocked = 0;
+    if (!x86_window_lock_acquire(&wguard, &wlocked)) {
+        return 0;
+    }
+#endif
+    int ok = 0;
     if (!dst || !bytes || !lease || !x86_page_window_idle_valid(window) ||
         !lease_frame_valid(window, lease->Base, lease->Pages) ||
         !kernel_physical_is_pinned(window->Pool, lease)) {
-        return 0;
+        goto done;
     }
     BOOT_U64 total_bytes = lease->Pages * 4096ULL;
     if (byte_offset > total_bytes || bytes > total_bytes - byte_offset) {
-        return 0;
+        goto done;
     }
     BOOT_U64 dst_addr = (BOOT_U64)dst;
     if (dst_addr > ~0ULL - bytes ||
         os_address_ranges_overlap(dst_addr, bytes, X86_KERNEL_PAGE_WINDOW, X86_KERNEL_WINDOW_BYTES)) {
-        return 0;
+        goto done;
     }
     const volatile unsigned char *source = x86_window_bytes();
     volatile BOOT_U64 *entries = x86_window_entries(3);
     if (!source || !entries) {
-        return 0;
+        goto done;
     }
     unsigned char *output = (unsigned char *)dst;
     BOOT_U64 copied = 0;
@@ -491,7 +529,12 @@ int x86_page_window_read_lease(X86_PAGE_WINDOW *window, const KERNEL_PHYSICAL_LE
         x86_invalidate_page(X86_KERNEL_PAGE_WINDOW);
         copied += amount;
     }
-    return leaves_match(window);
+    ok = leaves_match(window);
+done:
+#ifdef KERNEL_AP_RUNTIME
+    x86_window_lock_release(&wguard, wlocked);
+#endif
+    return ok;
 }
 
 // ====== x86_page_window_free_lease ======

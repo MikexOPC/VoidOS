@@ -410,6 +410,15 @@ int x86_process_step(uint64_t pid, int renew_budget, uint32_t *state_out)
                 if (state_out) *state_out = KERNEL_PROC_BLOCKED;
                 return 1;
             }
+            if (ready != 0 && ready != KERNEL_IPC_PEER_CLOSED) {
+                (void)kernel_text("IPC_WAKE_ERR pid=");
+                (void)kernel_number(pid);
+                (void)kernel_text(" h=");
+                (void)kernel_number(arch->WaitHandle);
+                (void)kernel_text(" rc=");
+                (void)kernel_number(ready);
+                (void)kernel_text("\n");
+            }
         }
         (void)kernel_process_set_state(&manager_table, pid, KERNEL_PROC_BLOCKED, KERNEL_PROC_RUNNABLE);
     }

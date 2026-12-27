@@ -1,4 +1,5 @@
 #include "gui_internal.h"
+#include "kernel/console/video/pointer/shape.h"
 
 // ====== x86_gui_sys_display_info ======
 
@@ -257,17 +258,62 @@ BOOT_U64 x86_gui_sys_display_present(X86_PROCESS_CPU *cpu, BOOT_U64 rects_ptr, B
         return RESULT_UNKNOWN;
     }
     x86_gui_cursor.Presenting = 1U;
-    if (!(x86_gui_display.Ops && x86_gui_display.Ops->Cursor))
-        x86_gui_cursor_restore_private(fb_pixels, fb_stride);
+    int sw_cursor = !(x86_gui_display.Ops && x86_gui_display.Ops->Cursor);
+    int cur_drawn = sw_cursor && x86_gui_cursor.Drawn;
+    int32_t cx0 = x86_gui_cursor.X;
+    int32_t cy0 = x86_gui_cursor.Y;
+    int32_t cx1 = cx0 + (int32_t)x86_gui_cursor.W;
+    int32_t cy1 = cy0 + (int32_t)x86_gui_cursor.H;
     ks_irq_restore(cur_if);
     BOOT_U64 present_result = 0;
     for (BOOT_U64 idx = 0; idx < count; ++idx) {
         const KERNEL_DISPLAY_RECT *r = &rects[idx];
+        int hits_cursor = cur_drawn &&
+            (int32_t)r->X < cx1 &&
+            (int32_t)(r->X + r->Width) > cx0 &&
+            (int32_t)r->Y < cy1 &&
+            (int32_t)(r->Y + r->Height) > cy0;
         for (uint32_t row = 0; row < r->Height; ++row) {
-            size_t row_off = (size_t)(r->Y + row) * (size_t)fb_stride + (size_t)r->X;
+            uint32_t py = r->Y + row;
+            size_t row_off = (size_t)py * (size_t)fb_stride + (size_t)r->X;
             const uint32_t *src32 = bb_pixels + row_off;
             volatile uint32_t *dst32 = fb_pixels + row_off;
             uint32_t width = r->Width;
+            if (hits_cursor &&
+                (int32_t)py >= cy0 &&
+                (int32_t)py < cy1
+            ) {
+                uint32_t crow = (uint32_t)((int32_t)py - cy0);
+                uint32_t rs = x86_gui_cursor.RowStart[crow];
+                uint32_t re = x86_gui_cursor.RowEnd[crow];
+                if (rs < re) {
+                    int32_t rx0 = (int32_t)r->X;
+                    int32_t rx1 = rx0 + (int32_t)width;
+                    int32_t sx0 = cx0 + (int32_t)rs;
+                    int32_t sx1 = cx0 + (int32_t)re;
+                    if (sx0 < rx0) sx0 = rx0;
+                    if (sx1 > rx1) sx1 = rx1;
+                    if (sx0 < sx1) {
+                        uint32_t pre = (uint32_t)(sx0 - rx0);
+                        uint32_t mid = (uint32_t)(sx1 - sx0);
+                        uint32_t post_off = pre + mid;
+                        for (uint32_t p = 0; p < pre; ++p)
+                            dst32[p] = src32[p];
+                        for (uint32_t p = 0; p < mid; ++p) {
+                            uint32_t ccol = (uint32_t)((sx0 + (int32_t)p) - cx0);
+                            uint32_t bg = src32[pre + p];
+                            x86_gui_cursor.Saved[crow * 18U + ccol] = bg;
+                            uint32_t sample = x86_gui_cursor.Sprite[crow * 18U + ccol];
+                            dst32[pre + p] = sample
+                                ? (kernel_pointer_blend(sample, bg & 0x00FFFFFFU) | 0xFF000000U)
+                                : bg;
+                        }
+                        for (uint32_t p = post_off; p < width; ++p)
+                            dst32[p] = src32[p];
+                        continue;
+                    }
+                }
+            }
             uint32_t p = 0;
             if ((((uintptr_t)dst32) & 7U) != 0U &&
                 p < width

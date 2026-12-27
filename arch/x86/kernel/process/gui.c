@@ -142,8 +142,14 @@ static int gui_cursor_prepare_private(volatile uint32_t *fb_pixels, int32_t targ
     if (cw > 18U) cw = 18U;
     if (ch > 18U) ch = 18U;
 
-    // Read background directly from the presented framebuffer (after restoring any old cursor)
-    // so an IRQ mouse move can never capture half-rendered Ring 3 Slint pixels from SHM.
+    int old_drawn = (int)x86_gui_cursor.Drawn;
+    int32_t ox0 = x86_gui_cursor.X;
+    int32_t oy0 = x86_gui_cursor.Y;
+    int32_t ow = (int32_t)x86_gui_cursor.W;
+    int32_t oh = (int32_t)x86_gui_cursor.H;
+
+    // Sample background without erasing the old cursor first: reuse cached Saved pixels
+    // wherever the new sprite overlaps the old sprite, and read presented VRAM only outside it.
     for (uint32_t row = 0; row < ch; ++row) {
         uint32_t start = x86_gui_cursor.RowStart[row];
         uint32_t end = x86_gui_cursor.RowEnd[row];
@@ -151,11 +157,31 @@ static int gui_cursor_prepare_private(volatile uint32_t *fb_pixels, int32_t targ
             continue;
         if (end > cw)
             end = cw;
-        uint32_t span = end - start;
-        uint32_t *sav = &frame->Saved[row * 18U + start];
-        const volatile uint32_t *src = fb_pixels + (size_t)(y0 + row) * (size_t)fb_stride + (size_t)(x0 + start);
-        for (uint32_t i = 0; i < span; ++i)
-            sav[i] = src[i];
+        int32_t py = (int32_t)(y0 + row);
+        size_t fb_row = (size_t)py * (size_t)fb_stride;
+        for (uint32_t col = start; col < end; ++col) {
+            int32_t px = (int32_t)(x0 + col);
+            uint32_t bg;
+            if (old_drawn &&
+                px >= ox0 && px < ox0 + ow &&
+                py >= oy0 && py < oy0 + oh
+            ) {
+                uint32_t orow = (uint32_t)(py - oy0);
+                uint32_t ocol = (uint32_t)(px - ox0);
+                if (ocol >= x86_gui_cursor.RowStart[orow] &&
+                    ocol < x86_gui_cursor.RowEnd[orow]
+                ) {
+                    bg = x86_gui_cursor.Saved[orow * 18U + ocol];
+                }
+                else {
+                    bg = fb_pixels[fb_row + (size_t)px];
+                }
+            }
+            else {
+                bg = fb_pixels[fb_row + (size_t)px];
+            }
+            frame->Saved[row * 18U + col] = bg;
+        }
     }
 
     for (uint32_t row = 0; row < ch; ++row) {
@@ -182,6 +208,49 @@ static int gui_cursor_prepare_private(volatile uint32_t *fb_pixels, int32_t targ
     return 1;
 }
 
+// ====== gui_cursor_restore_outside_private ======
+
+static void gui_cursor_restore_outside_private(
+    volatile uint32_t *fb_pixels,
+    uint32_t fb_stride,
+    const X86_GUI_CURSOR_FRAME *next
+)
+{
+    if (!x86_gui_cursor.Drawn)
+        return;
+    int32_t ox0 = x86_gui_cursor.X;
+    int32_t oy0 = x86_gui_cursor.Y;
+    uint32_t ow = x86_gui_cursor.W;
+    uint32_t oh = x86_gui_cursor.H;
+    int32_t nx0 = (int32_t)next->X;
+    int32_t ny0 = (int32_t)next->Y;
+    int32_t nx1 = nx0 + (int32_t)next->W;
+    int32_t ny1 = ny0 + (int32_t)next->H;
+    for (uint32_t row = 0; row < oh; ++row) {
+        uint32_t start = x86_gui_cursor.RowStart[row];
+        uint32_t end = x86_gui_cursor.RowEnd[row];
+        if (start >= end || start >= ow)
+            continue;
+        if (end > ow)
+            end = ow;
+        int32_t py = oy0 + (int32_t)row;
+        size_t fb_row = (size_t)py * (size_t)fb_stride;
+        for (uint32_t col = start; col < end; ++col) {
+            int32_t px = ox0 + (int32_t)col;
+            if (px >= nx0 && px < nx1 && py >= ny0 && py < ny1) {
+                uint32_t nrow = (uint32_t)(py - ny0);
+                uint32_t ncol = (uint32_t)(px - nx0);
+                if (ncol >= x86_gui_cursor.RowStart[nrow] &&
+                    ncol < x86_gui_cursor.RowEnd[nrow]
+                )
+                    continue;
+            }
+            fb_pixels[fb_row + (size_t)px] = x86_gui_cursor.Saved[row * 18U + col];
+        }
+    }
+    x86_gui_cursor.Drawn = 0U;
+}
+
 // ====== gui_cursor_commit_private ======
 
 static void gui_cursor_commit_private(volatile uint32_t *fb_pixels, uint32_t fb_stride,
@@ -191,6 +260,7 @@ static void gui_cursor_commit_private(volatile uint32_t *fb_pixels, uint32_t fb_
     uint32_t y0 = frame->Y;
     uint32_t cw = frame->W;
     uint32_t ch = frame->H;
+    // Draw the new cursor before erasing stale pixels of the old one so the cursor never vanishes.
     for (uint32_t row = 0; row < ch; ++row) {
         uint32_t start = x86_gui_cursor.RowStart[row];
         uint32_t end = x86_gui_cursor.RowEnd[row];
@@ -201,10 +271,6 @@ static void gui_cursor_commit_private(volatile uint32_t *fb_pixels, uint32_t fb_
         uint32_t count = end - start;
         volatile uint32_t *dst32 = fb_pixels + (size_t)(y0 + row) * (size_t)fb_stride + (size_t)(x0 + start);
         const uint32_t *src32 = &frame->Composed[row * 18U + start];
-        const uint32_t *sav_src = &frame->Saved[row * 18U + start];
-        uint32_t *sav_dst = &x86_gui_cursor.Saved[row * 18U + start];
-        for (uint32_t i = 0; i < count; ++i)
-            sav_dst[i] = sav_src[i];
         uint32_t p = 0;
         if ((((uintptr_t)dst32) & 7U) != 0U && p < count) {
             dst32[0] = src32[0];
@@ -219,6 +285,20 @@ static void gui_cursor_commit_private(volatile uint32_t *fb_pixels, uint32_t fb_
         p += pairs * 2U;
         if (p < count)
             dst32[p] = src32[p];
+    }
+    gui_cursor_restore_outside_private(fb_pixels, fb_stride, frame);
+    for (uint32_t row = 0; row < ch; ++row) {
+        uint32_t start = x86_gui_cursor.RowStart[row];
+        uint32_t end = x86_gui_cursor.RowEnd[row];
+        if (start >= end || start >= cw)
+            continue;
+        if (end > cw)
+            end = cw;
+        uint32_t count = end - start;
+        const uint32_t *sav_src = &frame->Saved[row * 18U + start];
+        uint32_t *sav_dst = &x86_gui_cursor.Saved[row * 18U + start];
+        for (uint32_t i = 0; i < count; ++i)
+            sav_dst[i] = sav_src[i];
     }
     x86_gui_cursor.X = (int32_t)x0;
     x86_gui_cursor.Y = (int32_t)y0;
@@ -270,7 +350,6 @@ void x86_gui_cursor_position(int32_t x, int32_t y)
     X86_GUI_CURSOR_FRAME frame;
     uint32_t t0 = 0, t1 = 0;
     int timed = x86_gui_clock && kernel_clock_now(x86_gui_clock, &t0);
-    x86_gui_cursor_restore_private(fb_pixels, fb_stride);
     if (!gui_cursor_prepare_private(fb_pixels, x, y, fb_w, fb_h, fb_stride, &frame)) {
         ks_irq_restore(saved_if);
         return;

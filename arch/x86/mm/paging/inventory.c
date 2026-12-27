@@ -106,7 +106,7 @@ static int scan(const KERNEL_BOOT_CONTEXT *context, const KERNEL_PHYSICAL_ALLOCA
                 continue;
             }
             if (!record->Level
-                && slot == X86_LAYOUT_KSTACK_SLOT
+                && (slot == X86_LAYOUT_KSTACK_SLOT || slot == X86_LAYOUT_XHCI_SLOT)
             ) {
                 if (entry
                     && ((entry & 5ULL) != 1ULL

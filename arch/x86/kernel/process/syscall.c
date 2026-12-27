@@ -560,6 +560,15 @@ int x86_process_syscall_dispatch(BOOT_U64 *frame)
         }
         GPR(frame, GPR_RAX) = result;
         if (number == SYS_WAIT_READABLE && result != IPC_WOULD_BLOCK) {
+            if (result != 0 && result != KERNEL_IPC_PEER_CLOSED) {
+                (void)kernel_text("IPC_WAIT_SYSCALL_ERR pid=");
+                (void)kernel_number(cpu->Pid);
+                (void)kernel_text(" h=");
+                (void)kernel_number(handle);
+                (void)kernel_text(" rc=");
+                (void)kernel_number(result);
+                (void)kernel_text("\n");
+            }
             outcome = process_budget_expired(IRET(frame, 0)) ? 2 : 1;
         } else {
             cpu->Waiting = number == SYS_WAIT_READABLE;

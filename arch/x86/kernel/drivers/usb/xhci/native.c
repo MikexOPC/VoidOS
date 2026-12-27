@@ -9,6 +9,7 @@
 #include "arch/x86/mm/heap/binding.h"
 #include "arch/x86/mm/paging/heap/authority.h"
 #include "arch/x86/mm/window/access.h"
+#include "arch/x86/mm/window/page.h"
 #include "arch/x86/kernel/drivers/input/ps2/runtime/session.h"
 #include "kernel/diagnostics/log.h"
 #include "kernel/scheduler/scheduler.h"
@@ -34,7 +35,12 @@ typedef struct {
 
 #define X86_XHCI_VECTOR         0x46U
 #define X86_XHCI_MMIO_LIMIT     0x10000U
+#define X86_XHCI_MMIO_PAGES     (X86_XHCI_MMIO_LIMIT / 4096U)
 #define X86_XHCI_SHELL_Q_CAP    64U
+// Intel SDM Vol. 3A §4.5 (4-level paging): Present=0, R/W=1, XD/NX=63, U/S=0 (supervisor-only).
+#define XHCI_PTE_PRESENT        (1ULL << 0)
+#define XHCI_PTE_WRITE          (1ULL << 1)
+#define XHCI_PTE_NX             (1ULL << 63)
 
 typedef struct {
     void                 *Runtime;
@@ -61,6 +67,10 @@ typedef struct {
     uint64_t                  UcCacheBits;
     uint64_t                  EcamRangeBase;
     uint64_t                  Bar0Phys;
+    uint64_t                 *MmioPdpt;
+    uint64_t                 *MmioPd;
+    uint64_t                 *MmioPt;
+    uint32_t                  MmioMapped;
     uint32_t                  Segment;
     uint32_t                  Bus;
     uint32_t                  Device;
@@ -130,12 +140,124 @@ static int mmio_window_cb(void *opaque)
     return 1;
 }
 
+// ====== xhci_map_bar0_private ======
+
+// Intel SDM Vol. 3A §4.5 & §4.9.2: persistent supervisor-only RW+NX+UC mapping for xHCI BAR0.
+static int xhci_map_bar0_private(X86_XHCI_RUNTIME *rt)
+{
+    if (!rt || rt->MmioMapped || !rt->Heap || !rt->Window || !rt->Window->Pool || !rt->Bar0Phys)
+        return 0;
+    if ((rt->Bar0Phys & 4095ULL) != 0ULL)
+        return 0;
+    if (rt->Bar0Phys > (~0ULL - (uint64_t)X86_XHCI_MMIO_LIMIT))
+        return 0;
+    uint32_t phys_bits = rt->Window->Pool->PhysicalBits;
+    if (phys_bits < 64U && rt->Bar0Phys + X86_XHCI_MMIO_LIMIT > (1ULL << phys_bits))
+        return 0;
+
+    volatile BOOT_U64 *root = x86_window_entries(0);
+    if (!root || root[X86_LAYOUT_XHCI_SLOT] != 0ULL)
+        return 0;
+
+    uint64_t *pdpt = (uint64_t *)kernel_heap_pages(rt->Heap, 1U);
+    uint64_t *pd = (uint64_t *)kernel_heap_pages(rt->Heap, 1U);
+    uint64_t *pt = (uint64_t *)kernel_heap_pages(rt->Heap, 1U);
+    uint64_t pdpt_phys = 0ULL, pd_phys = 0ULL, pt_phys = 0ULL;
+    if (!pdpt || !pd || !pt ||
+        ((uintptr_t)pdpt & 4095U) != 0U ||
+        ((uintptr_t)pd & 4095U) != 0U ||
+        ((uintptr_t)pt & 4095U) != 0U ||
+        !x86_heap_virt_to_phys((uintptr_t)pdpt, &pdpt_phys) ||
+        !x86_heap_virt_to_phys((uintptr_t)pd, &pd_phys) ||
+        !x86_heap_virt_to_phys((uintptr_t)pt, &pt_phys)
+    ) {
+        if (pt) (void)kernel_heap_free(rt->Heap, pt);
+        if (pd) (void)kernel_heap_free(rt->Heap, pd);
+        if (pdpt) (void)kernel_heap_free(rt->Heap, pdpt);
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < 512U; ++i) {
+        pdpt[i] = 0ULL;
+        pd[i] = 0ULL;
+        pt[i] = 0ULL;
+    }
+    BOOT_U64 leaf_flags = XHCI_PTE_PRESENT | XHCI_PTE_WRITE | XHCI_PTE_NX | rt->UcCacheBits;
+    for (uint32_t i = 0; i < X86_XHCI_MMIO_PAGES; ++i)
+        pt[i] = (rt->Bar0Phys + (uint64_t)i * 4096ULL) | leaf_flags;
+    pd[0] = pt_phys | XHCI_PTE_PRESENT | XHCI_PTE_WRITE;
+    pdpt[0] = pd_phys | XHCI_PTE_PRESENT | XHCI_PTE_WRITE;
+    _ReadWriteBarrier();
+    _mm_mfence();
+
+    uint64_t saved_if = ks_irq_save();
+    if (root[X86_LAYOUT_XHCI_SLOT] != 0ULL) {
+        ks_irq_restore(saved_if);
+        (void)kernel_heap_free(rt->Heap, pt);
+        (void)kernel_heap_free(rt->Heap, pd);
+        (void)kernel_heap_free(rt->Heap, pdpt);
+        return 0;
+    }
+    root[X86_LAYOUT_XHCI_SLOT] = pdpt_phys | XHCI_PTE_PRESENT | XHCI_PTE_WRITE;
+    // Intel SDM Vol. 3A §4.10.4.1: single CR3 reload publishes the persistent BAR0 mapping once.
+    __writecr3(__readcr3());
+    rt->MmioPdpt = pdpt;
+    rt->MmioPd = pd;
+    rt->MmioPt = pt;
+    rt->MmioMapped = 1U;
+    ks_irq_restore(saved_if);
+    return 1;
+}
+
+// ====== xhci_unmap_bar0_private ======
+
+static int xhci_unmap_bar0_private(X86_XHCI_RUNTIME *rt)
+{
+    if (!rt || !rt->MmioMapped)
+        return 1;
+    volatile BOOT_U64 *root = x86_window_entries(0);
+    uint64_t saved_if = ks_irq_save();
+    uint64_t *pdpt = rt->MmioPdpt;
+    uint64_t *pd = rt->MmioPd;
+    uint64_t *pt = rt->MmioPt;
+    rt->MmioPdpt = NULL;
+    rt->MmioPd = NULL;
+    rt->MmioPt = NULL;
+    rt->MmioMapped = 0U;
+    if (root)
+        root[X86_LAYOUT_XHCI_SLOT] = 0ULL;
+    // Intel SDM Vol. 3A §4.10.4.1: invalidate TLB entries before releasing page-table frames.
+    __writecr3(__readcr3());
+    ks_irq_restore(saved_if);
+    int ok = 1;
+    if (pt && !kernel_heap_free(rt->Heap, pt))
+        ok = 0;
+    if (pd && !kernel_heap_free(rt->Heap, pd))
+        ok = 0;
+    if (pdpt && !kernel_heap_free(rt->Heap, pdpt))
+        ok = 0;
+    if (!ok)
+        (void)kernel_log(3, "KERNEL_XHCI_MMIO_FREE_FAILED");
+    return ok;
+}
+
 // ====== mmio_rw32_private ======
 
 static int mmio_rw32_private(X86_XHCI_RUNTIME *rt, uint32_t offset, int write, uint32_t *value)
 {
     if (!rt || rt->Self != (uintptr_t)rt || !value || (offset & 3U) != 0U || offset + 4U > X86_XHCI_MMIO_LIMIT)
         return 0;
+
+    if (rt->MmioMapped) {
+        volatile uint32_t *reg = (volatile uint32_t *)(uintptr_t)(X86_LAYOUT_XHCI_VIRTUAL + offset);
+        _ReadWriteBarrier();
+        if (write)
+            *reg = *value;
+        else
+            *value = *reg;
+        _ReadWriteBarrier();
+        return 1;
+    }
 
     uint64_t phys_addr = rt->Bar0Phys + offset;
     uint64_t page_phys = phys_addr & ~4095ULL;
@@ -755,6 +877,9 @@ int x86_xhci_start(
     xhci_rt.Present = 1U;
     xhci_rt.Self = (uintptr_t)&xhci_rt;
 
+    if (!xhci_map_bar0_private(&xhci_rt))
+        return kernel_log(2, "KERNEL_XHCI_MMIO_MAP_FAILED");
+
     BOOT_U32 lapic_id_reg = 0;
     uint32_t bsp_apic_id = 0U;
     if (env->Mapping && x86_lapic_read(env->Mapping, 0x020U, &lapic_id_reg)) {
@@ -1051,7 +1176,7 @@ int x86_xhci_stop(void) {
         ks_irq_restore(saved_if);
     }
 
-    return 1;
+    return xhci_unmap_bar0_private(&xhci_rt);
 }
 
 // ====== x86_xhci_ready ======
