@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from cpp_userspace import find_clang_pair, find_rust_lld
+from cpp_userspace import find_clang_pair, find_rust_lld, libc_includes
 
 
 # ====== ensure_self_host ======
@@ -83,8 +83,10 @@ def main() -> None:
     flags = [
         "--target=x86_64-unknown-none-elf", "-ffreestanding", "-fno-builtin",
         "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror",
-        f"-I{libc / 'include'}", f"-I{runtime}",
+        f"-I{runtime}",
     ]
+    c_flags = [*flags, *libc_includes(libc, cxx=False)]
+    cxx_flags = [*flags, *libc_includes(libc, cxx=True), "-std=c++17", "-fno-exceptions", "-fno-rtti"]
 
     objects: list[Path] = []
     app_obj = work / "calculator.o"
@@ -96,7 +98,7 @@ def main() -> None:
     objects.append(app_obj)
 
     asm_src = libc / "sys" / "crt0.S"
-    objects.append(compile_unit(cc, flags, asm_src, work / "crt0.o"))
+    objects.append(compile_unit(cc, c_flags, asm_src, work / "crt0.o"))
 
     c_sources = [
         *(libc / "sys" / f"{name}.c" for name in ("syscall", "pthread", "dirent", "env", "net", "posix_ext")),
@@ -105,7 +107,7 @@ def main() -> None:
         port / "hpl_font_voidos.c",
     ]
     for src in c_sources:
-        objects.append(compile_unit(cc, [*flags, "-std=c11"], src, work / f"{src.stem}.o"))
+        objects.append(compile_unit(cc, [*c_flags, "-std=c11"], src, work / f"{src.stem}.o"))
 
     cxx_sources = [
         libc / "gui" / "gui.cpp",
@@ -113,7 +115,7 @@ def main() -> None:
     ]
     for src in cxx_sources:
         objects.append(
-            compile_unit(cxx, [*flags, "-std=c++17", "-fno-exceptions", "-fno-rtti"], src, work / f"{src.stem}.o")
+            compile_unit(cxx, cxx_flags, src, work / f"{src.stem}.o")
         )
 
     subprocess.run(
