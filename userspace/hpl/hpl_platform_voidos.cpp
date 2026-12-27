@@ -22,6 +22,7 @@ namespace {
         CREATE = 1,
         COMMIT = 3,
         CLOSE = 4,
+        KEY = 5,
         MOUSE = 6,
         RESIZE = 9
     };
@@ -47,6 +48,20 @@ namespace {
     uint64_t         endpoint;
     HplPlatformEvent state;
     bool             managed_pixels;
+    bool             first_frame = true;
+    int32_t          key_ring[16];
+    uint32_t         key_head = 0;
+    uint32_t         key_tail = 0;
+
+    // ====== push_key ======
+
+    void push_key(int32_t code) {
+        uint32_t next = (key_tail + 1U) & 15U;
+        if (next != key_head) {
+            key_ring[key_tail] = code;
+            key_tail = next;
+        }
+    }
 
     // ====== send_message ======
 
@@ -188,6 +203,9 @@ namespace {
             surface->release();
             return 0;
         }
+        first_frame = true;
+        key_head = 0;
+        key_tail = 0;
         state = {};
         state.mouse_x = -1;
         state.mouse_y = -1;
@@ -218,11 +236,28 @@ namespace {
             || msg.magic != MAGIC
             || msg.window != 1
         ) {
+            if (count < 0) {
+                state.should_close = 1;
+                *out_event = state;
+                return 1;
+            }
             hpl_platform_close();
             hpl_trap();
         }
         if (msg.kind == CLOSE) {
             state.should_close = 1;
+        }
+        else if (msg.kind == KEY) {
+            uint32_t scalar = msg.height;
+            if (scalar >= 32U && scalar <= 126U) {
+                push_key(static_cast<int32_t>(scalar));
+            } else if (scalar == 0x0A || scalar == 0x0D) {
+                push_key(13);
+            } else if (scalar == 0x08 || scalar == 0x7F) {
+                push_key(8);
+            } else if (scalar == 0x1B) {
+                push_key(27);
+            }
         }
         else if (msg.kind == MOUSE) {
             bool inside = msg.x >= 0
@@ -296,7 +331,25 @@ namespace {
 
     int32_t hpl_ui_frame() {
         HplPlatformEvent event{};
-        hpl_platform_poll_event(&event);
+        if (first_frame) {
+            first_frame = false;
+            hpl_platform_poll_event(&event);
+            return state.width > 0 && !event.should_close;
+        }
+        bool got_event = false;
+        for (;;) {
+            if (hpl_platform_poll_event(&event)) {
+                got_event = true;
+                if (event.should_close || event.mouse_clicked || key_head != key_tail) {
+                    break;
+                }
+                continue;
+            }
+            if (got_event) {
+                break;
+            }
+            void_syscall(SYS_SLEEP_MS, 16, 0, 0);
+        }
         return state.width > 0 && !event.should_close;
     }
 
@@ -421,6 +474,12 @@ namespace {
             x += offset;
             width -= offset;
         }
+        int32_t line_h = hpl_ttf_line_height(font, size);
+        if (line_h > 0
+            && line_h < height
+        ) {
+            y += (height - line_h) / 2;
+        }
         voidos::Canvas canvas(*surface);
         HplTtfStyle style{weight, 0, 0, 0};
         hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, &canvas);
@@ -500,14 +559,18 @@ namespace {
     // ====== hpl_ui_poll_key ======
 
     int32_t hpl_ui_poll_key() {
-        return 0;
+        if (key_head == key_tail) {
+            return 0;
+        }
+        int32_t code = key_ring[key_head];
+        key_head = (key_head + 1U) & 15U;
+        return code;
     }
 
     // ====== hpl_ui_present ======
 
     void hpl_ui_present() {
         hpl_platform_present(surface->pixels(), state.width, state.height);
-        void_syscall(SYS_SLEEP_MS, 16, 0, 0);
     }
 
     // ====== hpl_ui_close ======

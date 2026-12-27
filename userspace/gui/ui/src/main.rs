@@ -668,7 +668,9 @@ extern "C" fn program_main(mode: u64) -> ! {
                     mouse_moved = true;
                 }
                 let buttons = ev.flags & 0x7;
-                applications.pointer(cx, cy, buttons);
+                if dragging.is_none() {
+                    applications.pointer(cx, cy, buttons);
+                }
                 let left_now = (buttons & 1) != 0;
                 let left_prev = (prev_buttons & 1) != 0;
                 if left_now != left_prev {

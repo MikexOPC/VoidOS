@@ -34,7 +34,7 @@ typedef struct X86_CONSOLE {
     uint32_t                    FlushMax;
     // G5 V1-A: idle audits of the paging inventory, at most one per second.
     uint64_t                    AuditCount, AuditTotal;
-    uint32_t                    AuditMax, AuditMaskedMax, AuditLast, AuditStarted, Tampered;
+    uint32_t                    AuditMax, AuditMaskedMax, AuditLast, AuditStarted, AuditRetries, Tampered;
     // V2c Z2-A: cells drawn since the last present, one envelope (lib/geometry, Limit 1).
     OS_DAMAGE                   Damage;
     uint32_t                    PointerX, PointerY, PointerSeen;

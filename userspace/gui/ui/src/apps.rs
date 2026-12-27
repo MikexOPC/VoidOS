@@ -764,6 +764,30 @@ impl Applications {
         true
     }
 
+    // ====== pointer ======
+
+    pub fn pointer(&mut self, x: f32, y: f32, buttons: u32) {
+        let Some(hit) = self.hit_test(x, y) else {
+            return;
+        };
+        if hit.zone != HitZone::Client {
+            return;
+        }
+        let Some(app) = self.windows.iter_mut().find(|app| app.kind == hit.kind) else {
+            return;
+        };
+        if app.minimized || app.commits == 0 || app.pending.len() >= 4096 {
+            return;
+        }
+        let lx = ((x - (app.pos_x + 1.0)) * (app.width as f32 / app.view_w.max(1.0))) as i32;
+        let ly = ((y - (app.pos_y + 33.0)) * (app.height as f32 / app.view_h.max(1.0))) as i32;
+        if lx < 0 || ly < 0 || lx >= app.width as i32 || ly >= app.height as i32 {
+            return;
+        }
+        app.pending
+            .push_back(GuiMessage::input_mouse(1, lx, ly, buttons).encode());
+    }
+
     // ====== key ======
 
     pub fn key(&mut self, code: u32, scalar: u32, flags: u32) -> bool {

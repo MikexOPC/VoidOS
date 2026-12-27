@@ -19,6 +19,7 @@ _Static_assert(X86_FB_CELL_WIDTH == KERNEL_CONSOLE_CELL_WIDTH && X86_FB_CELL_HEI
 #include "../live/group.h"
 
 #define AUDIT_PERIOD (KERNEL_PM_TIMER_HZ)
+#define AUDIT_RETRY_LIMIT 5U
 
 // ====== damage_private ======
 
@@ -413,6 +414,11 @@ int x86_console_audit(X86_PS2_SESSION *session)
     int audited = x86_fb_kernel_audit(&session->Clock, &masked);
     if (audited != X86_FB_AUDIT_FAILED && masked > self->AuditMaskedMax) self->AuditMaskedMax = masked;
     if (audited == X86_FB_AUDIT_RETRY) return 1;
+    if (audited == X86_FB_AUDIT_FAILED && self->AuditRetries < AUDIT_RETRY_LIMIT) {
+        ++self->AuditRetries;
+        return 1;
+    }
+    self->AuditRetries = 0;
     self->AuditStarted = 1;
     self->AuditLast = now;
     uint32_t spent = elapsed(self, now);

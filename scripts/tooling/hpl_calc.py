@@ -1,6 +1,7 @@
 """Build the self-hosted HPL calculator as a VoidOS Ring 3 ELF64 PIE."""
 
 import argparse
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -49,6 +50,12 @@ def main() -> None:
     work = args.build_dir.resolve() / "hpl-calc"
     work.mkdir(parents=True, exist_ok=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    font_src = root / "arch" / "x86" / "kernel" / "drivers" / "video" / "framebuffer" / "font" / "source" / "CascadiaMono-Regular.ttf"
+    font_dst = args.output.parent / "default.ttf"
+    if not font_src.is_file():
+        raise RuntimeError(f"missing font source {font_src}")
+    if not font_dst.is_file() or font_dst.stat().st_size != font_src.stat().st_size:
+        shutil.copyfile(font_src, font_dst)
 
     self_exe = ensure_self_host(root, work)
     ir_prefix = work / "calc_out"
