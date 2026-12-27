@@ -359,6 +359,15 @@ impl Applications {
                                     app.pending.push_back(reply);
                                     return true;
                                 }
+                                if message.kind == MSG_FONT_GET {
+                                    let (sid, len) = Self::ensure_font_shm(
+                                        &mut self.font_shm_id,
+                                        &mut self.font_shm_bytes,
+                                    );
+                                    app.pending
+                                        .push_back(GuiMessage::font_data(1, sid, len).encode());
+                                    return true;
+                                }
                                 if message.kind == MSG_COMMIT_RECT || message.kind == MSG_RESIZE_WINDOW {
                                     for row in 0..self.model.row_count() {
                                         if let Some(mut surface) = self.model.row_data(row) {

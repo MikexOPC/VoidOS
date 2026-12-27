@@ -6,8 +6,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use libui::proto::{
     GuiMessage, MAX_CLIPBOARD_SHM_BYTES, MAX_TITLE_BYTES, MSG_CLIPBOARD_GET, MSG_CLIPBOARD_SET,
-    MSG_COMMIT_RECT,
-    MSG_CREATE_WINDOW, MSG_RESIZE_WINDOW, PROTO_WIRE_BYTES,
+    MSG_COMMIT_RECT, MSG_CREATE_WINDOW, MSG_FONT_GET, MSG_RESIZE_WINDOW, PROTO_WIRE_BYTES,
 };
 use slint::{Image, Model, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
@@ -123,6 +122,8 @@ pub struct Applications {
     clipboard: Vec<u8>,
     clipboard_shm_id: u64,
     clipboard_shm_virt: u64,
+    font_shm_id: u64,
+    font_shm_bytes: u32,
 }
 
 impl Applications {
@@ -138,7 +139,59 @@ impl Applications {
             clipboard: Vec::new(),
             clipboard_shm_id: 0,
             clipboard_shm_virt: 0,
+            font_shm_id: 0,
+            font_shm_bytes: 0,
         }
+    }
+
+    // ====== ensure_font_shm ======
+
+    fn ensure_font_shm(font_shm_id: &mut u64, font_shm_bytes: &mut u32) -> (u64, u32) {
+        if *font_shm_id != 0 && *font_shm_bytes != 0 {
+            return (*font_shm_id, *font_shm_bytes);
+        }
+        let fd = libvoid::open(b"/bin/default.ttf", 0);
+        if fd < 0 {
+            return (0, 0);
+        }
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let max_bytes = 8usize * 1024 * 1024;
+        loop {
+            let n = libvoid::read(fd as u64, &mut chunk);
+            if n <= 0 {
+                break;
+            }
+            let got = n as usize;
+            if raw.len().saturating_add(got) > max_bytes {
+                let _ = libvoid::close(fd as u64);
+                return (0, 0);
+            }
+            raw.extend_from_slice(&chunk[..got]);
+        }
+        let _ = libvoid::close(fd as u64);
+        if raw.is_empty() {
+            return (0, 0);
+        }
+        let pages = raw.len().div_ceil(4096) as u64;
+        let sid = libvoid::shm_create(pages);
+        if sid <= 0 {
+            return (0, 0);
+        }
+        let addr = libvoid::shm_map(sid as u64);
+        if addr < 0x1000_0000 {
+            let _ = libvoid::shm_unmap(sid as u64);
+            return (0, 0);
+        }
+        let dst = unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, raw.len()) };
+        dst.copy_from_slice(&raw);
+        if libvoid::shm_publish(sid as u64) != 0 {
+            let _ = libvoid::shm_unmap(sid as u64);
+            return (0, 0);
+        }
+        *font_shm_id = sid as u64;
+        *font_shm_bytes = raw.len() as u32;
+        (*font_shm_id, *font_shm_bytes)
     }
 
     // ====== model ======

@@ -15,6 +15,8 @@ pub const MSG_CLIPBOARD_SET: u32 = 10;
 pub const MSG_CLIPBOARD_GET: u32 = 11;
 pub const MSG_CLIPBOARD_DATA: u32 = 12;
 pub const MSG_INPUT_SCROLL: u32 = 13;
+pub const MSG_FONT_GET: u32 = 14;
+pub const MSG_FONT_DATA: u32 = 15;
 
 pub const MAX_TITLE_BYTES: usize = 48;
 pub const MAX_CLIPBOARD_SHM_BYTES: usize = 4096;
@@ -129,6 +131,13 @@ impl GuiMessage {
         let mut msg = Self::new(MSG_CLIPBOARD_DATA, win_id);
         msg.a = shm_id;
         msg.e = len.min(MAX_CLIPBOARD_SHM_BYTES as u32);
+        msg
+    }
+
+    pub fn font_data(win_id: u32, shm_id: u64, len: u32) -> Self {
+        let mut msg = Self::new(MSG_FONT_DATA, win_id);
+        msg.a = shm_id;
+        msg.e = len;
         msg
     }
 

@@ -5,6 +5,7 @@ extern "C" {
     #include "hpl_platform.h"
     #include "hpl_ttf.h"
     const HplTtfFont *hpl_font_open();
+    const HplTtfFont *hpl_font_open_shm(const uint8_t *data, size_t size);
     void hpl_font_close();
     [[noreturn]] void _start();
     [[noreturn]] void hpl_trap();
@@ -24,7 +25,9 @@ namespace {
         CLOSE = 4,
         KEY = 5,
         MOUSE = 6,
-        RESIZE = 9
+        RESIZE = 9,
+        FONT_GET = 14,
+        FONT_DATA = 15
     };
 
     struct Message {
@@ -60,6 +63,7 @@ namespace {
     uint64_t         btn_seen_mask = 0;
     uint64_t         btn_hover_mask = 0;
     bool             btn_just_drawn = true;
+    uint64_t         font_shm_id = 0;
 
     // ====== dirty_reset ======
 
@@ -268,6 +272,50 @@ namespace {
         btn_seen_mask = 0;
         btn_hover_mask = 0;
         btn_just_drawn = true;
+        // Request shared read-only font SHM from compositor (falls back to disk if absent).
+        Message font_req{};
+        font_req.kind = FONT_GET;
+        font_req.window = 1;
+        if (send_message(font_req)) {
+            uint64_t wait_start = hpl_platform_now_ms();
+            for (unsigned attempt = 0; attempt < 256; ++attempt) {
+                Message reply{};
+                int64_t got = void_syscall(SYS_RECV, endpoint, reinterpret_cast<uintptr_t>(&reply), sizeof(reply));
+                if (got == WOULD_BLOCK) {
+                    if (hpl_platform_now_ms() - wait_start >= 500) {
+                        break;
+                    }
+                    void_syscall(SYS_YIELD, 0, 0, 0);
+                    continue;
+                }
+                if (got == sizeof(reply)
+                    && reply.magic == MAGIC
+                    && reply.kind == FONT_DATA
+                ) {
+                    if (reply.shm != 0
+                        && reply.width > 0
+                        && reply.width <= HPL_TTF_MAX_FILE_BYTES
+                    ) {
+                        struct ShmView {
+                            uint64_t address;
+                            uint64_t bytes;
+                        } view{};
+                        if (void_syscall(SYS_SHM_VIEW, reply.shm, reinterpret_cast<uintptr_t>(&view), 0) == 0
+                            && view.address >= 0x10000000ULL
+                            && reply.width <= view.bytes
+                            && view.address <= 0x40000000ULL - view.bytes
+                            && hpl_font_open_shm(reinterpret_cast<const uint8_t *>(view.address), reply.width) != nullptr
+                        ) {
+                            font_shm_id = reply.shm;
+                        } else {
+                            (void)void_syscall(SYS_SHM_UNMAP, reply.shm, 0, 0);
+                        }
+                    }
+                    break;
+                }
+                break;
+            }
+        }
         state = {};
         state.mouse_x = -1;
         state.mouse_y = -1;
@@ -378,6 +426,10 @@ namespace {
     void hpl_platform_close() {
         managed_pixels = false;
         hpl_font_close();
+        if (font_shm_id) {
+            (void)void_syscall(SYS_SHM_UNMAP, font_shm_id, 0, 0);
+            font_shm_id = 0;
+        }
         if (surface) {
             surface->release();
         }
