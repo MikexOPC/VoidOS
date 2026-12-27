@@ -23,6 +23,9 @@ function calc_apply(int a, int b, int op): int {
     if (op == 4) {
         return a / b;
     }
+    if (op == 5) {
+        return a % b;
+    }
     return b;
 }
 
@@ -49,6 +52,30 @@ function void calc_digit(int d, &let CalcState s) {
     }
 }
 
+// ====== calc_backspace ======
+
+function void calc_backspace(&let CalcState s) {
+    if (s.err == 1) {
+        let s.err = 0;
+        let s.cur = 0;
+        let s.fresh = 1;
+        return;
+    }
+    if (s.fresh == 1) {
+        return;
+    }
+    let s.cur = s.cur / 10;
+}
+
+// ====== calc_negate ======
+
+function void calc_negate(&let CalcState s) {
+    if (s.err == 1) {
+        return;
+    }
+    let s.cur = 0 - s.cur;
+}
+
 // ====== calc_op ======
 
 function void calc_op(int next_op, &let CalcState s) {
@@ -56,7 +83,7 @@ function void calc_op(int next_op, &let CalcState s) {
         return;
     }
     if (s.op != 0 && s.fresh == 0) {
-        if (s.op == 4 && s.cur == 0) {
+        if ((s.op == 4 || s.op == 5) && s.cur == 0) {
             let s.err = 1;
             let s.cur = 0;
             let s.op = 0;
@@ -78,7 +105,7 @@ function void calc_equals(&let CalcState s) {
     if (s.err == 1 || s.op == 0) {
         return;
     }
-    if (s.op == 4 && s.cur == 0) {
+    if ((s.op == 4 || s.op == 5) && s.cur == 0) {
         let s.err = 1;
         let s.cur = 0;
         let s.acc = 0;
@@ -107,16 +134,25 @@ function void calc_clear(&let CalcState s) {
 int main() {
     CalcState s = CalcState(0, 0, 0, 1, 0);
 
-    window("VoidOS Calcolatrice", 312, 396) {
+    window("VoidOS Calcolatrice", 344, 464) {
         Container root {
             Rectangle display {
-                height: 68px;
+                height: 92px;
+
+                Text {
+                    text: "VoidOS Calcolatrice";
+                    text_color: #64748B;
+                    text_font: "Segoe UI";
+                    text_size: 11px;
+                    text_weight: semibold;
+                    text_align: left;
+                }
 
                 Text {
                     text: "%d", s.cur;
-                    text_color: #F0F6FC;
+                    text_color: #0F172A;
                     text_font: "Segoe UI";
-                    text_size: 28px;
+                    text_size: 32px;
                     text_weight: bold;
                     text_align: right;
                 }
@@ -124,118 +160,150 @@ int main() {
 
             Container keypad {
                 Container row1 {
-                    height: 56px;
+                    height: 58px;
 
-                    Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "7"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(7, &let s); }
+                    Button btn_clear {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "C"; text_color: #B91C1C; text_font: "Segoe UI"; text_size: 18px; text_weight: bold; text_align: center; }
+                        OnClick { calc_clear(&let s); }
                     }
-                    Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "8"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(8, &let s); }
-                    }
-                    Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "9"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(9, &let s); }
+                    Button btn_fn {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "DEL"; text_color: #334155; text_font: "Segoe UI"; text_size: 14px; text_weight: bold; text_align: center; }
+                        OnClick { calc_backspace(&let s); }
                     }
                     Button btn_op {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "/"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "%"; text_color: #1D4ED8; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_op(5, &let s); }
+                    }
+                    Button btn_op {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "/"; text_color: #1D4ED8; text_font: "Segoe UI"; text_size: 20px; text_weight: semibold; text_align: center; }
                         OnClick { calc_op(4, &let s); }
                     }
                 }
 
                 Container row2 {
-                    height: 56px;
+                    height: 58px;
 
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "4"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(4, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "7"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(7, &let s); }
                     }
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "5"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(5, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "8"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(8, &let s); }
                     }
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "6"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(6, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "9"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(9, &let s); }
                     }
                     Button btn_op {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "*"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "x"; text_color: #1D4ED8; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
                         OnClick { calc_op(3, &let s); }
                     }
                 }
 
                 Container row3 {
-                    height: 56px;
+                    height: 58px;
 
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "1"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(1, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "4"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(4, &let s); }
                     }
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "2"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(2, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "5"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(5, &let s); }
                     }
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "3"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(3, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "6"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(6, &let s); }
                     }
                     Button btn_op {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "-"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "-"; text_color: #1D4ED8; text_font: "Segoe UI"; text_size: 22px; text_weight: semibold; text_align: center; }
                         OnClick { calc_op(2, &let s); }
                     }
                 }
 
                 Container row4 {
-                    height: 56px;
+                    height: 58px;
 
-                    Button btn_clear {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "C"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_clear(&let s); }
+                    Button btn_num {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "1"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(1, &let s); }
                     }
                     Button btn_num {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "0"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_digit(0, &let s); }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "2"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(2, &let s); }
                     }
-                    Button btn_eq {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "="; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
-                        OnClick { calc_equals(&let s); }
+                    Button btn_num {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "3"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(3, &let s); }
                     }
                     Button btn_op {
-                        width: 64px;
-                        height: 56px;
-                        Text { text: "+"; text_color: #F0F6FC; text_font: "Segoe UI"; text_size: 18px; text_weight: semibold; text_align: center; }
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "+"; text_color: #1D4ED8; text_font: "Segoe UI"; text_size: 21px; text_weight: semibold; text_align: center; }
                         OnClick { calc_op(1, &let s); }
+                    }
+                }
+
+                Container row5 {
+                    height: 58px;
+
+                    Button btn_fn {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "+/-"; text_color: #334155; text_font: "Segoe UI"; text_size: 16px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_negate(&let s); }
+                    }
+                    Button btn_num {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "0"; text_color: #0F172A; text_font: "Segoe UI"; text_size: 19px; text_weight: semibold; text_align: center; }
+                        OnClick { calc_digit(0, &let s); }
+                    }
+                    Button btn_fn {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "00"; text_color: #334155; text_font: "Segoe UI"; text_size: 16px; text_weight: semibold; text_align: center; }
+                        OnClick {
+                            calc_digit(0, &let s);
+                            calc_digit(0, &let s);
+                        }
+                    }
+                    Button btn_eq {
+                        width: 72px;
+                        height: 58px;
+                        Text { text: "="; text_color: #FFFFFF; text_font: "Segoe UI"; text_size: 22px; text_weight: bold; text_align: center; }
+                        OnClick { calc_equals(&let s); }
                     }
                 }
             }

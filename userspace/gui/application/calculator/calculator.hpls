@@ -1,21 +1,22 @@
-// Stile HPLS per VoidOS Calcolatrice (userspace/gui/application/calculator/calculator.hpl)
+// Stile HPLS tema chiaro professionale per VoidOS Calcolatrice
 
 window {
-    background: #161B22;
+    background: #F3F5F8;
 }
 
 #root {
     direction: column;
     padding: 16px;
-    gap: 12px;
+    gap: 10px;
 }
 
 #display {
-    background: #0D1117;
+    background: #FFFFFF;
     border: 1px;
-    border_color: #30363D;
-    border_radius: 10px;
-    padding: 12px;
+    border_color: #DCE2EA;
+    border_radius: 12px;
+    shadow: 10px;
+    padding: 14px;
 }
 
 #keypad {
@@ -48,50 +49,73 @@ window {
     gap: 8px;
 }
 
+#row5 {
+    direction: row;
+    padding: 0px;
+    gap: 8px;
+}
+
 #btn_num {
-    background: #21262D;
+    background: #FFFFFF;
     border: 1px;
-    border_color: #333B48;
-    border_radius: 8px;
+    border_color: #D6DCE5;
+    border_radius: 10px;
+    shadow: 4px;
 }
 
 #btn_num:hover {
-    background: #30363D;
-    border_color: #485366;
+    background: #EBF0F5;
+    border_color: #BAC4D2;
+}
+
+#btn_fn {
+    background: #E8ECF2;
+    border: 1px;
+    border_color: #CBD5E1;
+    border_radius: 10px;
+    shadow: 4px;
+}
+
+#btn_fn:hover {
+    background: #DCE2EB;
+    border_color: #94A3B8;
 }
 
 #btn_op {
-    background: #1F6FEB;
+    background: #E8F0FE;
     border: 1px;
-    border_color: #388BFD;
-    border_radius: 8px;
+    border_color: #C2D7FC;
+    border_radius: 10px;
+    shadow: 4px;
 }
 
 #btn_op:hover {
-    background: #388BFD;
-    border_color: #79C0FF;
+    background: #D2E3FC;
+    border_color: #8AB4F8;
 }
 
 #btn_eq {
-    background: #238636;
+    background: #2563EB;
     border: 1px;
-    border_color: #2EA043;
-    border_radius: 8px;
+    border_color: #1D4ED8;
+    border_radius: 10px;
+    shadow: 6px;
 }
 
 #btn_eq:hover {
-    background: #2EA043;
-    border_color: #56D364;
+    background: #1D4ED8;
+    border_color: #1E40AF;
 }
 
 #btn_clear {
-    background: #DA3633;
+    background: #FEE2E2;
     border: 1px;
-    border_color: #F85149;
-    border_radius: 8px;
+    border_color: #FECACA;
+    border_radius: 10px;
+    shadow: 4px;
 }
 
 #btn_clear:hover {
-    background: #F85149;
-    border_color: #FF7B72;
+    background: #FCA5A5;
+    border_color: #F87171;
 }
