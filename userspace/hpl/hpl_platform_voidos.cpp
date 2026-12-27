@@ -426,6 +426,83 @@ namespace {
         hpl_ttf_draw_text_styled(font, x, y, width, text, size, color, style, blend_pixel, &canvas);
     }
 
+    // ====== hpl_ui_shadow ======
+
+    void hpl_ui_shadow(int32_t x, int32_t y, int32_t width, int32_t height, int32_t radius, int32_t blur) {
+        if (!surface
+            || width <= 0
+            || height <= 0
+            || blur <= 0
+            || width > 8192
+            || height > 8192
+        ) {
+            return;
+        }
+        int32_t spread = blur > 12 ? 12 : blur;
+        int32_t dy = spread / 3;
+        int32_t half = (width < height ? width : height) / 2;
+        radius = bounded(radius, half + 1);
+        voidos::Canvas canvas(*surface);
+        canvas.fill_rounded_rect({x, y + dy, width, height}, radius, voidos::Color(0x28000000U));
+    }
+
+    // ====== hpl_ui_text_int ======
+
+    void hpl_ui_text_int(
+        int32_t x, int32_t y, int32_t width, int32_t height,
+        const char *fmt, int32_t value, uint32_t color, int32_t align,
+        const char *font_name, int32_t size, int32_t weight
+    ) {
+        if (!fmt) {
+            return;
+        }
+        char num[16];
+        int n = 0;
+        uint32_t mag = 0U;
+        bool neg = value < 0;
+        mag = neg ? (0U - static_cast<uint32_t>(value)) : static_cast<uint32_t>(value);
+        if (mag == 0U) {
+            num[n++] = '0';
+        } else {
+            char rev[12];
+            int r = 0;
+            while (mag > 0U && r < 12) {
+                rev[r++] = static_cast<char>('0' + (mag % 10U));
+                mag /= 10U;
+            }
+            if (neg) {
+                num[n++] = '-';
+            }
+            while (r > 0 && n < 15) {
+                num[n++] = rev[--r];
+            }
+        }
+        num[n] = '\0';
+
+        char out[128];
+        int oi = 0;
+        bool replaced = false;
+        for (int i = 0; fmt[i] != '\0' && oi + 1 < 128; ++i) {
+            if (!replaced && fmt[i] == '%' && fmt[i + 1] == 'd') {
+                for (int k = 0; k < n && oi + 1 < 128; ++k) {
+                    out[oi++] = num[k];
+                }
+                replaced = true;
+                ++i;
+                continue;
+            }
+            out[oi++] = fmt[i];
+        }
+        out[oi] = '\0';
+        hpl_ui_text(x, y, width, height, out, color, align, font_name, size, weight);
+    }
+
+    // ====== hpl_ui_poll_key ======
+
+    int32_t hpl_ui_poll_key() {
+        return 0;
+    }
+
     // ====== hpl_ui_present ======
 
     void hpl_ui_present() {
