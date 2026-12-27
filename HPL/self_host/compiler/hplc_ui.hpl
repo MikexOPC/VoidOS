@@ -412,7 +412,7 @@ public function hpls_read_word(string src, int pos): string {
     int start = pos;
     while (pos < n) {
         int b = i32(str_byte_at(src, pos));
-        bool ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 35 || b == 45;
+        bool ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 35 || b == 45 || b == 64;
         if (ok) {
             pos++;
         } else {
@@ -511,11 +511,42 @@ public function void hpls_apply_prop(int ridx, int state_kind, string key, strin
     let rules[ridx] = r;
 }
 
+public struct UiThemeToken {
+    string name;
+    string value;
+}
+
+// ====== hpls_resolve_token ====== //
+public function hpls_resolve_token(string val, &list<UiThemeToken> tokens): string {
+    string cur = val;
+    int depth = 0;
+    while (depth < 8 && str_len(cur) > 0 && i32(str_byte_at(cur, 0)) == 64) {
+        bool found = false;
+        int i = 0;
+        int n = list_len(&tokens);
+        while (i < n) {
+            UiThemeToken t = tokens[i];
+            if (t.name == cur) {
+                let cur = t.value;
+                let found = true;
+                break;
+            }
+            i++;
+        }
+        if (!found) {
+            break;
+        }
+        depth++;
+    }
+    return cur;
+}
+
 // ====== parse_hpls_styles ====== //
 public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules, &let list<UiAnimDef> anims) {
     int n = str_len(src);
     int pos = 0;
     int next_slot = 0;
+    list<UiThemeToken> tokens = list_new();
     while (pos < n) {
         let pos = hpls_skip_ws(src, pos);
         if (pos >= n) { break; }
@@ -523,6 +554,20 @@ public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules,
         let pos = hpls_skip_ws(src, pos + str_len(sel));
         if (str_len(sel) == 0) {
             pos++;
+            continue;
+        }
+        if (i32(str_byte_at(sel, 0)) == 64) {
+            if (pos < n && i32(str_byte_at(src, pos)) == 58) {
+                let pos = hpls_skip_ws(src, pos + 1);
+            }
+            string tval = hpls_read_word(src, pos);
+            let pos = hpls_skip_ws(src, pos + str_len(tval));
+            if (pos < n && i32(str_byte_at(src, pos)) == 59) {
+                pos++;
+            }
+            if (list_len(&tokens) < 128 && str_len(tval) > 0) {
+                list_push(&let tokens, UiThemeToken(sel, tval));
+            }
             continue;
         }
         int state_kind = 0;
@@ -604,8 +649,9 @@ public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules,
             if (pos < n && i32(str_byte_at(src, pos)) == 58) {
                 let pos = hpls_skip_ws(src, pos + 1);
             }
-            string val = hpls_read_word(src, pos);
-            let pos = hpls_skip_ws(src, pos + str_len(val));
+            string raw_val = hpls_read_word(src, pos);
+            string val = hpls_resolve_token(raw_val, &tokens);
+            let pos = hpls_skip_ws(src, pos + str_len(raw_val));
             if (pos < n && i32(str_byte_at(src, pos)) == 59) {
                 pos++;
             }
