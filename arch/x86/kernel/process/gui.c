@@ -30,6 +30,7 @@ KERNEL_GUI x86_gui_state;
 KERNEL_DISPLAY x86_gui_display;
 static KERNEL_HOLDING x86_gui_holding;
 static uint64_t x86_gui_held_pages;
+static volatile long x86_gui_holdings_lock;
 static X86_GUI_SHM_LEASE *x86_gui_shm_leases;
 static uint32_t x86_gui_shm_lease_cap;
 static X86_GUI_PT_LEASE *x86_gui_pt_leases;
@@ -415,15 +416,22 @@ int x86_gui_wait_ready(uint64_t pid)
 
 int x86_gui_update_holdings_private(int64_t delta_pages)
 {
-    if (delta_pages < 0 && (uint64_t)(-delta_pages) > x86_gui_held_pages)
-        return 0;
-    uint64_t next = delta_pages >= 0
-        ? (x86_gui_held_pages + (uint64_t)delta_pages)
-        : (x86_gui_held_pages - (uint64_t)(-delta_pages));
-    if (!kernel_holdings_update(&x86_gui_holding, next))
-        return 0;
-    x86_gui_held_pages = next;
-    return 1;
+    uint64_t h_if = ks_irq_save();
+    while (_InterlockedCompareExchange(&x86_gui_holdings_lock, 1L, 0L) != 0L)
+        _mm_pause();
+    int ok = 0;
+    if (!(delta_pages < 0 && (uint64_t)(-delta_pages) > x86_gui_held_pages)) {
+        uint64_t next = delta_pages >= 0
+            ? (x86_gui_held_pages + (uint64_t)delta_pages)
+            : (x86_gui_held_pages - (uint64_t)(-delta_pages));
+        if (kernel_holdings_update(&x86_gui_holding, next)) {
+            x86_gui_held_pages = next;
+            ok = 1;
+        }
+    }
+    _InterlockedExchange(&x86_gui_holdings_lock, 0L);
+    ks_irq_restore(h_if);
+    return ok;
 }
 
 // ====== x86_gui_store_shm_lease_private ======

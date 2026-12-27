@@ -33,9 +33,9 @@ static void copy_bytes(void *target_pointer, const void *source_pointer, size_t 
     os_mem_copy(target_pointer, source_pointer, bytes);
 }
 
-// ====== enter_private ======
+// ====== enter_status_private ======
 
-static int enter_private(KERNEL_PROCESS_TABLE *table, PROCESS_ACCESS *access)
+static int enter_status_private(KERNEL_PROCESS_TABLE *table, PROCESS_ACCESS *access)
 {
     if (!table || !access || table->Self != (uintptr_t)table || !table->Ready || !table->Heap)
         return 0;
@@ -48,7 +48,7 @@ static int enter_private(KERNEL_PROCESS_TABLE *table, PROCESS_ACCESS *access)
     zero_bytes(access, sizeof(*access));
     if (!kernel_lock_acquire(&table->Gate, context, &access->Guard)) {
         ks_irq_restore(saved_if);
-        return 0;
+        return -1;
     }
     if (table->Self != (uintptr_t)table || !table->Ready) {
         (void)kernel_lock_release(context, &access->Guard);
@@ -58,6 +58,13 @@ static int enter_private(KERNEL_PROCESS_TABLE *table, PROCESS_ACCESS *access)
     access->Context = context;
     access->SavedIf = saved_if;
     return 1;
+}
+
+// ====== enter_private ======
+
+static int enter_private(KERNEL_PROCESS_TABLE *table, PROCESS_ACCESS *access)
+{
+    return enter_status_private(table, access) == 1;
 }
 
 // ====== leave_private ======
@@ -945,7 +952,10 @@ uint64_t kernel_ipc_consume(KERNEL_PROCESS_TABLE *table, uint64_t caller_pid, ui
 uint64_t kernel_ipc_receive_ready(KERNEL_PROCESS_TABLE *table, uint64_t caller_pid, uint64_t handle)
 {
     PROCESS_ACCESS access;
-    if (!enter_private(table, &access))
+    int entered = enter_status_private(table, &access);
+    if (entered < 0)
+        return KERNEL_IPC_WOULD_BLOCK;
+    if (entered == 0)
         return KERNEL_IPC_INVALID;
     KERNEL_IPC_SLOT *slot = NULL;
     uint32_t side = 0;
@@ -994,7 +1004,12 @@ uint64_t kernel_ipc_wait_register(KERNEL_PROCESS_TABLE *table, uint64_t caller_p
     uint64_t handle, uint32_t task_index)
 {
     PROCESS_ACCESS access;
-    if (task_index == KERNEL_TASK_NONE || !enter_private(table, &access))
+    if (task_index == KERNEL_TASK_NONE)
+        return KERNEL_IPC_INVALID;
+    int entered = enter_status_private(table, &access);
+    if (entered < 0)
+        return KERNEL_IPC_WOULD_BLOCK;
+    if (entered == 0)
         return KERNEL_IPC_INVALID;
     KERNEL_IPC_SLOT *slot = NULL;
     uint32_t side = 0;
