@@ -433,6 +433,26 @@ int lifecycle_seal(void) {
         &shutdown_count
     );
 
+    uint32_t wave_count = 0U;
+    uint32_t critical_depth = 0U;
+    if (rc == 0 &&
+        startup_count == shutdown_count &&
+        startup_count <= n
+    ) {
+        rc = lifecycle_plan_metrics(
+            specs,
+            n,
+            g_lifecycle_stage.Edges,
+            m,
+            startup_out,
+            startup_count,
+            rust_scratch,
+            plan_scratch,
+            &wave_count,
+            &critical_depth
+        );
+    }
+
     if (dynamic) {
         g_lifecycle_free_pages(g_lifecycle_alloc_ctx, scratch_mem, scratch_pages);
     }
@@ -464,6 +484,8 @@ int lifecycle_seal(void) {
     hdr->StartupOffset = startup_off;
     hdr->ShutdownOffset = shutdown_off;
     hdr->TailOffset = tail_off;
+    hdr->WaveCount = wave_count;
+    hdr->CriticalDepth = critical_depth;
     hdr->Reserved = 0U;
 
     lifecycle_copy_bytes(policy_mem + nodes_off, g_lifecycle_stage.Nodes,
@@ -623,6 +645,8 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
         out->RecoveriesRun = 0U;
         out->TotalStartMs = 0U;
         out->TotalStopMs = 0U;
+        out->WaveCount = 0U;
+        out->CriticalDepth = 0U;
         out->Sealed = 0U;
         out->ShutdownDone = 0U;
         return LIFECYCLE_OK;
@@ -662,6 +686,8 @@ int lifecycle_stats(LIFECYCLE_STATS *out) {
     }
     out->TotalStartMs = g_lifecycle_rt.TotalStartMs;
     out->TotalStopMs = g_lifecycle_rt.TotalStopMs;
+    out->WaveCount = h->WaveCount;
+    out->CriticalDepth = h->CriticalDepth;
     out->Sealed = (h->Sealed &&
         g_lifecycle_rt.Phase != LC_SEALING &&
         g_lifecycle_rt.Phase != LC_SEAL_FAILED) ? 1U : 0U;

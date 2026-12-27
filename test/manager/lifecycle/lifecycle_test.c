@@ -111,7 +111,8 @@ static void test_startup_and_reverse_shutdown(void)
 
     LIFECYCLE_STATS st = {0};
     check_private(lifecycle_stats(&st) == LIFECYCLE_OK, "stats ok");
-    check_private(st.StoppedNodes == 5U && st.ShutdownDone == 1U && st.TotalStartMs > 0U, "stats values");
+    check_private(st.StoppedNodes == 5U && st.ShutdownDone == 1U && st.TotalStartMs > 0U &&
+                  st.WaveCount == 4U && st.CriticalDepth == 4U, "stats values");
 }
 
 // ====== test_tampered_handoff_rejected ======

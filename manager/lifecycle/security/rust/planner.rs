@@ -637,6 +637,169 @@ pub extern "C" fn lifecycle_plan_build_dag(
     LIFECYCLE_PLAN_OK
 }
 
+// ====== lifecycle_plan_metrics ======
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lifecycle_plan_metrics(
+    specs_ptr: *const LifecycleNodeSpec,
+    count: u32,
+    edges_ptr: *const LifecycleDepEdge,
+    edge_count: u32,
+    startup_ptr: *const u32,
+    startup_count: u32,
+    scratch_ptr: *mut u8,
+    scratch_bytes: u32,
+    wave_count_out: *mut u32,
+    critical_depth_out: *mut u32,
+) -> i32 {
+    if specs_ptr.is_null() ||
+        startup_ptr.is_null() ||
+        scratch_ptr.is_null() ||
+        wave_count_out.is_null() ||
+        critical_depth_out.is_null() ||
+        (edge_count > 0 && edges_ptr.is_null())
+    {
+        return LIFECYCLE_PLAN_ERR_INVALID;
+    }
+    let n = count as usize;
+    let m = edge_count as usize;
+    let sc = startup_count as usize;
+    if n == 0 ||
+        n > LIFECYCLE_NODE_LIMIT ||
+        m > LIFECYCLE_EDGE_LIMIT ||
+        sc > n
+    {
+        return LIFECYCLE_PLAN_ERR_INVALID;
+    }
+    if sc == 0 {
+        unsafe {
+            *wave_count_out = 0;
+            *critical_depth_out = 0;
+        }
+        return LIFECYCLE_PLAN_OK;
+    }
+    let needed = n * 8;
+    if (scratch_bytes as usize) < needed || (scratch_ptr as usize) % 4 != 0 {
+        return LIFECYCLE_PLAN_ERR_INVALID;
+    }
+
+    let specs = unsafe { core::slice::from_raw_parts(specs_ptr, n) };
+    let edges = if m > 0 {
+        unsafe { core::slice::from_raw_parts(edges_ptr, m) }
+    } else {
+        &[]
+    };
+    let startup = unsafe { core::slice::from_raw_parts(startup_ptr, sc) };
+    let words = unsafe { core::slice::from_raw_parts_mut(scratch_ptr as *mut u32, n * 2) };
+    let (level, crit) = words.split_at_mut(n);
+
+    let mut i = 0usize;
+    while i < n {
+        if let Some(v) = level.get_mut(i) {
+            *v = 0;
+        }
+        if let Some(v) = crit.get_mut(i) {
+            *v = 0;
+        }
+        i += 1;
+    }
+
+    // Forward pass: earliest parallel wave depth per planned node.
+    let mut max_wave = 0u32;
+    let mut s = 0usize;
+    while s < sc {
+        let idx = startup.get(s).copied().unwrap_or(n as u32) as usize;
+        if idx >= n {
+            return LIFECYCLE_PLAN_ERR_INVALID;
+        }
+        let mut best_dep = 0u32;
+        if let Some(spec) = specs.get(idx) {
+            if spec.parent_id != LIFECYCLE_PARENT_NONE {
+                if let Some(pidx) = find_node_index_private(specs, spec.parent_id) {
+                    let pl = level.get(pidx).copied().unwrap_or(0);
+                    if pl > best_dep {
+                        best_dep = pl;
+                    }
+                }
+            }
+            let mut e = 0usize;
+            while e < edges.len() {
+                if let Some(edge) = edges.get(e) {
+                    if edge.from_id == spec.id {
+                        if let Some(tidx) = find_node_index_private(specs, edge.to_id) {
+                            let tl = level.get(tidx).copied().unwrap_or(0);
+                            if tl > best_dep {
+                                best_dep = tl;
+                            }
+                        }
+                    }
+                }
+                e += 1;
+            }
+        }
+        let my_level = best_dep.saturating_add(1);
+        if let Some(slot) = level.get_mut(idx) {
+            *slot = my_level;
+        }
+        if my_level > max_wave {
+            max_wave = my_level;
+        }
+        s += 1;
+    }
+
+    // Backward pass: longest downstream critical chain per planned node.
+    let mut max_crit = 0u32;
+    let mut rev = sc;
+    while rev > 0 {
+        rev -= 1;
+        let idx = startup.get(rev).copied().unwrap_or(n as u32) as usize;
+        let my_crit = crit.get(idx).copied().unwrap_or(0).max(1);
+        if let Some(slot) = crit.get_mut(idx) {
+            *slot = my_crit;
+        }
+        if my_crit > max_crit {
+            max_crit = my_crit;
+        }
+        if let Some(spec) = specs.get(idx) {
+            let prop = my_crit.saturating_add(1);
+            if spec.parent_id != LIFECYCLE_PARENT_NONE {
+                if let Some(pidx) = find_node_index_private(specs, spec.parent_id) {
+                    if level.get(pidx).copied().unwrap_or(0) > 0 {
+                        if let Some(pc) = crit.get_mut(pidx) {
+                            if prop > *pc {
+                                *pc = prop;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut e = 0usize;
+            while e < edges.len() {
+                if let Some(edge) = edges.get(e) {
+                    if edge.from_id == spec.id {
+                        if let Some(tidx) = find_node_index_private(specs, edge.to_id) {
+                            if level.get(tidx).copied().unwrap_or(0) > 0 {
+                                if let Some(tc) = crit.get_mut(tidx) {
+                                    if prop > *tc {
+                                        *tc = prop;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                e += 1;
+            }
+        }
+    }
+
+    unsafe {
+        *wave_count_out = max_wave;
+        *critical_depth_out = max_crit;
+    }
+    LIFECYCLE_PLAN_OK
+}
+
 // ====== lifecycle_plan_build ======
 
 #[unsafe(no_mangle)]
@@ -849,5 +1012,53 @@ mod tests {
         h = make_handoff(LIFECYCLE_PROFILE_ORDINARY, 4, 90);
         h.reserved = 1;
         assert_eq!(lifecycle_handoff_validate(&h), 0);
+    }
+
+    #[test]
+    fn dag_wave_and_critical_depth_metrics() {
+        let specs = [
+            LifecycleNodeSpec { id: 1, parent_id: LIFECYCLE_PARENT_NONE, weight: 1, subweight: 0, flags: LIFECYCLE_FLAG_ESSENTIAL },
+            LifecycleNodeSpec { id: 2, parent_id: 1, weight: 2, subweight: 0, flags: LIFECYCLE_FLAG_PARALLEL },
+            LifecycleNodeSpec { id: 3, parent_id: 1, weight: 2, subweight: 1, flags: LIFECYCLE_FLAG_PARALLEL },
+            LifecycleNodeSpec { id: 4, parent_id: LIFECYCLE_PARENT_NONE, weight: 3, subweight: 0, flags: LIFECYCLE_FLAG_ESSENTIAL },
+        ];
+        let edges = [
+            LifecycleDepEdge { from_id: 4, to_id: 2, kind: LIFECYCLE_DEP_REQUIRED },
+            LifecycleDepEdge { from_id: 4, to_id: 3, kind: LIFECYCLE_DEP_REQUIRED },
+        ];
+        let need = lifecycle_plan_scratch_bytes(4, 2) as usize;
+        let mut scratch = vec![0u32; (need + 3) / 4];
+        let mut startup = [0u32; 4];
+        let mut shutdown = [0u32; 4];
+        let mut sc = 0u32;
+        let mut dc = 0u32;
+        assert_eq!(
+            lifecycle_plan_build_dag(
+                specs.as_ptr(), 4, edges.as_ptr(), 2, LIFECYCLE_PROFILE_ORDINARY, 4,
+                scratch.as_mut_ptr() as *mut u8, (scratch.len() * 4) as u32,
+                startup.as_mut_ptr(), &mut sc, shutdown.as_mut_ptr(), &mut dc,
+            ),
+            LIFECYCLE_PLAN_OK
+        );
+        let mut waves = 0u32;
+        let mut crit = 0u32;
+        assert_eq!(
+            lifecycle_plan_metrics(
+                specs.as_ptr(), 4, edges.as_ptr(), 2, startup.as_ptr(), sc,
+                scratch.as_mut_ptr() as *mut u8, (scratch.len() * 4) as u32,
+                &mut waves, &mut crit,
+            ),
+            LIFECYCLE_PLAN_OK
+        );
+        assert_eq!(waves, 3);
+        assert_eq!(crit, 3);
+        assert_eq!(
+            lifecycle_plan_metrics(
+                core::ptr::null(), 4, edges.as_ptr(), 2, startup.as_ptr(), sc,
+                scratch.as_mut_ptr() as *mut u8, (scratch.len() * 4) as u32,
+                &mut waves, &mut crit,
+            ),
+            LIFECYCLE_PLAN_ERR_INVALID
+        );
     }
 }

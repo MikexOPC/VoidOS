@@ -38,6 +38,16 @@ extern int32_t lifecycle_plan_build_dag(const LIFECYCLE_RUST_SPEC *specs,
                                         uint32_t *startup_count_out,
                                         uint32_t *shutdown_out,
                                         uint32_t *shutdown_count_out);
+extern int32_t lifecycle_plan_metrics(const LIFECYCLE_RUST_SPEC *specs,
+                                      uint32_t count,
+                                      const LIFECYCLE_RUST_EDGE *edges,
+                                      uint32_t edge_count,
+                                      const uint32_t *startup,
+                                      uint32_t startup_count,
+                                      uint8_t *scratch,
+                                      uint32_t scratch_bytes,
+                                      uint32_t *wave_count_out,
+                                      uint32_t *critical_depth_out);
 
 // ====== lifecycle internal store ======
 
@@ -78,6 +88,8 @@ typedef struct {
     uint32_t                StartupOffset;
     uint32_t                ShutdownOffset;
     uint32_t                TailOffset;
+    uint32_t                WaveCount;
+    uint32_t                CriticalDepth;
     uint32_t                Reserved;
 } LIFECYCLE_POLICY_HEADER;
 

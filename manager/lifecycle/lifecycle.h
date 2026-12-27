@@ -128,6 +128,8 @@ typedef struct {
     uint32_t  RecoveriesRun;
     uint32_t  TotalStartMs;
     uint32_t  TotalStopMs;
+    uint32_t  WaveCount;
+    uint32_t  CriticalDepth;
     uint32_t  Sealed;
     uint32_t  ShutdownDone;
 } LIFECYCLE_STATS;
