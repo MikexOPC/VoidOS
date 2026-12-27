@@ -1,8 +1,60 @@
 #use "lexer_lib.hpl";
 #use "hplc_types.hpl";
+#use "hplc_ui.hpl";
 
 // ====== emit_builtin_call ====== //
 public function emit_builtin_call(string name, string source, &list<Token> tokens, &let EmitState st, &let list<string> lines, &let list<string> globals, &list<EnumEntry> enums, &list<StructField> sfields, &list<FuncSig> funcs, &list<VarInfo> locals, int depth): ExprRes {
+    if (name == "hpls_color" || name == "hpls_int") {
+        string sel_raw = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, ",");
+        string prop_raw = cur_text(source, &tokens, &st);
+        let st.pos = st.pos + 1;
+        expect(source, &tokens, &let st, ")");
+        string sel = sel_raw;
+        if (str_len(sel_raw) >= 2 && i32(str_byte_at(sel_raw, 0)) == 34) {
+            let sel = str_slice(sel_raw, 1, str_len(sel_raw) - 1);
+        }
+        string prop = prop_raw;
+        if (str_len(prop_raw) >= 2 && i32(str_byte_at(prop_raw, 0)) == 34) {
+            let prop = str_slice(prop_raw, 1, str_len(prop_raw) - 1);
+        }
+        bool is_hover = false;
+        int slen = str_len(sel);
+        if (slen > 6 && str_slice(sel, slen - 6, slen) == ":hover") {
+            let is_hover = true;
+            let sel = str_slice(sel, 0, slen - 6);
+        }
+        list<UiStyleRule> rules = list_new();
+        list<UiAnimDef> anims = list_new();
+        parse_hpls_styles(st.hpls_source, &let rules, &let anims);
+        int ridx = find_style_rule(sel, &rules);
+        if (ridx < 0) {
+            report_err(source, &tokens, &let st, str_concat("E1404 selettore HPLS non trovato: ", sel));
+            return ExprRes("0", "int");
+        }
+        UiStyleRule r = rules[ridx];
+        if (name == "hpls_color") {
+            if (is_hover) {
+                if (prop == "background" && r.has_hover_bg == 1) { return ExprRes(int_to_str(r.hover_bg), "int"); }
+                if (prop == "border_color" && r.has_hover_bc == 1) { return ExprRes(int_to_str(r.hover_border_color), "int"); }
+            } else {
+                if (prop == "background" && r.has_bg == 1) { return ExprRes(int_to_str(r.bg), "int"); }
+                if (prop == "border_color" && r.has_bc == 1) { return ExprRes(int_to_str(r.border_color), "int"); }
+            }
+            report_err(source, &tokens, &let st, str_concat("E1404 proprieta colore HPLS non trovata: ", prop));
+            return ExprRes("0", "int");
+        }
+        if (prop == "border") { return ExprRes(int_to_str(r.border), "int"); }
+        if (prop == "border_radius") { return ExprRes(int_to_str(r.border_radius), "int"); }
+        if (prop == "shadow") { return ExprRes(int_to_str(r.shadow), "int"); }
+        if (prop == "width") { return ExprRes(int_to_str(r.width), "int"); }
+        if (prop == "height") { return ExprRes(int_to_str(r.height), "int"); }
+        if (prop == "padding") { return ExprRes(int_to_str(r.padding), "int"); }
+        if (prop == "gap") { return ExprRes(int_to_str(r.gap), "int"); }
+        report_err(source, &tokens, &let st, str_concat("E1404 proprieta numerica HPLS non trovata: ", prop));
+        return ExprRes("0", "int");
+    }
     if (name == "list_new") {
         expect(source, &tokens, &let st, ")");
         string tmp = next_reg(&let st);
@@ -328,6 +380,7 @@ public function is_builtin_fn(string name): bool {
     if (name == "int" || name == "i32" || name == "i64" || name == "float" || name == "double" || name == "u8" || name == "i8" || name == "i16" || name == "u16" || name == "u32" || name == "u64") { return true; }
     if (name == "getline" || name == "parse_int" || name == "parse_i8" || name == "parse_u8" || name == "parse_i16" || name == "parse_u16" || name == "parse_i32" || name == "parse_u32" || name == "parse_i64" || name == "parse_u64") { return true; }
     if (name == "buffer_new" || name == "buffer_len" || name == "buffer_get" || name == "buffer_set" || name == "buffer_copy") { return true; }
+    if (name == "hpls_color" || name == "hpls_int") { return true; }
     return false;
 }
 
