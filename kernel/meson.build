@@ -185,6 +185,28 @@ if get_option('profile') == 'ordinary'
         ],
         build_by_default: true,
     )
+
+    hpl_calc = custom_target(
+        'user-calc.elf',
+        output: 'user-calc.elf',
+        input: files(
+            repo / 'scripts/tooling/hpl_calc.py',
+            repo / 'userspace/gui/application/calculator/calculator.hpl',
+            repo / 'userspace/gui/application/calculator/calculator.hpls',
+            repo / 'userspace/hpl/hpl_runtime_voidos.c',
+            repo / 'userspace/hpl/hpl_platform_voidos.cpp',
+            repo / 'userspace/hpl/hpl_font_voidos.c',
+        ),
+        command: [
+            python,
+            repo / 'scripts/tooling/hpl_calc.py',
+            repo,
+            out,
+            repo / 'userspace/gui/application/calculator/calculator.hpl',
+            out / 'user-calc.elf',
+        ],
+        build_by_default: true,
+    )
 endif
 
 test('plan_parity', find_program(tool), args: ['parity', context], depends: elf, timeout: 60)
