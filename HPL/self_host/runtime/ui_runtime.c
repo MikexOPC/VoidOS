@@ -14,6 +14,7 @@ extern void hpl_trap(void);
 
 #define HPL_MAX_ANIM_SLOTS 64
 #define HPL_MAX_BUTTON_HOVER 64
+#define HPL_KEY_QUEUE_SIZE 16
 #define HPL_FONT_CACHE_SLOTS 8
 #define HPL_MAX_UI_DIM 4096
 #define HPL_MAX_HEADLESS_FRAMES 10000
@@ -42,6 +43,9 @@ typedef struct {
     int mouse_clicked;
     int hovered_button;
     int any_hovered;
+    int key_queue[HPL_KEY_QUEUE_SIZE];
+    int key_head;
+    int key_tail;
     uint64_t frame_ms;
     float hover_t[HPL_MAX_BUTTON_HOVER];
     HplFontEntry font_cache[HPL_FONT_CACHE_SLOTS];
@@ -69,6 +73,27 @@ typedef struct {
 } HplAnimSlot;
 
 static HplAnimSlot hpl_anims[HPL_MAX_ANIM_SLOTS] = {0};
+
+static void hpl_ui_push_key(int32_t ch) {
+    if (ch <= 0 || ch > 127) {
+        return;
+    }
+    int next = (hpl_ui.key_head + 1) % HPL_KEY_QUEUE_SIZE;
+    if (next == hpl_ui.key_tail) {
+        return;
+    }
+    hpl_ui.key_queue[hpl_ui.key_head] = ch;
+    hpl_ui.key_head = next;
+}
+
+int32_t hpl_ui_poll_key(void) {
+    if (hpl_ui.key_head == hpl_ui.key_tail) {
+        return 0;
+    }
+    int32_t ch = hpl_ui.key_queue[hpl_ui.key_tail];
+    hpl_ui.key_tail = (hpl_ui.key_tail + 1) % HPL_KEY_QUEUE_SIZE;
+    return ch;
+}
 
 static uint64_t hpl_ui_now_ms(void) {
     if (hpl_ui.frame_ms > 0u) {
@@ -235,6 +260,20 @@ static LRESULT CALLBACK hpl_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             hpl_ui.mouse_clicked = 1;
         }
         hpl_ui.mouse_down = 0;
+        return 0;
+    case WM_CHAR:
+        if (wp >= 32 && wp <= 126) {
+            hpl_ui_push_key((int32_t)wp);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_BACK) {
+            hpl_ui_push_key(8);
+        } else if (wp == VK_RETURN) {
+            hpl_ui_push_key(13);
+        } else if (wp == VK_ESCAPE || wp == VK_DELETE) {
+            hpl_ui_push_key(27);
+        }
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;

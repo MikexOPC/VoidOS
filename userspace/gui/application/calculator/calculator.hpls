@@ -1,22 +1,22 @@
-// Stile HPLS tema chiaro professionale per VoidOS Calcolatrice
+// Stile HPLS tema chiaro neutro e professionale per Calcolatrice
 
 window {
-    background: #F3F5F8;
+    background: #F4F5F7;
 }
 
 #root {
     direction: column;
-    padding: 16px;
-    gap: 10px;
+    padding: 14px;
+    gap: 8px;
 }
 
 #display {
     background: #FFFFFF;
     border: 1px;
-    border_color: #DCE2EA;
-    border_radius: 12px;
+    border_color: #E2E5EA;
+    border_radius: 10px;
     shadow: 10px;
-    padding: 14px;
+    padding: 12px;
 }
 
 #keypad {
@@ -58,64 +58,64 @@ window {
 #btn_num {
     background: #FFFFFF;
     border: 1px;
-    border_color: #D6DCE5;
-    border_radius: 10px;
-    shadow: 4px;
+    border_color: #D4D8DF;
+    border_radius: 8px;
+    shadow: 6px;
 }
 
 #btn_num:hover {
-    background: #EBF0F5;
-    border_color: #BAC4D2;
+    background: #ECEFF3;
+    border_color: #BFC6D0;
 }
 
 #btn_fn {
-    background: #E8ECF2;
+    background: #EBECEF;
     border: 1px;
-    border_color: #CBD5E1;
-    border_radius: 10px;
-    shadow: 4px;
+    border_color: #D4D8DF;
+    border_radius: 8px;
+    shadow: 6px;
 }
 
 #btn_fn:hover {
-    background: #DCE2EB;
-    border_color: #94A3B8;
+    background: #DFE2E7;
+    border_color: #BFC6D0;
 }
 
 #btn_op {
-    background: #E8F0FE;
+    background: #EBECEF;
     border: 1px;
-    border_color: #C2D7FC;
-    border_radius: 10px;
-    shadow: 4px;
+    border_color: #D4D8DF;
+    border_radius: 8px;
+    shadow: 6px;
 }
 
 #btn_op:hover {
-    background: #D2E3FC;
-    border_color: #8AB4F8;
+    background: #DFE2E7;
+    border_color: #BFC6D0;
+}
+
+#btn_clear {
+    background: #EBECEF;
+    border: 1px;
+    border_color: #D4D8DF;
+    border_radius: 8px;
+    shadow: 6px;
+}
+
+#btn_clear:hover {
+    background: #DFE2E7;
+    border_color: #BFC6D0;
 }
 
 #btn_eq {
     background: #2563EB;
     border: 1px;
     border_color: #1D4ED8;
-    border_radius: 10px;
-    shadow: 6px;
+    border_radius: 8px;
+    shadow: 8px;
 }
 
 #btn_eq:hover {
     background: #1D4ED8;
     border_color: #1E40AF;
-}
-
-#btn_clear {
-    background: #FEE2E2;
-    border: 1px;
-    border_color: #FECACA;
-    border_radius: 10px;
-    shadow: 4px;
-}
-
-#btn_clear:hover {
-    background: #FCA5A5;
-    border_color: #F87171;
 }
