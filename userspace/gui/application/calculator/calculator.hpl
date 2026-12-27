@@ -2,6 +2,8 @@
 
 extern function void hpl_ui_open(string title, int width, int height);
 extern function hpl_ui_frame(): int;
+extern function hpl_ui_width(): int;
+extern function hpl_ui_height(): int;
 extern function hpl_ui_poll_key(): int;
 extern function void hpl_ui_clear(int color);
 extern function void hpl_ui_shadow(int x, int y, int w, int h, int radius, int spread);
@@ -218,52 +220,65 @@ int main() {
     int drawn = 0;
     int prev_cur = 0;
     int prev_err = 0;
+    int prev_w = 0;
+    int prev_h = 0;
     hpl_ui_open("Calcolatrice", 336, 444);
     while (hpl_ui_frame() != 0) {
         calc_poll_keys(&let s);
+        int cur_w = hpl_ui_width();
+        int cur_h = hpl_ui_height();
+        if (cur_w != prev_w || cur_h != prev_h) {
+            let drawn = 0;
+            let prev_w = cur_w;
+            let prev_h = cur_h;
+        }
+        int ox = (cur_w - 336) / 2;
+        if (ox < 0) { let ox = 0; }
+        int oy = (cur_h - 444) / 2;
+        if (oy < 0) { let oy = 0; }
         int draw_bg = 0;
         if (drawn == 0) {
             hpl_ui_clear(bg);
-            hpl_ui_shadow(14, 14, 308, 78, disp_r, disp_sh);
+            hpl_ui_shadow(ox + 14, oy + 14, 308, 78, disp_r, disp_sh);
             let draw_bg = 1;
         }
 
         // Row 1: C  DEL  %  /
-        if (calc_btn(1, 14, 106, 71, 58, "C", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_clear(&let s); }
-        if (calc_btn(2, 93, 106, 71, 58, "DEL", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 14, 600, draw_bg) == 1) { calc_backspace(&let s); }
-        if (calc_btn(3, 172, 106, 71, 58, "%", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 18, 600, draw_bg) == 1) { calc_op(5, &let s); }
-        if (calc_btn(4, 251, 106, 71, 58, "/", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 20, 600, draw_bg) == 1) { calc_op(4, &let s); }
+        if (calc_btn(1, ox + 14, oy + 106, 71, 58, "C", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_clear(&let s); }
+        if (calc_btn(2, ox + 93, oy + 106, 71, 58, "DEL", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 14, 600, draw_bg) == 1) { calc_backspace(&let s); }
+        if (calc_btn(3, ox + 172, oy + 106, 71, 58, "%", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 18, 600, draw_bg) == 1) { calc_op(5, &let s); }
+        if (calc_btn(4, ox + 251, oy + 106, 71, 58, "/", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 20, 600, draw_bg) == 1) { calc_op(4, &let s); }
 
         // Row 2: 7  8  9  x
-        if (calc_btn(5, 14, 172, 71, 58, "7", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(7, &let s); }
-        if (calc_btn(6, 93, 172, 71, 58, "8", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(8, &let s); }
-        if (calc_btn(7, 172, 172, 71, 58, "9", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(9, &let s); }
-        if (calc_btn(8, 251, 172, 71, 58, "x", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 19, 600, draw_bg) == 1) { calc_op(3, &let s); }
+        if (calc_btn(5, ox + 14, oy + 172, 71, 58, "7", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(7, &let s); }
+        if (calc_btn(6, ox + 93, oy + 172, 71, 58, "8", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(8, &let s); }
+        if (calc_btn(7, ox + 172, oy + 172, 71, 58, "9", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(9, &let s); }
+        if (calc_btn(8, ox + 251, oy + 172, 71, 58, "x", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 19, 600, draw_bg) == 1) { calc_op(3, &let s); }
 
         // Row 3: 4  5  6  -
-        if (calc_btn(9, 14, 238, 71, 58, "4", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(4, &let s); }
-        if (calc_btn(10, 93, 238, 71, 58, "5", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(5, &let s); }
-        if (calc_btn(11, 172, 238, 71, 58, "6", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(6, &let s); }
-        if (calc_btn(12, 251, 238, 71, 58, "-", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 22, 600, draw_bg) == 1) { calc_op(2, &let s); }
+        if (calc_btn(9, ox + 14, oy + 238, 71, 58, "4", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(4, &let s); }
+        if (calc_btn(10, ox + 93, oy + 238, 71, 58, "5", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(5, &let s); }
+        if (calc_btn(11, ox + 172, oy + 238, 71, 58, "6", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(6, &let s); }
+        if (calc_btn(12, ox + 251, oy + 238, 71, 58, "-", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 22, 600, draw_bg) == 1) { calc_op(2, &let s); }
 
         // Row 4: 1  2  3  +
-        if (calc_btn(13, 14, 304, 71, 58, "1", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(1, &let s); }
-        if (calc_btn(14, 93, 304, 71, 58, "2", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(2, &let s); }
-        if (calc_btn(15, 172, 304, 71, 58, "3", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(3, &let s); }
-        if (calc_btn(16, 251, 304, 71, 58, "+", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 21, 600, draw_bg) == 1) { calc_op(1, &let s); }
+        if (calc_btn(13, ox + 14, oy + 304, 71, 58, "1", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(1, &let s); }
+        if (calc_btn(14, ox + 93, oy + 304, 71, 58, "2", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(2, &let s); }
+        if (calc_btn(15, ox + 172, oy + 304, 71, 58, "3", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(3, &let s); }
+        if (calc_btn(16, ox + 251, oy + 304, 71, 58, "+", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 21, 600, draw_bg) == 1) { calc_op(1, &let s); }
 
         // Row 5: +/-  0  00  =
-        if (calc_btn(17, 14, 370, 71, 58, "+/-", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_negate(&let s); }
-        if (calc_btn(18, 93, 370, 71, 58, "0", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(0, &let s); }
-        if (calc_btn(19, 172, 370, 71, 58, "00", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_digit(0, &let s); calc_digit(0, &let s); }
-        if (calc_btn(20, 251, 370, 71, 58, "=", eq_bg, eq_h, bw, eq_bc, eq_hbc, br, eq_sh, fg_white, 22, 700, draw_bg) == 1) { calc_equals(&let s); }
+        if (calc_btn(17, ox + 14, oy + 370, 71, 58, "+/-", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_negate(&let s); }
+        if (calc_btn(18, ox + 93, oy + 370, 71, 58, "0", num_bg, num_h, bw, num_bc, num_hbc, br, bsh, fg_dark, 20, 600, draw_bg) == 1) { calc_digit(0, &let s); }
+        if (calc_btn(19, ox + 172, oy + 370, 71, 58, "00", fn_bg, fn_h, bw, fn_bc, fn_hbc, br, bsh, fg_muted, 16, 600, draw_bg) == 1) { calc_digit(0, &let s); calc_digit(0, &let s); }
+        if (calc_btn(20, ox + 251, oy + 370, 71, 58, "=", eq_bg, eq_h, bw, eq_bc, eq_hbc, br, eq_sh, fg_white, 22, 700, draw_bg) == 1) { calc_equals(&let s); }
 
         if (drawn == 0 || s.cur != prev_cur || s.err != prev_err) {
-            hpl_ui_rect(14, 14, 308, 78, disp_bg, disp_bw, disp_bc, disp_r);
+            hpl_ui_rect(ox + 14, oy + 14, 308, 78, disp_bg, disp_bw, disp_bc, disp_r);
             if (s.err == 1) {
-                hpl_ui_text(22, 14, 292, 78, "Errore", fg_dark, 2, "Segoe UI", 32, 700);
+                hpl_ui_text(ox + 22, oy + 14, 292, 78, "Errore", fg_dark, 2, "Segoe UI", 32, 700);
             } else {
-                hpl_ui_text_int(22, 14, 292, 78, "%d", s.cur, fg_dark, 2, "Segoe UI", 36, 700);
+                hpl_ui_text_int(ox + 22, oy + 14, 292, 78, "%d", s.cur, fg_dark, 2, "Segoe UI", 36, 700);
             }
             let prev_cur = s.cur;
             let prev_err = s.err;

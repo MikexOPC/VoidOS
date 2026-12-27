@@ -183,6 +183,11 @@ namespace {
         *surface = static_cast<voidos::Surface &&>(next);
         state.width = request.width;
         state.height = request.height;
+        btn_seen_mask = 0;
+        btn_hover_mask = 0;
+        btn_just_drawn = true;
+        dirty_reset();
+        dirty_mark(0, 0, state.width, state.height);
         return true;
     }
 
@@ -403,10 +408,17 @@ namespace {
             return state.width > 0 && !event.should_close;
         }
         bool got_event = false;
+        int32_t start_w = state.width;
+        int32_t start_h = state.height;
         for (;;) {
             if (hpl_platform_poll_event(&event)) {
                 got_event = true;
-                if (event.should_close || event.mouse_clicked || key_head != key_tail) {
+                if (event.should_close
+                    || event.mouse_clicked
+                    || key_head != key_tail
+                    || state.width != start_w
+                    || state.height != start_h
+                ) {
                     break;
                 }
                 continue;
