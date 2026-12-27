@@ -24,7 +24,25 @@ window {
     gap: 8px;
 }
 
-#row {
+#row1 {
+    direction: row;
+    padding: 0px;
+    gap: 8px;
+}
+
+#row2 {
+    direction: row;
+    padding: 0px;
+    gap: 8px;
+}
+
+#row3 {
+    direction: row;
+    padding: 0px;
+    gap: 8px;
+}
+
+#row4 {
     direction: row;
     padding: 0px;
     gap: 8px;
