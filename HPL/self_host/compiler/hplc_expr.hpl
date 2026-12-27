@@ -65,6 +65,10 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         if (prop == "width") { return ExprRes(int_to_str(r.width), "int"); }
         if (prop == "height") { return ExprRes(int_to_str(r.height), "int"); }
         if (prop == "padding") { return ExprRes(int_to_str(r.padding), "int"); }
+        if (prop == "padding_top") { return ExprRes(int_to_str(r.padding_top), "int"); }
+        if (prop == "padding_right") { return ExprRes(int_to_str(r.padding_right), "int"); }
+        if (prop == "padding_bottom") { return ExprRes(int_to_str(r.padding_bottom), "int"); }
+        if (prop == "padding_left") { return ExprRes(int_to_str(r.padding_left), "int"); }
         if (prop == "gap") { return ExprRes(int_to_str(r.gap), "int"); }
         if (prop == "font_size") { return ExprRes(int_to_str(r.font_size), "int"); }
         if (prop == "font_weight") { return ExprRes(int_to_str(r.font_weight), "int"); }

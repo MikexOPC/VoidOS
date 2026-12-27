@@ -212,6 +212,10 @@ public struct UiStyleRule {
     int width;
     int height;
     int padding;
+    int padding_top;
+    int padding_right;
+    int padding_bottom;
+    int padding_left;
     int gap;
     int font_size;
     int font_weight;
@@ -354,7 +358,7 @@ public function ensure_style_rule(string id, &let list<UiStyleRule> rules): int 
     if (idx >= 0) {
         return idx;
     }
-    list_push(&let rules, UiStyleRule(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 400, 0, 0));
+    list_push(&let rules, UiStyleRule(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 400, 0, 0));
     return list_len(&rules) - 1;
 }
 
@@ -492,6 +496,26 @@ public function void hpls_apply_prop(int ridx, int state_kind, string key, strin
         int pv = parse_dim_int(val);
         if (pv > 256) { let pv = 256; }
         let r.padding = pv;
+        let r.padding_top = pv;
+        let r.padding_right = pv;
+        let r.padding_bottom = pv;
+        let r.padding_left = pv;
+    } else if (key == "padding_top") {
+        int pt = parse_dim_int(val);
+        if (pt > 256) { let pt = 256; }
+        let r.padding_top = pt;
+    } else if (key == "padding_right") {
+        int pr = parse_dim_int(val);
+        if (pr > 256) { let pr = 256; }
+        let r.padding_right = pr;
+    } else if (key == "padding_bottom") {
+        int pb = parse_dim_int(val);
+        if (pb > 256) { let pb = 256; }
+        let r.padding_bottom = pb;
+    } else if (key == "padding_left") {
+        int pl = parse_dim_int(val);
+        if (pl > 256) { let pl = 256; }
+        let r.padding_left = pl;
     } else if (key == "gap") {
         int gv = parse_dim_int(val);
         if (gv > 256) { let gv = 256; }
