@@ -191,17 +191,31 @@ public struct UiStyleRule {
     int bg;
     int has_hover_bg;
     int hover_bg;
+    int has_pressed_bg;
+    int pressed_bg;
+    int has_focus_bg;
+    int focus_bg;
     int border;
     int has_bc;
     int border_color;
     int has_hover_bc;
     int hover_border_color;
+    int has_pressed_bc;
+    int pressed_border_color;
+    int has_focus_bc;
+    int focus_border_color;
+    int has_fg;
+    int fg;
     int border_radius;
     int shadow;
+    int opacity;
     int width;
     int height;
     int padding;
     int gap;
+    int font_size;
+    int font_weight;
+    int align;
     int direction_row;
 }
 
@@ -307,6 +321,9 @@ public function parse_font_weight(string s): int {
     if (s == "semibold") { return 600; }
     if (s == "medium") { return 500; }
     if (s == "light") { return 300; }
+    if (s == "normal") { return 400; }
+    int num = parse_dim_int(s);
+    if (num >= 100 && num <= 900) { return num; }
     return 400;
 }
 
@@ -337,7 +354,7 @@ public function ensure_style_rule(string id, &let list<UiStyleRule> rules): int 
     if (idx >= 0) {
         return idx;
     }
-    list_push(&let rules, UiStyleRule(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    list_push(&let rules, UiStyleRule(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 400, 0, 0));
     return list_len(&rules) - 1;
 }
 
@@ -406,9 +423,9 @@ public function hpls_read_word(string src, int pos): string {
 }
 
 // ====== hpls_apply_prop ====== //
-public function void hpls_apply_prop(int ridx, bool is_hover, string key, string val, &let list<UiStyleRule> rules) {
+public function void hpls_apply_prop(int ridx, int state_kind, string key, string val, &let list<UiStyleRule> rules) {
     UiStyleRule r = rules[ridx];
-    if (is_hover) {
+    if (state_kind == 1) {
         if (key == "background") {
             let r.has_hover_bg = 1;
             let r.hover_bg = parse_hex_color(val);
@@ -419,9 +436,34 @@ public function void hpls_apply_prop(int ridx, bool is_hover, string key, string
         let rules[ridx] = r;
         return;
     }
+    if (state_kind == 2) {
+        if (key == "background") {
+            let r.has_pressed_bg = 1;
+            let r.pressed_bg = parse_hex_color(val);
+        } else if (key == "border_color") {
+            let r.has_pressed_bc = 1;
+            let r.pressed_border_color = parse_hex_color(val);
+        }
+        let rules[ridx] = r;
+        return;
+    }
+    if (state_kind == 3) {
+        if (key == "background") {
+            let r.has_focus_bg = 1;
+            let r.focus_bg = parse_hex_color(val);
+        } else if (key == "border_color") {
+            let r.has_focus_bc = 1;
+            let r.focus_border_color = parse_hex_color(val);
+        }
+        let rules[ridx] = r;
+        return;
+    }
     if (key == "background") {
         let r.has_bg = 1;
         let r.bg = parse_hex_color(val);
+    } else if (key == "color") {
+        let r.has_fg = 1;
+        let r.fg = parse_hex_color(val);
     } else if (key == "border") {
         int bv = parse_dim_int(val);
         if (bv > 64) { let bv = 64; }
@@ -437,6 +479,11 @@ public function void hpls_apply_prop(int ridx, bool is_hover, string key, string
         int sv = parse_dim_int(val);
         if (sv > 32) { let sv = 32; }
         let r.shadow = sv;
+    } else if (key == "opacity") {
+        int ov = parse_dim_int(val);
+        if (ov < 0) { let ov = 0; }
+        if (ov > 100) { let ov = 100; }
+        let r.opacity = ov;
     } else if (key == "width") {
         let r.width = parse_dim_int(val);
     } else if (key == "height") {
@@ -449,6 +496,15 @@ public function void hpls_apply_prop(int ridx, bool is_hover, string key, string
         int gv = parse_dim_int(val);
         if (gv > 256) { let gv = 256; }
         let r.gap = gv;
+    } else if (key == "font_size") {
+        int fs = parse_dim_int(val);
+        if (fs < 6) { let fs = 6; }
+        if (fs > 256) { let fs = 256; }
+        let r.font_size = fs;
+    } else if (key == "font_weight") {
+        let r.font_weight = parse_font_weight(val);
+    } else if (key == "align") {
+        let r.align = parse_text_align(val);
     } else if (key == "direction") {
         if (val == "row") { let r.direction_row = 1; } else { let r.direction_row = 0; }
     }
@@ -469,13 +525,17 @@ public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules,
             pos++;
             continue;
         }
-        bool is_hover = false;
+        int state_kind = 0;
         if (pos < n && i32(str_byte_at(src, pos)) == 58) {
             let pos = hpls_skip_ws(src, pos + 1);
             string pseudo = hpls_read_word(src, pos);
             let pos = hpls_skip_ws(src, pos + str_len(pseudo));
             if (pseudo == "hover") {
-                let is_hover = true;
+                let state_kind = 1;
+            } else if (pseudo == "pressed") {
+                let state_kind = 2;
+            } else if (pseudo == "focus") {
+                let state_kind = 3;
             }
         }
         string clean_id = sel;
@@ -549,7 +609,7 @@ public function void parse_hpls_styles(string src, &let list<UiStyleRule> rules,
             if (pos < n && i32(str_byte_at(src, pos)) == 59) {
                 pos++;
             }
-            hpls_apply_prop(ridx, is_hover, key, val, &let rules);
+            hpls_apply_prop(ridx, state_kind, key, val, &let rules);
         }
     }
 }

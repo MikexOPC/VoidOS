@@ -19,10 +19,16 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         if (str_len(prop_raw) >= 2 && i32(str_byte_at(prop_raw, 0)) == 34) {
             let prop = str_slice(prop_raw, 1, str_len(prop_raw) - 1);
         }
-        bool is_hover = false;
+        int state_kind = 0;
         int slen = str_len(sel);
         if (slen > 6 && str_slice(sel, slen - 6, slen) == ":hover") {
-            let is_hover = true;
+            let state_kind = 1;
+            let sel = str_slice(sel, 0, slen - 6);
+        } else if (slen > 8 && str_slice(sel, slen - 8, slen) == ":pressed") {
+            let state_kind = 2;
+            let sel = str_slice(sel, 0, slen - 8);
+        } else if (slen > 6 && str_slice(sel, slen - 6, slen) == ":focus") {
+            let state_kind = 3;
             let sel = str_slice(sel, 0, slen - 6);
         }
         list<UiStyleRule> rules = list_new();
@@ -35,12 +41,19 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         }
         UiStyleRule r = rules[ridx];
         if (name == "hpls_color") {
-            if (is_hover) {
+            if (state_kind == 1) {
                 if (prop == "background" && r.has_hover_bg == 1) { return ExprRes(int_to_str(r.hover_bg), "int"); }
                 if (prop == "border_color" && r.has_hover_bc == 1) { return ExprRes(int_to_str(r.hover_border_color), "int"); }
+            } else if (state_kind == 2) {
+                if (prop == "background" && r.has_pressed_bg == 1) { return ExprRes(int_to_str(r.pressed_bg), "int"); }
+                if (prop == "border_color" && r.has_pressed_bc == 1) { return ExprRes(int_to_str(r.pressed_border_color), "int"); }
+            } else if (state_kind == 3) {
+                if (prop == "background" && r.has_focus_bg == 1) { return ExprRes(int_to_str(r.focus_bg), "int"); }
+                if (prop == "border_color" && r.has_focus_bc == 1) { return ExprRes(int_to_str(r.focus_border_color), "int"); }
             } else {
                 if (prop == "background" && r.has_bg == 1) { return ExprRes(int_to_str(r.bg), "int"); }
                 if (prop == "border_color" && r.has_bc == 1) { return ExprRes(int_to_str(r.border_color), "int"); }
+                if (prop == "color" && r.has_fg == 1) { return ExprRes(int_to_str(r.fg), "int"); }
             }
             report_err(source, &tokens, &let st, str_concat("E1404 proprieta colore HPLS non trovata: ", prop));
             return ExprRes("0", "int");
@@ -48,10 +61,14 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         if (prop == "border") { return ExprRes(int_to_str(r.border), "int"); }
         if (prop == "border_radius") { return ExprRes(int_to_str(r.border_radius), "int"); }
         if (prop == "shadow") { return ExprRes(int_to_str(r.shadow), "int"); }
+        if (prop == "opacity") { return ExprRes(int_to_str(r.opacity), "int"); }
         if (prop == "width") { return ExprRes(int_to_str(r.width), "int"); }
         if (prop == "height") { return ExprRes(int_to_str(r.height), "int"); }
         if (prop == "padding") { return ExprRes(int_to_str(r.padding), "int"); }
         if (prop == "gap") { return ExprRes(int_to_str(r.gap), "int"); }
+        if (prop == "font_size") { return ExprRes(int_to_str(r.font_size), "int"); }
+        if (prop == "font_weight") { return ExprRes(int_to_str(r.font_weight), "int"); }
+        if (prop == "align") { return ExprRes(int_to_str(r.align), "int"); }
         report_err(source, &tokens, &let st, str_concat("E1404 proprieta numerica HPLS non trovata: ", prop));
         return ExprRes("0", "int");
     }
