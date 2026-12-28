@@ -48,18 +48,44 @@ jobs:
           rustup default 1.98.1
           rustc --version
 
+      - name: Cache QEMU with OVMF
+        id: qemu-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\qemu
+          key: qemu-win-2026.8.11-v1
+
       - name: QEMU with OVMF
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           $qemuExe = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
-          Write-Host "Installing pinned QEMU 2026.8.11 via Chocolatey (timeout 180s)..."
-          $prevPref = $ErrorActionPreference
-          $ErrorActionPreference = 'Continue'
-          choco install qemu --version=2026.8.11 --no-progress -y --execution-timeout=180
-          $rc = $LASTEXITCODE
-          $ErrorActionPreference = $prevPref
-          if ($rc -ne 0 -or !(Test-Path $qemuExe)) {
-            throw "Chocolatey QEMU 2026.8.11 install failed (rc=$rc)"
+          if (Test-Path $qemuExe) {
+            Write-Host "Using cached QEMU from $qemuExe"
+          } else {
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $installed = $false
+            foreach ($attempt in 1..2) {
+              Write-Host "Installing pinned QEMU 2026.8.11 via Chocolatey (attempt $attempt/2, timeout 300s)..."
+              choco install qemu --version=2026.8.11 --no-progress -y --execution-timeout=300
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $qemuExe)) {
+                $installed = $true
+                break
+              }
+              Write-Warning "Pinned QEMU 2026.8.11 install failed (attempt $attempt, rc=$LASTEXITCODE)."
+              Start-Sleep -Seconds 10
+            }
+            if (!$installed) {
+              Write-Host "Falling back to latest QEMU package via Chocolatey (timeout 300s)..."
+              choco install qemu --no-progress -y --execution-timeout=300
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $qemuExe)) {
+                $installed = $true
+              }
+            }
+            $ErrorActionPreference = $prevPref
+            if (!$installed) {
+              throw "Chocolatey QEMU install failed (pinned and latest fallback)"
+            }
           }
           Add-Content -Path $env:GITHUB_PATH -Value "$env:ProgramFiles\qemu"
           $env:PATH = "$env:ProgramFiles\qemu;$env:PATH"
