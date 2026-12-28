@@ -346,41 +346,38 @@ function compile_program(string source, &list<Token> tokens, &let EmitState st):
         let st.pos = st.pos + 1;
     }
 
+    if (st.is_verifying == 1) {
+        return "";
+    }
+
     string out = "; HPL Self-Hosted Compiler v0.6 LLVM IR\n%hpl.buffer = type { ptr, i32 }\n%hpl.list = type { ptr, i32, i32 }\ndeclare i32 @printf(ptr, ...)\ndeclare void @hpl_trap()\ndeclare void @hpl_check_index(i32, i32)\ndeclare void @hpl_args_init(i32, ptr)\ndeclare i32 @hpl_arg_count()\ndeclare ptr @hpl_arg_get(i32)\ndeclare ptr @hpl_getline()\ndeclare i64 @hpl_parse_signed(ptr, i64, i64)\ndeclare i64 @hpl_parse_unsigned(ptr, i64)\ndeclare ptr @hpl_char_to_utf8(i32)\ndeclare i32 @hpl_str_len(ptr)\ndeclare i32 @hpl_str_byte_at(ptr, i32)\ndeclare ptr @hpl_str_slice(ptr, i32, i32)\ndeclare ptr @hpl_str_concat(ptr, ptr)\ndeclare ptr @hpl_int_to_str(i32)\ndeclare i32 @hpl_str_eq(ptr, ptr)\ndeclare i32 @hpl_file_exists(ptr)\ndeclare ptr @hpl_file_read(ptr)\ndeclare i32 @hpl_file_write(ptr, ptr)\ndeclare i32 @hpl_sys_exec(ptr)\ndeclare void @hpl_buffer_new(ptr, i32)\ndeclare i32 @hpl_buffer_len(ptr)\ndeclare i32 @hpl_buffer_get(ptr, i32)\ndeclare void @hpl_buffer_set(ptr, i32, i32)\ndeclare void @hpl_buffer_copy(ptr, ptr)\ndeclare void @hpl_buffer_free(ptr)\ndeclare void @hpl_list_new(ptr)\ndeclare i32 @hpl_list_len(ptr)\ndeclare ptr @hpl_list_push_slot(ptr, i64)\ndeclare ptr @hpl_list_elem_ptr(ptr, i32, i64)\ndeclare ptr @hpl_list_pop_ptr(ptr, i64)\ndeclare void @hpl_list_free(ptr, i64)\n";
     if (st.has_ui == 1) {
         let out = str_concat(out, "declare i32 @hpl_ui_width()\ndeclare i32 @hpl_ui_height()\ndeclare void @hpl_ui_open(ptr, i32, i32)\ndeclare void @hpl_ui_maximized_size(i32, i32)\ndeclare i32 @hpl_ui_frame()\ndeclare void @hpl_ui_clear(i32)\ndeclare void @hpl_ui_shadow(i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_rect(i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare i32 @hpl_ui_button(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)\ndeclare void @hpl_ui_text(i32, i32, i32, i32, ptr, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_text_int(i32, i32, i32, i32, ptr, i32, i32, i32, ptr, i32, i32)\ndeclare void @hpl_ui_anim_init(i32, i32)\ndeclare i32 @hpl_ui_anim_get(i32)\ndeclare void @hpl_ui_anim_start(i32, i32, i32)\ndeclare void @hpl_ui_present()\ndeclare void @hpl_ui_close()\n");
     }
-    int ed = 0;
-    int ed_len = list_len(&extern_decls);
-    while (ed < ed_len) {
-        let out = str_concat(out, str_concat(extern_decls[ed], "\n"));
-        ed++;
-    }
-    int td = 0;
-    int td_len = list_len(&type_decls);
-    while (td < td_len) {
-        let out = str_concat(out, str_concat(type_decls[td], "\n"));
-        td++;
-    }
-    int gd = 0;
-    int gd_len = list_len(&glob_decls);
-    while (gd < gd_len) {
-        let out = str_concat(out, str_concat(glob_decls[gd], "\n"));
-        gd++;
-    }
-    int g = 0;
-    int g_len = list_len(&globals);
-    while (g < g_len) {
-        let out = str_concat(out, str_concat(globals[g], "\n"));
-        g++;
-    }
-    int l = 0;
-    int l_len = list_len(&body_lines);
-    while (l < l_len) {
-        let out = str_concat(out, str_concat(body_lines[l], "\n"));
-        l++;
-    }
+    let out = str_concat(out, join_lines(&extern_decls));
+    let out = str_concat(out, join_lines(&type_decls));
+    let out = str_concat(out, join_lines(&glob_decls));
+    let out = str_concat(out, join_lines(&globals));
+    let out = str_concat(out, join_lines(&body_lines));
     return out;
+}
+
+// ====== join_lines_range ====== //
+function join_lines_range(&list<string> items, int lo, int hi): string {
+    int count = hi - lo;
+    if (count <= 0) {
+        return "";
+    }
+    if (count == 1) {
+        return str_concat(items[lo], "\n");
+    }
+    int mid = lo + count / 2;
+    return str_concat(join_lines_range(&items, lo, mid), join_lines_range(&items, mid, hi));
+}
+
+// ====== join_lines ====== //
+function join_lines(&list<string> items): string {
+    return join_lines_range(&items, 0, list_len(&items));
 }
 
 // ====== compile_checked_program ====== //

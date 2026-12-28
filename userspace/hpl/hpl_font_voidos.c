@@ -2,39 +2,7 @@
 #include <stdlib.h>
 #include "hpl_ttf.h"
 
-_Noreturn extern void hpl_trap(void);
-
-// ====== sort_intersections ======
-
-static void sort_intersections(
-    void *base, size_t count, size_t width,
-    int (*compare)(const void *, const void *)
-) {
-    if (!base
-        || !compare
-        || count > HPL_TTF_MAX_EDGES
-        || width != sizeof(float)
-    ) {
-        hpl_trap();
-    }
-
-    float *values = base;
-    for (size_t gap = count / 2; gap; gap /= 2) {
-        for (size_t i = gap; i < count; ++i) {
-            float value = values[i];
-            size_t j = i;
-            while (j >= gap && compare(&values[j - gap], &value) > 0) {
-                values[j] = values[j - gap];
-                j -= gap;
-            }
-            values[j] = value;
-        }
-    }
-}
-
-#define qsort sort_intersections
 #include "hpl_ttf.c"
-#undef qsort
 
 static HplTtfFont font;
 static uint8_t   *bytes;
