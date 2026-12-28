@@ -173,9 +173,13 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
     int ridx = find_style_rule(u.id, &rules);
     int bg = 0;
     int hover_bg = 0;
+    int focus_bg = 0;
+    int has_focus_bg = 0;
     int border = 0;
     int bc = 0;
     int hover_bc = 0;
+    int focus_bc = 2450411;
+    int has_focus_bc = 0;
     int radius = 0;
     int shadow = 0;
     int pad = 0;
@@ -193,10 +197,13 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
         if (r.has_bg == 1) { let bg = r.bg; }
         let hover_bg = bg;
         if (r.has_hover_bg == 1) { let hover_bg = r.hover_bg; }
+        let focus_bg = bg;
+        if (r.has_focus_bg == 1) { let focus_bg = r.focus_bg; let has_focus_bg = 1; }
         let border = r.border;
         if (r.has_bc == 1) { let bc = r.border_color; }
         let hover_bc = bc;
         if (r.has_hover_bc == 1) { let hover_bc = r.hover_border_color; }
+        if (r.has_focus_bc == 1) { let focus_bc = r.focus_border_color; let has_focus_bc = 1; }
         let radius = r.border_radius;
         let shadow = r.shadow;
         let pad = r.padding;
@@ -268,6 +275,86 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
             emit(&let lines, str_concat("  br label %", end_l));
             emit(&let lines, str_concat(end_l, ":"));
         }
+    } else if (u.kind == "TextInput") {
+        if (shadow > 0) {
+            string sh_ir = str_concat("  call void @hpl_ui_shadow(i32 ", rx);
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", ry));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rw));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rh));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", rad_v));
+            let sh_ir = str_concat(sh_ir, str_concat(", i32 ", str_concat(int_to_str(shadow), ")")));
+            emit(&let lines, sh_ir);
+        }
+        int ti_bg = bg;
+        if (ti_bg == 0 && (ridx < 0 || !has_container_style)) {
+            let ti_bg = 16777215;
+        }
+        int ti_fbg = ti_bg;
+        if (has_focus_bg == 1) {
+            let ti_fbg = focus_bg;
+        }
+        int ti_bd = border;
+        if (ti_bd == 0) {
+            let ti_bd = 1;
+        }
+        int ti_bc = bc;
+        if (ti_bc == 0 && (ridx < 0 || !has_container_style)) {
+            let ti_bc = 3817808;
+        }
+        int ti_fbc = 2450411;
+        if (has_focus_bc == 1) {
+            let ti_fbc = focus_bc;
+        }
+        string ph_g = intern_string(u.text_value, &let globals);
+        string fnt_g = intern_string(u.text_font, &let globals);
+        int input_slot = u.btn_id - 1;
+        if (input_slot < 0) { let input_slot = 0; }
+        string ti_res = next_reg(&let st);
+        string ti_ir = str_concat("  ", str_concat(ti_res, str_concat(" = call i32 @hpl_ui_text_input(i32 ", int_to_str(input_slot))));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rx));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", ry));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rw));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rh));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(ti_bg)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(ti_fbg)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(ti_bd)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(ti_bc)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(ti_fbc)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", rad_v));
+        let ti_ir = str_concat(ti_ir, str_concat(", ptr ", ph_g));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.text_color)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.placeholder_color)));
+        let ti_ir = str_concat(ti_ir, str_concat(", ptr ", fnt_g));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", int_to_str(u.text_size)));
+        let ti_ir = str_concat(ti_ir, str_concat(", i32 ", str_concat(int_to_str(u.text_weight), ")")));
+        emit(&let lines, ti_ir);
+        if (u.has_onchange == 1) {
+            string chg_bit = next_reg(&let st);
+            string chg_cond = next_reg(&let st);
+            string chg_then = next_lbl(&let st, "ti_chg_");
+            string chg_end = next_lbl(&let st, "ti_cend_");
+            emit(&let lines, str_concat("  ", str_concat(chg_bit, str_concat(" = and i32 ", str_concat(ti_res, ", 1")))));
+            emit(&let lines, str_concat("  ", str_concat(chg_cond, str_concat(" = icmp ne i32 ", str_concat(chg_bit, ", 0")))));
+            emit(&let lines, str_concat("  br i1 ", str_concat(chg_cond, str_concat(", label %", str_concat(chg_then, str_concat(", label %", chg_end))))));
+            emit(&let lines, str_concat(chg_then, ":"));
+            emit_ui_onclick_block(u.onchange_pos, &anims, &nodes, &rules, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            emit(&let lines, str_concat("  br label %", chg_end));
+            emit(&let lines, str_concat(chg_end, ":"));
+        }
+        if (u.has_onsubmit == 1) {
+            string sub_bit = next_reg(&let st);
+            string sub_cond = next_reg(&let st);
+            string sub_then = next_lbl(&let st, "ti_sub_");
+            string sub_end = next_lbl(&let st, "ti_send_");
+            emit(&let lines, str_concat("  ", str_concat(sub_bit, str_concat(" = and i32 ", str_concat(ti_res, ", 2")))));
+            emit(&let lines, str_concat("  ", str_concat(sub_cond, str_concat(" = icmp ne i32 ", str_concat(sub_bit, ", 0")))));
+            emit(&let lines, str_concat("  br i1 ", str_concat(sub_cond, str_concat(", label %", str_concat(sub_then, str_concat(", label %", sub_end))))));
+            emit(&let lines, str_concat(sub_then, ":"));
+            emit_ui_onclick_block(u.onsubmit_pos, &anims, &nodes, &rules, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+            emit(&let lines, str_concat("  br label %", sub_end));
+            emit(&let lines, str_concat(sub_end, ":"));
+        }
+        return;
     } else if (u.kind == "Text") {
         string txt_g = intern_string(u.text_value, &let globals);
         string fnt_g = intern_string(u.text_font, &let globals);
@@ -418,12 +505,23 @@ public function void emit_ui_window(string source, &list<Token> tokens, &let Emi
     parse_hpls_styles(st.hpls_source, &let rules, &let anims);
 
     list<UiNode> nodes = list_new();
-    list_push(&let nodes, UiNode("Container", "__window_root", -1, 0, 0, 16777215, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, 0, 0));
+    list_push(&let nodes, UiNode("Container", "__window_root", -1, 0, 0, 16777215, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, 0, 0, 10265519, 0, 0, 0, 0));
+    int has_onkey = 0;
+    string onkey_param = "";
+    int onkey_pos = 0;
     int total = list_len(&tokens);
     while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
         string item = cur_text(source, &tokens, &st);
         let st.pos = st.pos + 1;
-        if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+        if (item == "on_key" || item == "OnKey") {
+            expect(source, &tokens, &let st, "(");
+            let onkey_param = cur_text(source, &tokens, &st);
+            let st.pos = st.pos + 1;
+            expect(source, &tokens, &let st, ")");
+            let has_onkey = 1;
+            let onkey_pos = st.pos;
+            skip_braces(source, &tokens, &let st);
+        } else if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image" || item == "TextInput") {
             ui_parse_node(item, 0, source, &tokens, &let st, &let nodes);
         } else {
             report_err(source, &tokens, &let st, "E1402 elemento o componente UI non definito");
@@ -514,6 +612,30 @@ public function void emit_ui_window(string source, &list<Token> tokens, &let Emi
     emit(&let lines, str_concat("  ", str_concat(live_w, " = call i32 @hpl_ui_width()")));
     emit(&let lines, str_concat("  ", str_concat(live_h, " = call i32 @hpl_ui_height()")));
     emit_ui_node_ir(0, "0", "0", live_w, live_h, &nodes, &rules, &anims, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+    if (has_onkey == 1) {
+        string k_slot = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(k_slot, " = alloca i32")));
+        string k_head = next_lbl(&let st, "key_head_");
+        string k_body = next_lbl(&let st, "key_body_");
+        string k_end = next_lbl(&let st, "key_end_");
+        emit(&let lines, str_concat("  br label %", k_head));
+        emit(&let lines, str_concat(k_head, ":"));
+        string k_val = next_reg(&let st);
+        string k_cond = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(k_val, " = call i32 @hpl_ui_poll_key()")));
+        emit(&let lines, str_concat("  store i32 ", str_concat(k_val, str_concat(", ptr ", k_slot))));
+        emit(&let lines, str_concat("  ", str_concat(k_cond, str_concat(" = icmp ne i32 ", str_concat(k_val, ", 0")))));
+        emit(&let lines, str_concat("  br i1 ", str_concat(k_cond, str_concat(", label %", str_concat(k_body, str_concat(", label %", k_end))))));
+        emit(&let lines, str_concat(k_body, ":"));
+        int saved_locals_len = list_len(&locals);
+        list_push(&let locals, VarInfo(onkey_param, "int", 0, k_slot, 0));
+        emit_ui_onclick_block(onkey_pos, &anims, &nodes, &rules, source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &let locals, depth + 1);
+        while (list_len(&locals) > saved_locals_len) {
+            list_pop(&let locals);
+        }
+        emit(&let lines, str_concat("  br label %", k_head));
+        emit(&let lines, str_concat(k_end, ":"));
+    }
     emit(&let lines, "  call void @hpl_ui_present()");
     emit(&let lines, str_concat("  br label %", head_l));
     emit(&let lines, str_concat(end_l, ":"));

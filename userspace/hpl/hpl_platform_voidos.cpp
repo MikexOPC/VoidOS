@@ -57,9 +57,16 @@ namespace {
     int32_t          dirty_y0 = 0;
     int32_t          dirty_x1 = 0;
     int32_t          dirty_y1 = 0;
+    constexpr int32_t MAX_TEXT_INPUTS = 32;
+    constexpr int32_t TEXT_INPUT_CAP = 256;
+
     int32_t          key_ring[16];
     uint32_t         key_head = 0;
     uint32_t         key_tail = 0;
+    int32_t          focused_input = -1;
+    bool             click_consumed_by_input = false;
+    char             input_buf[MAX_TEXT_INPUTS][TEXT_INPUT_CAP];
+    int32_t          input_len[MAX_TEXT_INPUTS];
     uint64_t         btn_seen_mask = 0;
     uint64_t         btn_hover_mask = 0;
     bool             btn_just_drawn = true;
@@ -453,6 +460,7 @@ namespace {
     // ====== hpl_ui_frame ======
 
     int32_t hpl_ui_frame() {
+        click_consumed_by_input = false;
         HplPlatformEvent event{};
         if (first_frame) {
             first_frame = false;
@@ -750,9 +758,153 @@ namespace {
         return code;
     }
 
+    // ====== hpl_ui_input_get ======
+
+    const char *hpl_ui_input_get(int32_t id) {
+        if (id < 0
+            || id >= MAX_TEXT_INPUTS
+        ) {
+            return "";
+        }
+        return input_buf[id];
+    }
+
+    // ====== hpl_ui_input_set ======
+
+    void hpl_ui_input_set(int32_t id, const char *text) {
+        if (id < 0
+            || id >= MAX_TEXT_INPUTS
+        ) {
+            return;
+        }
+        if (!text) {
+            input_buf[id][0] = '\0';
+            input_len[id] = 0;
+            return;
+        }
+        int32_t n = 0;
+        while (text[n] != '\0'
+            && n + 1 < TEXT_INPUT_CAP
+        ) {
+            input_buf[id][n] = text[n];
+            ++n;
+        }
+        input_buf[id][n] = '\0';
+        input_len[id] = n;
+    }
+
+    // ====== hpl_ui_input_focused ======
+
+    int32_t hpl_ui_input_focused(int32_t id) {
+        if (id < 0
+            || id >= MAX_TEXT_INPUTS
+        ) {
+            return 0;
+        }
+        return focused_input == id ? 1 : 0;
+    }
+
+    // ====== hpl_ui_text_input ======
+
+    int32_t hpl_ui_text_input(
+        int32_t id, int32_t x, int32_t y, int32_t width, int32_t height,
+        uint32_t bg, uint32_t focus_bg, int32_t border, uint32_t border_color,
+        uint32_t focus_border_color, int32_t radius,
+        const char *placeholder, uint32_t text_color, uint32_t placeholder_color,
+        const char *font_name, int32_t font_size, int32_t font_weight
+    ) {
+        int32_t flags = 0;
+        bool inside = state.mouse_x >= x
+            && state.mouse_x < x + width
+            && state.mouse_y >= y
+            && state.mouse_y < y + height;
+        if (id >= 0
+            && id < MAX_TEXT_INPUTS
+        ) {
+            if (inside
+                && state.mouse_clicked
+            ) {
+                focused_input = id;
+                click_consumed_by_input = true;
+            }
+            if (focused_input == id) {
+                int32_t k = 0;
+                while ((k = hpl_ui_poll_key()) != 0) {
+                    if (k == 27) {
+                        focused_input = -1;
+                        break;
+                    } else if (k == 13
+                        || k == 10
+                    ) {
+                        flags |= 2;
+                    } else if (k == 8) {
+                        if (input_len[id] > 0) {
+                            --input_len[id];
+                            input_buf[id][input_len[id]] = '\0';
+                            flags |= 1;
+                        }
+                    } else if (k >= 32
+                        && k <= 126
+                    ) {
+                        if (input_len[id] + 1 < TEXT_INPUT_CAP) {
+                            input_buf[id][input_len[id]] = static_cast<char>(k);
+                            ++input_len[id];
+                            input_buf[id][input_len[id]] = '\0';
+                            flags |= 1;
+                        }
+                    }
+                }
+            }
+        }
+        bool focused = id >= 0
+            && id < MAX_TEXT_INPUTS
+            && focused_input == id;
+        uint32_t draw_bg = focused ? focus_bg : bg;
+        uint32_t draw_bc = focused ? focus_border_color : border_color;
+        int32_t draw_bd = focused && border < 2 ? 2 : border;
+        hpl_ui_rect(x, y, width, height, draw_bg, draw_bd, draw_bc, radius);
+
+        const char *text = (id >= 0 && id < MAX_TEXT_INPUTS) ? input_buf[id] : "";
+        bool has_text = text[0] != '\0';
+        const char *shown = has_text ? text : (placeholder ? placeholder : "");
+        uint32_t col = has_text ? text_color : placeholder_color;
+        int32_t fsize = font_size > 0 ? font_size : 16;
+        int32_t pad_x = width >= 20 ? 8 : (width / 4);
+        if (shown[0] != '\0'
+            && width > pad_x * 2
+        ) {
+            hpl_ui_text(x + pad_x, y, width - pad_x * 2, height, shown, col, 0, font_name, fsize, font_weight);
+        }
+        if (focused
+            && (((hpl_platform_now_ms() / 500U) & 1U) == 0U)
+        ) {
+            const auto *font = hpl_font_open();
+            int32_t tw = (has_text && font) ? hpl_ttf_measure_text(font, text, fsize) : 0;
+            int32_t cx = x + pad_x + tw + 1;
+            int32_t max_cx = x + width - pad_x;
+            if (cx > max_cx) {
+                cx = max_cx;
+            }
+            int32_t ch = fsize + 2;
+            if (ch > height - 6) {
+                ch = height - 6;
+            }
+            if (ch > 2) {
+                int32_t cy = y + (height - ch) / 2;
+                hpl_ui_rect(cx, cy, 2, ch, text_color, 0, text_color, 0);
+            }
+        }
+        return flags;
+    }
+
     // ====== hpl_ui_present ======
 
     void hpl_ui_present() {
+        if (state.mouse_clicked
+            && !click_consumed_by_input
+        ) {
+            focused_input = -1;
+        }
         hpl_platform_present(surface->pixels(), state.width, state.height);
     }
 

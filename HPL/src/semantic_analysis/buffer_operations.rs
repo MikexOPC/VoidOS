@@ -139,6 +139,34 @@ const BUFFER_OPERATIONS: &[BufferOperation] = &[
         result: ExpressionType::Void,
     },
     BufferOperation {
+        name: "ui_poll_key",
+        parameters: &[],
+        result: ExpressionType::Integer(IntegerKind::I32),
+    },
+    BufferOperation {
+        name: "ui_text_input",
+        parameters: &[
+            INDEX, INDEX, INDEX, INDEX, INDEX, COLOR, COLOR, INDEX, COLOR, COLOR, INDEX, TEXT,
+            COLOR, COLOR, TEXT, INDEX, INDEX,
+        ],
+        result: ExpressionType::Integer(IntegerKind::I32),
+    },
+    BufferOperation {
+        name: "ui_input_get",
+        parameters: &[INDEX],
+        result: ExpressionType::String,
+    },
+    BufferOperation {
+        name: "ui_input_set",
+        parameters: &[INDEX, TEXT],
+        result: ExpressionType::Void,
+    },
+    BufferOperation {
+        name: "ui_input_focused",
+        parameters: &[INDEX],
+        result: ExpressionType::Boolean,
+    },
+    BufferOperation {
         name: "str_len",
         parameters: &[TEXT],
         result: ExpressionType::Integer(IntegerKind::I32),

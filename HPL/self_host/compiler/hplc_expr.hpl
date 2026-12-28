@@ -322,6 +322,38 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call i32 @hpl_sys_exec(ptr ", str_concat(a.val, ")")))));
         return ExprRes(res, "int");
     }
+    if (name == "ui_poll_key") {
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        string res = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(res, " = call i32 @hpl_ui_poll_key()")));
+        return ExprRes(res, "int");
+    }
+    if (name == "ui_input_get") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        string res = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call ptr @hpl_ui_input_get(i32 ", str_concat(a.val, ")")))));
+        return ExprRes(res, "string");
+    }
+    if (name == "ui_input_set") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ",");
+        ExprRes b = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        emit(&let lines, str_concat("  call void @hpl_ui_input_set(i32 ", str_concat(a.val, str_concat(", ptr ", str_concat(b.val, ")")))));
+        return ExprRes("0", "void");
+    }
+    if (name == "ui_input_focused") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        string res = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call i32 @hpl_ui_input_focused(i32 ", str_concat(a.val, ")")))));
+        return ExprRes(res, "bool");
+    }
     if (name == "i32") {
         ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
         expect(source, &tokens, &let st, ")");
@@ -402,6 +434,7 @@ public function is_builtin_fn(string name): bool {
     if (name == "getline" || name == "parse_int" || name == "parse_i8" || name == "parse_u8" || name == "parse_i16" || name == "parse_u16" || name == "parse_i32" || name == "parse_u32" || name == "parse_i64" || name == "parse_u64") { return true; }
     if (name == "buffer_new" || name == "buffer_len" || name == "buffer_get" || name == "buffer_set" || name == "buffer_copy") { return true; }
     if (name == "hpls_color" || name == "hpls_int") { return true; }
+    if (name == "ui_poll_key" || name == "ui_input_get" || name == "ui_input_set" || name == "ui_input_focused") { return true; }
     return false;
 }
 

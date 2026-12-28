@@ -53,6 +53,7 @@ pub struct StyleSheet {
     pub window_background: Option<u32>,
     pub rules: Vec<StyleRule>,
     pub hover_rules: Vec<StyleRule>,
+    pub focus_rules: Vec<StyleRule>,
 }
 
 impl StyleSheet {
@@ -64,6 +65,11 @@ impl StyleSheet {
     // ====== find_hover_rule ====== //
     pub fn find_hover_rule(&self, id: &str) -> Option<&StyleRule> {
         self.hover_rules.iter().find(|rule| rule.id == id)
+    }
+
+    // ====== find_focus_rule ====== //
+    pub fn find_focus_rule(&self, id: &str) -> Option<&StyleRule> {
+        self.focus_rules.iter().find(|rule| rule.id == id)
     }
 }
 
@@ -101,24 +107,24 @@ impl<'source> HplsParser<'source> {
             }
             if self.consume_char('#') {
                 let id = self.read_identifier()?;
-                let is_hover = if self.consume_char(':') {
-                    let pseudo = self.read_identifier()?;
-                    if pseudo != "hover" {
+                let pseudo = if self.consume_char(':') {
+                    let kind = self.read_identifier()?;
+                    if kind != "hover" && kind != "focus" {
                         return Err(self.error_here());
                     }
-                    true
+                    Some(kind)
                 } else {
-                    false
+                    None
                 };
                 self.skip_trivia();
                 if !self.consume_char('{') {
                     return Err(self.error_here());
                 }
                 let rule = self.parse_rule_body(id)?;
-                if is_hover {
-                    sheet.hover_rules.push(rule);
-                } else {
-                    sheet.rules.push(rule);
+                match pseudo.as_deref() {
+                    Some("hover") => sheet.hover_rules.push(rule),
+                    Some("focus") => sheet.focus_rules.push(rule),
+                    _ => sheet.rules.push(rule),
                 }
                 continue;
             }

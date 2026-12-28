@@ -75,7 +75,7 @@ public function read_ui_component(string source, &list<Token> tokens, &let list<
     string name = tok_text(source, &tokens, index + 1);
     Token name_token = tokens[index + 1];
     if (name_token.kind != TokenKind.Identifier) { report_err(source, &tokens, &let state, "E1402 nome UI non valido"); return -1; }
-    if (name == "Container" || name == "Row" || name == "Column" || name == "Rectangle" || name == "Button" || name == "Text" || name == "Image") { report_err(source, &tokens, &let state, "E1402 nome UI riservato"); return -1; }
+    if (name == "Container" || name == "Row" || name == "Column" || name == "Rectangle" || name == "Button" || name == "Text" || name == "Image" || name == "TextInput") { report_err(source, &tokens, &let state, "E1402 nome UI riservato"); return -1; }
     if (find_ui_component(name, &components) >= 0) { report_err(source, &tokens, &let state, "E1402 componente UI duplicato"); return -1; }
     if (list_len(&components) >= UI_COMPONENT_MAXIMUM_DEFINITIONS) { report_err(source, &tokens, &let state, "E1402 troppe definizioni UI"); return -1; }
     Token opening = tokens[index + 2];
@@ -254,6 +254,11 @@ public struct UiNode {
     int has_onclick;
     int btn_id;
     int x_val_reg;
+    int placeholder_color;
+    int onchange_pos;
+    int has_onchange;
+    int onsubmit_pos;
+    int has_onsubmit;
 }
 
 // ====== ends_with_hpls ====== //
@@ -703,7 +708,11 @@ public function void ui_parse_node(string kind, int parent_idx, string source, &
         let st.pos = st.pos + 1;
     }
     int bid = list_len(&nodes);
-    UiNode node = UiNode(kind, id, parent_idx, 0, 0, 16777215, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, bid, 0);
+    int default_tc = 16777215;
+    if (kind == "TextInput") {
+        let default_tc = 1118481;
+    }
+    UiNode node = UiNode(kind, id, parent_idx, 0, 0, default_tc, "", "Segoe UI", 16, 400, 0, 0, 0, 0, 0, bid, 0, 10265519, 0, 0, 0, 0);
     int my_idx = list_len(&nodes);
     list_push(&let nodes, node);
     expect(source, &tokens, &let st, "{");
@@ -711,14 +720,30 @@ public function void ui_parse_node(string kind, int parent_idx, string source, &
     while (st.pos < total && cur_text(source, &tokens, &st) != "}") {
         string item = cur_text(source, &tokens, &st);
         let st.pos = st.pos + 1;
-        if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image") {
+        if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image" || item == "TextInput") {
             ui_parse_node(item, my_idx, source, &tokens, &let st, &let nodes);
             continue;
         }
-        if (item == "OnClick") {
+        if (item == "OnClick" || item == "on_click") {
             UiNode u = nodes[my_idx];
             let u.has_onclick = 1;
             let u.onclick_pos = st.pos;
+            let nodes[my_idx] = u;
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (item == "OnChange" || item == "on_change") {
+            UiNode u = nodes[my_idx];
+            let u.has_onchange = 1;
+            let u.onchange_pos = st.pos;
+            let nodes[my_idx] = u;
+            skip_braces(source, &tokens, &let st);
+            continue;
+        }
+        if (item == "OnSubmit" || item == "on_submit") {
+            UiNode u = nodes[my_idx];
+            let u.has_onsubmit = 1;
+            let u.onsubmit_pos = st.pos;
             let nodes[my_idx] = u;
             skip_braces(source, &tokens, &let st);
             continue;
@@ -745,6 +770,17 @@ public function void ui_parse_node(string kind, int parent_idx, string source, &
                         let st.pos = st.pos + 1;
                     }
                 }
+            } else if (item == "placeholder") {
+                let u.text_value = cur_text(source, &tokens, &st);
+                let st.pos = st.pos + 1;
+            } else if (item == "placeholder_color") {
+                consume(source, &tokens, &let st, "#");
+                string phex_txt = "";
+                while (st.pos < total && cur_text(source, &tokens, &st) != ";") {
+                    let phex_txt = str_concat(phex_txt, cur_text(source, &tokens, &st));
+                    let st.pos = st.pos + 1;
+                }
+                let u.placeholder_color = parse_hex_color(phex_txt);
             } else if (item == "text_color") {
                 consume(source, &tokens, &let st, "#");
                 string hex_txt = "";

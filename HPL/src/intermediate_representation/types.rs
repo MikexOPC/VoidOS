@@ -110,6 +110,11 @@ pub enum BuiltinFunction {
     UiWidth,
     UiHeight,
     UiShadow,
+    UiPollKey,
+    UiTextInput,
+    UiInputGet,
+    UiInputSet,
+    UiInputFocused,
     StrLen,
     StrByteAt,
     StrSlice,
@@ -164,6 +169,11 @@ impl BuiltinFunction {
                 | Self::UiWidth
                 | Self::UiHeight
                 | Self::UiShadow
+                | Self::UiPollKey
+                | Self::UiTextInput
+                | Self::UiInputGet
+                | Self::UiInputSet
+                | Self::UiInputFocused
         )
     }
 

@@ -450,6 +450,34 @@ fn read_buffer_signature(
             ],
             PrimitiveType::Void,
         )),
+        BuiltinFunction::UiPollKey => Some((&[], INDEX_TYPE)),
+        BuiltinFunction::UiTextInput => Some((
+            &[
+                INDEX_TYPE,
+                INDEX_TYPE,
+                INDEX_TYPE,
+                INDEX_TYPE,
+                INDEX_TYPE,
+                COLOR_TYPE,
+                COLOR_TYPE,
+                INDEX_TYPE,
+                COLOR_TYPE,
+                COLOR_TYPE,
+                INDEX_TYPE,
+                PrimitiveType::String,
+                COLOR_TYPE,
+                COLOR_TYPE,
+                PrimitiveType::String,
+                INDEX_TYPE,
+                INDEX_TYPE,
+            ],
+            INDEX_TYPE,
+        )),
+        BuiltinFunction::UiInputGet => Some((&[INDEX_TYPE], PrimitiveType::String)),
+        BuiltinFunction::UiInputSet => {
+            Some((&[INDEX_TYPE, PrimitiveType::String], PrimitiveType::Void))
+        }
+        BuiltinFunction::UiInputFocused => Some((&[INDEX_TYPE], PrimitiveType::Boolean)),
         BuiltinFunction::StrLen | BuiltinFunction::SysExec => {
             Some((&[PrimitiveType::String], INDEX_TYPE))
         }

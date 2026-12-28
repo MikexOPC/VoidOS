@@ -1064,6 +1064,98 @@ impl LlvmEmitter<'_> {
                 let _ = writeln!(self.body, "  call void @hpl_ui_close()");
                 Ok(())
             }
+            (BuiltinFunction::UiPollKey, []) => {
+                let raw = self.next_value();
+                let _ = writeln!(self.body, "  {raw} = call i32 @hpl_ui_poll_key()");
+                let _ = writeln!(self.body, "  store i32 {raw}, ptr %t{target}");
+                Ok(())
+            }
+            (
+                BuiltinFunction::UiTextInput,
+                [
+                    id, x, y, w, h, bg, fbg, bd, bc, fbc, rad, ph_id, tcol, pcol, font_id, size,
+                    weight,
+                ],
+            ) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let vx = self.load_temp(graph, *x, span)?;
+                let vy = self.load_temp(graph, *y, span)?;
+                let vw = self.load_temp(graph, *w, span)?;
+                let vh = self.load_temp(graph, *h, span)?;
+                let vbg = self.load_temp(graph, *bg, span)?;
+                let vfbg = self.load_temp(graph, *fbg, span)?;
+                let vbd = self.load_temp(graph, *bd, span)?;
+                let vbc = self.load_temp(graph, *bc, span)?;
+                let vfbc = self.load_temp(graph, *fbc, span)?;
+                let vrad = self.load_temp(graph, *rad, span)?;
+                let ph_val = self.load_temp(graph, *ph_id, span)?;
+                let ph_ptr = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {ph_ptr} = extractvalue %hpl.string {ph_val}, 0"
+                );
+                let vtcol = self.load_temp(graph, *tcol, span)?;
+                let vpcol = self.load_temp(graph, *pcol, span)?;
+                let font_val = self.load_temp(graph, *font_id, span)?;
+                let font_ptr = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {font_ptr} = extractvalue %hpl.string {font_val}, 0"
+                );
+                let vsize = self.load_temp(graph, *size, span)?;
+                let vweight = self.load_temp(graph, *weight, span)?;
+                let raw = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {raw} = call i32 @hpl_ui_text_input(i32 {vid}, i32 {vx}, i32 {vy}, i32 {vw}, i32 {vh}, i32 {vbg}, i32 {vfbg}, i32 {vbd}, i32 {vbc}, i32 {vfbc}, i32 {vrad}, ptr {ph_ptr}, i32 {vtcol}, i32 {vpcol}, ptr {font_ptr}, i32 {vsize}, i32 {vweight})"
+                );
+                let _ = writeln!(self.body, "  store i32 {raw}, ptr %t{target}");
+                let pslot = format!("%t{ph_id}");
+                self.emit_drop_value(&pslot, PrimitiveType::String);
+                let fslot = format!("%t{font_id}");
+                self.emit_drop_value(&fslot, PrimitiveType::String);
+                Ok(())
+            }
+            (BuiltinFunction::UiInputGet, [id]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let ptr = self.next_value();
+                let s0 = self.next_value();
+                let _ = writeln!(self.body, "  {ptr} = call ptr @hpl_ui_input_get(i32 {vid})");
+                let _ = writeln!(
+                    self.body,
+                    "  {s0} = insertvalue %hpl.string zeroinitializer, ptr {ptr}, 0"
+                );
+                let _ = writeln!(self.body, "  store %hpl.string {s0}, ptr %t{target}");
+                Ok(())
+            }
+            (BuiltinFunction::UiInputSet, [id, text_id]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let text_val = self.load_temp(graph, *text_id, span)?;
+                let cstr = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {cstr} = extractvalue %hpl.string {text_val}, 0"
+                );
+                let _ = writeln!(
+                    self.body,
+                    "  call void @hpl_ui_input_set(i32 {vid}, ptr {cstr})"
+                );
+                let slot = format!("%t{text_id}");
+                self.emit_drop_value(&slot, PrimitiveType::String);
+                Ok(())
+            }
+            (BuiltinFunction::UiInputFocused, [id]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let raw = self.next_value();
+                let flag = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {raw} = call i32 @hpl_ui_input_focused(i32 {vid})"
+                );
+                let _ = writeln!(self.body, "  {flag} = icmp ne i32 {raw}, 0");
+                let _ = writeln!(self.body, "  store i1 {flag}, ptr %t{target}");
+                Ok(())
+            }
             (
                 BuiltinFunction::UiAnimInit | BuiltinFunction::UiMaximizedSize,
                 [slot_id, initial_id],

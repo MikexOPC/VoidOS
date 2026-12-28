@@ -696,6 +696,50 @@ fn test_ui_hpls_builds_native_window_and_warns_on_duplicate_property() {
     );
 }
 
+// ====== test_ui_text_input_focus_and_on_key ====== //
+#[test]
+fn test_ui_text_input_focus_and_on_key() {
+    let temp_dir = std::env::temp_dir().join(format!("hpl_ui_c1_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_dir);
+    fs::write(
+        temp_dir.join("c1.hpls"),
+        "window { background: #F5F7FA; }\n#search { width: 220px; height: 36px; background: #FFFFFF; border: 1px; border_color: #CBD5E1; border_radius: 6px; }\n#search:focus { background: #EFF6FF; border_color: #2563EB; }\n",
+    )
+    .expect("scrittura c1.hpls");
+    let main_path = temp_dir.join("c1.hpl");
+    fs::write(
+        &main_path,
+        "#use \"c1.hpls\";\nint main() {\n    int keys = 0;\n    int enter_seen = 0;\n    window(\"C1\", 320, 200) {\n        on_key(k) {\n            let keys = keys + 1;\n            if (k == 13) {\n                let enter_seen = 1;\n            }\n        }\n        Column root {\n            TextInput search {\n                placeholder: \"Cerca...\";\n                on_change {\n                    let keys = keys + 100;\n                }\n                on_submit {\n                    let enter_seen = 2;\n                }\n            }\n        }\n    }\n    ui_input_set(0, \"voidos\");\n    string got = ui_input_get(0);\n    print(\"C1 keys=%d enter=%d val=%s\\n\", keys, enter_seen, got);\n    return 0;\n}\n",
+    )
+    .expect("scrittura c1.hpl");
+    let exe_path = temp_exe_path("ui_c1_text_input");
+    let built = Command::new(env!("CARGO_BIN_EXE_hplc"))
+        .arg("build")
+        .arg("-o")
+        .arg(&exe_path)
+        .arg(&main_path)
+        .output()
+        .expect("CLI avviabile");
+    let _ = fs::remove_dir_all(&temp_dir);
+    assert!(
+        built.status.success(),
+        "build UI C1 fallita: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new(&exe_path)
+        .env("HPL_UI_HEADLESS_FRAMES", "2")
+        .env("HPL_UI_HEADLESS_KEYS", "ab\n")
+        .output()
+        .expect("exe UI C1 avviabile");
+    let _ = fs::remove_file(&exe_path);
+    assert_eq!(run.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        stdout.contains("C1 keys=3 enter=1 val=voidos"),
+        "output C1 inatteso: {stdout}"
+    );
+}
+
 // ====== test_enum_and_when_match_across_engines ====== //
 #[test]
 fn test_enum_and_when_match_across_engines() {

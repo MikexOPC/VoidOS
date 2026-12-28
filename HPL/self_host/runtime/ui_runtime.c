@@ -18,6 +18,9 @@ extern void hpl_trap(void);
 #define HPL_FONT_CACHE_SLOTS 8
 #define HPL_MAX_UI_DIM 4096
 #define HPL_MAX_HEADLESS_FRAMES 10000
+/* Single-line UI text inputs per window (32 slots x 256 bytes = 8 KiB). */
+#define HPL_MAX_TEXT_INPUTS 32
+#define HPL_TEXT_INPUT_CAP 256
 
 typedef struct {
     char face[64];
@@ -46,6 +49,10 @@ typedef struct {
     int key_queue[HPL_KEY_QUEUE_SIZE];
     int key_head;
     int key_tail;
+    int32_t focused_input;
+    int click_consumed_by_input;
+    char input_buf[HPL_MAX_TEXT_INPUTS][HPL_TEXT_INPUT_CAP];
+    int32_t input_len[HPL_MAX_TEXT_INPUTS];
     uint64_t frame_ms;
     float hover_t[HPL_MAX_BUTTON_HOVER];
     HplFontEntry font_cache[HPL_FONT_CACHE_SLOTS];
@@ -369,6 +376,21 @@ void hpl_ui_open(const char *title, int32_t width, int32_t height) {
     hpl_ui.width = width;
     hpl_ui.height = height;
     hpl_ui.running = 1;
+    hpl_ui.focused_input = -1;
+
+    const char *headless_keys = getenv("HPL_UI_HEADLESS_KEYS");
+    if (headless_keys && headless_keys[0] != '\0') {
+        for (size_t i = 0; headless_keys[i] != '\0'; i++) {
+            unsigned char ch = (unsigned char)headless_keys[i];
+            if (ch == '\n' || ch == '\r') {
+                hpl_ui_push_key(13);
+            } else if (ch == '\b') {
+                hpl_ui_push_key(8);
+            } else if (ch >= 32u && ch <= 126u) {
+                hpl_ui_push_key((int32_t)ch);
+            }
+        }
+    }
 
     const char *headless = getenv("HPL_UI_HEADLESS_FRAMES");
     if (headless && headless[0] != '\0') {
@@ -436,6 +458,7 @@ void hpl_ui_maximized_size(int32_t width, int32_t height) {
 int32_t hpl_ui_frame(void) {
     hpl_ui.mouse_clicked = 0;
     hpl_ui.any_hovered = 0;
+    hpl_ui.click_consumed_by_input = 0;
     if (hpl_ui.headless_remaining > 0) {
         hpl_ui.headless_remaining--;
         hpl_ui.frame_ms += 16u;
@@ -782,7 +805,122 @@ void hpl_ui_text_int(
     hpl_ui_text(x, y, w, h, out, color, align, font_name, font_size, font_weight);
 }
 
+const char *hpl_ui_input_get(int32_t id) {
+    if (id < 0 || id >= HPL_MAX_TEXT_INPUTS) {
+        return "";
+    }
+    return hpl_ui.input_buf[id];
+}
+
+void hpl_ui_input_set(int32_t id, const char *text) {
+    if (id < 0 || id >= HPL_MAX_TEXT_INPUTS) {
+        return;
+    }
+    if (!text) {
+        hpl_ui.input_buf[id][0] = '\0';
+        hpl_ui.input_len[id] = 0;
+        return;
+    }
+    int32_t n = 0;
+    while (text[n] != '\0' && n + 1 < HPL_TEXT_INPUT_CAP) {
+        hpl_ui.input_buf[id][n] = text[n];
+        n++;
+    }
+    hpl_ui.input_buf[id][n] = '\0';
+    hpl_ui.input_len[id] = n;
+}
+
+int32_t hpl_ui_input_focused(int32_t id) {
+    if (id < 0 || id >= HPL_MAX_TEXT_INPUTS) {
+        return 0;
+    }
+    return hpl_ui.focused_input == id ? 1 : 0;
+}
+
+int32_t hpl_ui_text_input(
+    int32_t id, int32_t x, int32_t y, int32_t w, int32_t h,
+    uint32_t bg, uint32_t focus_bg, int32_t border, uint32_t border_color,
+    uint32_t focus_border_color, int32_t radius,
+    const char *placeholder, uint32_t text_color, uint32_t placeholder_color,
+    const char *font_name, int32_t font_size, int32_t font_weight
+) {
+    int32_t flags = 0;
+    int inside = hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
+              && hpl_ui.mouse_y >= y && hpl_ui.mouse_y < y + h;
+    if (inside) {
+        hpl_ui.any_hovered = 1;
+    }
+    if (id >= 0 && id < HPL_MAX_TEXT_INPUTS) {
+        if (inside && hpl_ui.mouse_clicked) {
+            hpl_ui.focused_input = id;
+            hpl_ui.click_consumed_by_input = 1;
+        }
+        if (hpl_ui.focused_input == id) {
+            int32_t k = 0;
+            while ((k = hpl_ui_poll_key()) != 0) {
+                if (k == 27) {
+                    hpl_ui.focused_input = -1;
+                    break;
+                } else if (k == 13 || k == 10) {
+                    flags |= 2;
+                } else if (k == 8) {
+                    if (hpl_ui.input_len[id] > 0) {
+                        hpl_ui.input_len[id]--;
+                        hpl_ui.input_buf[id][hpl_ui.input_len[id]] = '\0';
+                        flags |= 1;
+                    }
+                } else if (k >= 32 && k <= 126) {
+                    if (hpl_ui.input_len[id] + 1 < HPL_TEXT_INPUT_CAP) {
+                        hpl_ui.input_buf[id][hpl_ui.input_len[id]] = (char)k;
+                        hpl_ui.input_len[id]++;
+                        hpl_ui.input_buf[id][hpl_ui.input_len[id]] = '\0';
+                        flags |= 1;
+                    }
+                }
+            }
+        }
+    }
+    int focused = (id >= 0 && id < HPL_MAX_TEXT_INPUTS && hpl_ui.focused_input == id);
+    uint32_t draw_bg = focused ? focus_bg : bg;
+    uint32_t draw_bc = focused ? focus_border_color : border_color;
+    int32_t draw_bd = focused && border < 2 ? 2 : border;
+    hpl_ui_rect(x, y, w, h, draw_bg, draw_bd, draw_bc, radius);
+
+    const char *text = (id >= 0 && id < HPL_MAX_TEXT_INPUTS) ? hpl_ui.input_buf[id] : "";
+    int has_text = text[0] != '\0';
+    const char *shown = has_text ? text : (placeholder ? placeholder : "");
+    uint32_t col = has_text ? text_color : placeholder_color;
+    int32_t fsize = font_size > 0 ? font_size : 16;
+    if (shown[0] != '\0') {
+        hpl_ui_text(x, y, w, h, shown, col, 0, font_name, fsize, font_weight);
+    }
+    if (focused && (((hpl_ui_now_ms() / 500u) & 1u) == 0u)) {
+        int32_t pad_x = w >= 20 ? 8 : (w / 4);
+        int32_t tw = 0;
+        if (has_text) {
+            if (hpl_ui.ttf.valid) {
+                tw = hpl_ttf_measure_text(&hpl_ui.ttf, text, fsize);
+            } else {
+                tw = (int32_t)strlen(text) * (fsize > 12 ? (fsize * 5 / 9) : 7);
+            }
+        }
+        int32_t cx = x + pad_x + tw + 1;
+        int32_t max_cx = x + w - pad_x;
+        if (cx > max_cx) cx = max_cx;
+        int32_t ch = fsize + 2;
+        if (ch > h - 6) ch = h - 6;
+        if (ch > 2) {
+            int32_t cy = y + (h - ch) / 2;
+            hpl_ui_rect(cx, cy, 2, ch, text_color, 0, text_color, 0);
+        }
+    }
+    return flags;
+}
+
 void hpl_ui_present(void) {
+    if (hpl_ui.mouse_clicked && !hpl_ui.click_consumed_by_input) {
+        hpl_ui.focused_input = -1;
+    }
 #ifdef _WIN32
     if (hpl_ui.hwnd && hpl_ui.hdc && hpl_ui.mem_dc) {
         hpl_ui_blit(hpl_ui.hdc);

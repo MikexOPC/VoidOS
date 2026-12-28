@@ -1,6 +1,6 @@
 use super::style_parser::{
-    StyleProperties, StyleSheet, StyleWarning, TextAlign, apply_style_property, parse_hex_color,
-    parse_px_value,
+    LayoutDirection, StyleProperties, StyleSheet, StyleWarning, TextAlign, apply_style_property,
+    parse_hex_color, parse_px_value,
 };
 use crate::diagnostics::{Diagnostic, ErrorKind, Position, Span};
 
@@ -11,6 +11,17 @@ pub enum UiNodeKind {
     Button,
     Text,
     Image,
+    TextInput,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextInputSpec {
+    pub placeholder: String,
+    pub text_color: Option<u32>,
+    pub placeholder_color: Option<u32>,
+    pub font: Option<String>,
+    pub font_size: Option<i32>,
+    pub font_weight: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -31,8 +42,12 @@ pub struct UiNode {
     pub inline_style: StyleProperties,
     pub resolved_style: StyleProperties,
     pub hover_style: StyleProperties,
+    pub focus_style: StyleProperties,
     pub text_spec: Option<TextSpec>,
+    pub input_spec: Option<TextInputSpec>,
     pub on_click_code: Option<String>,
+    pub on_change_code: Option<String>,
+    pub on_submit_code: Option<String>,
     pub children: Vec<UiNode>,
     pub span: Span,
 }
@@ -43,6 +58,8 @@ pub struct UiWindow {
     pub width: i32,
     pub height: i32,
     pub maximized_size: Option<(i32, i32)>,
+    pub on_key_param: Option<String>,
+    pub on_key_code: Option<String>,
     pub children: Vec<UiNode>,
     pub start_offset: usize,
     pub end_offset: usize,
@@ -182,6 +199,12 @@ pub fn merge_styles(nodes: &mut [UiNode], sheet: &StyleSheet, warnings: &mut Vec
             .and_then(|id| sheet.find_hover_rule(id))
             .map(|rule| rule.properties.clone())
             .unwrap_or_default();
+        node.focus_style = node
+            .id
+            .as_deref()
+            .and_then(|id| sheet.find_focus_rule(id))
+            .map(|rule| rule.properties.clone())
+            .unwrap_or_default();
         node.resolved_style = resolved;
         merge_styles(&mut node.children, sheet, warnings);
     }
@@ -264,6 +287,8 @@ impl<'source> WindowParser<'source> {
         self.skip_trivia();
         self.expect_char('{')?;
         let mut children = Vec::new();
+        let mut on_key_param = None;
+        let mut on_key_code = None;
         loop {
             self.skip_trivia();
             if self.consume_char('}') {
@@ -272,6 +297,25 @@ impl<'source> WindowParser<'source> {
             if self.is_eof() {
                 return Err(self.error_here());
             }
+            let saved = (self.offset, self.line, self.column);
+            let word = self.read_identifier()?;
+            self.skip_trivia();
+            if word == "on_key" || word == "OnKey" {
+                self.expect_char('(')?;
+                self.skip_trivia();
+                let param = self.read_identifier()?;
+                self.skip_trivia();
+                self.expect_char(')')?;
+                self.skip_trivia();
+                self.expect_char('{')?;
+                let raw_code = self.read_balanced_block()?;
+                on_key_param = Some(param);
+                on_key_code = Some(raw_code);
+                continue;
+            }
+            self.offset = saved.0;
+            self.line = saved.1;
+            self.column = saved.2;
             children.push(self.parse_node()?);
         }
         Ok(UiWindow {
@@ -279,6 +323,8 @@ impl<'source> WindowParser<'source> {
             width,
             height,
             maximized_size,
+            on_key_param,
+            on_key_code,
             children,
             start_offset,
             end_offset: self.offset,
@@ -323,11 +369,12 @@ impl<'source> WindowParser<'source> {
         let start = self.position();
         let kind_name = self.read_identifier()?;
         let kind = match kind_name.as_str() {
-            "Container" => UiNodeKind::Container,
+            "Container" | "Row" | "Column" => UiNodeKind::Container,
             "Rectangle" => UiNodeKind::Rectangle,
             "Button" => UiNodeKind::Button,
             "Text" => UiNodeKind::Text,
             "Image" => UiNodeKind::Image,
+            "TextInput" => UiNodeKind::TextInput,
             _ => {
                 return Err(Diagnostic::new(
                     ErrorKind::UiComponent,
@@ -338,6 +385,12 @@ impl<'source> WindowParser<'source> {
                 ));
             }
         };
+        let mut inline_style = StyleProperties::default();
+        if kind_name == "Row" {
+            inline_style.direction = Some(LayoutDirection::Row);
+        } else if kind_name == "Column" {
+            inline_style.direction = Some(LayoutDirection::Column);
+        }
         self.skip_trivia();
         let id = if self.peek() == Some('{') {
             None
@@ -353,9 +406,10 @@ impl<'source> WindowParser<'source> {
         let mut node = UiNode {
             kind,
             id,
-            inline_style: StyleProperties::default(),
+            inline_style,
             resolved_style: StyleProperties::default(),
             hover_style: StyleProperties::default(),
+            focus_style: StyleProperties::default(),
             text_spec: (kind == UiNodeKind::Text).then(|| TextSpec {
                 text: String::new(),
                 format_int_expr: None,
@@ -365,7 +419,10 @@ impl<'source> WindowParser<'source> {
                 font_size: None,
                 font_weight: None,
             }),
+            input_spec: (kind == UiNodeKind::TextInput).then(TextInputSpec::default),
             on_click_code: None,
+            on_change_code: None,
+            on_submit_code: None,
             children: Vec::new(),
             span: Span {
                 start,
@@ -392,7 +449,7 @@ impl<'source> WindowParser<'source> {
             self.skip_trivia();
             if matches!(
                 word.as_str(),
-                "Container" | "Rectangle" | "Button" | "Text" | "Image"
+                "Container" | "Row" | "Column" | "Rectangle" | "Button" | "Text" | "Image" | "TextInput"
             ) && self.peek() != Some(':')
             {
                 self.offset = saved.0;
@@ -401,10 +458,22 @@ impl<'source> WindowParser<'source> {
                 node.children.push(self.parse_node()?);
                 continue;
             }
-            if word == "OnClick" {
+            if word == "OnClick" || word == "on_click" {
                 self.expect_char('{')?;
                 let raw_code = self.read_balanced_block()?;
                 node.on_click_code = Some(raw_code);
+                continue;
+            }
+            if word == "OnChange" || word == "on_change" {
+                self.expect_char('{')?;
+                let raw_code = self.read_balanced_block()?;
+                node.on_change_code = Some(raw_code);
+                continue;
+            }
+            if word == "OnSubmit" || word == "on_submit" {
+                self.expect_char('{')?;
+                let raw_code = self.read_balanced_block()?;
+                node.on_submit_code = Some(raw_code);
                 continue;
             }
             self.expect_char(':')?;
@@ -473,6 +542,49 @@ impl<'source> WindowParser<'source> {
                 }
                 "text_width" => {
                     let _ = parse_px_value(value, pos)?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if node.kind == UiNodeKind::TextInput {
+            let spec = node.input_spec.get_or_insert_with(TextInputSpec::default);
+            match key {
+                "placeholder" => {
+                    let unquoted = value
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .ok_or_else(|| self.error_here())?;
+                    spec.placeholder = unquoted.to_owned();
+                    return Ok(());
+                }
+                "text_color" => {
+                    spec.text_color = Some(parse_hex_color(value, pos)?);
+                    return Ok(());
+                }
+                "placeholder_color" => {
+                    spec.placeholder_color = Some(parse_hex_color(value, pos)?);
+                    return Ok(());
+                }
+                "text_font" => {
+                    let unquoted = value
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .ok_or_else(|| self.error_here())?;
+                    spec.font = Some(unquoted.to_owned());
+                    return Ok(());
+                }
+                "text_size" => {
+                    spec.font_size = Some(parse_px_value(value, pos)?);
+                    return Ok(());
+                }
+                "text_weight" => {
+                    spec.font_weight = Some(match value {
+                        "regular" => 400,
+                        "semibold" => 600,
+                        "bold" => 700,
+                        _ => return Err(self.error_here()),
+                    });
                     return Ok(());
                 }
                 _ => {}

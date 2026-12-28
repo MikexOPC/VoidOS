@@ -48,6 +48,7 @@ pub fn preprocess_ui_source(
         }
         combined_sheet.rules.extend(parsed.rules);
         combined_sheet.hover_rules.extend(parsed.hover_rules);
+        combined_sheet.focus_rules.extend(parsed.focus_rules);
     }
     let Some(mut window) = find_and_parse_window(&cleaned_source)? else {
         return Ok(UiPreprocessOutput {
@@ -100,6 +101,7 @@ struct EmitContext<'reg> {
     registry: &'reg AnimationRegistry,
     next_node_id: usize,
     next_button_id: i32,
+    next_input_id: i32,
 }
 
 // ====== generate_window_hpl ====== //
@@ -130,6 +132,7 @@ fn generate_window_hpl(
         registry,
         next_node_id: 1,
         next_button_id: 1,
+        next_input_id: 0,
     };
     emit_nodes(
         &window.children,
@@ -138,6 +141,16 @@ fn generate_window_hpl(
         &mut ctx,
         &mut code,
     )?;
+    if let (Some(param), Some(raw_key_code)) = (&window.on_key_param, &window.on_key_code) {
+        let expanded = registry.expand_onclick(raw_key_code)?;
+        let _ = writeln!(code, "    int {param} = ui_poll_key();");
+        let _ = writeln!(code, "    while ({param} != 0) {{");
+        if !expanded.trim().is_empty() {
+            let _ = writeln!(code, "        {expanded}");
+        }
+        let _ = writeln!(code, "        let {param} = ui_poll_key();");
+        let _ = writeln!(code, "    }}");
+    }
     let _ = writeln!(code, "    ui_present();");
     let _ = writeln!(code, "}}");
     let _ = writeln!(code, "ui_close();");
@@ -296,6 +309,56 @@ fn emit_nodes(
                             "        ui_text(_ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, \"{text}\", u32({}), {align}, \"{font}\", {font_size}, {font_weight});",
                             spec.color
                         );
+                    }
+                }
+            }
+            UiNodeKind::TextInput => {
+                let input_id = ctx.next_input_id;
+                ctx.next_input_id += 1;
+                if shadow > 0 {
+                    let _ = writeln!(
+                        code,
+                        "        ui_shadow(_ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, _ui_r_{nid}, {shadow});"
+                    );
+                }
+                let bg_color = bg.unwrap_or(0xFFFFFF);
+                let focus_bg = node.focus_style.background.unwrap_or(bg_color);
+                let focus_border = node.focus_style.border_color.unwrap_or(0x2563EB);
+                let input_border = if border > 0 { border } else { 1 };
+                let spec = node.input_spec.as_ref();
+                let placeholder = escape_hpl_string(
+                    spec.map(|s| s.placeholder.as_str()).unwrap_or(""),
+                );
+                let text_color = spec
+                    .and_then(|s| s.text_color)
+                    .or(node.resolved_style.color)
+                    .unwrap_or(0x111827);
+                let placeholder_color = spec
+                    .and_then(|s| s.placeholder_color)
+                    .unwrap_or(0x9CA3AF);
+                let font = escape_hpl_string(
+                    spec.and_then(|s| s.font.as_deref()).unwrap_or("Segoe UI"),
+                );
+                let font_size = spec.and_then(|s| s.font_size).unwrap_or(16);
+                let font_weight = spec.and_then(|s| s.font_weight).unwrap_or(400);
+                let _ = writeln!(
+                    code,
+                    "        int _ui_ti_{nid} = ui_text_input({input_id}, _ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, u32({bg_color}), u32({focus_bg}), {input_border}, u32({border_color}), u32({focus_border}), _ui_r_{nid}, \"{placeholder}\", u32({text_color}), u32({placeholder_color}), \"{font}\", {font_size}, {font_weight});"
+                );
+                if let Some(raw) = &node.on_change_code {
+                    let expanded = ctx.registry.expand_onclick(raw)?;
+                    if !expanded.trim().is_empty() {
+                        let _ = writeln!(code, "        if ((_ui_ti_{nid} % 2) != 0) {{");
+                        let _ = writeln!(code, "            {expanded}");
+                        let _ = writeln!(code, "        }}");
+                    }
+                }
+                if let Some(raw) = &node.on_submit_code {
+                    let expanded = ctx.registry.expand_onclick(raw)?;
+                    if !expanded.trim().is_empty() {
+                        let _ = writeln!(code, "        if ((_ui_ti_{nid} / 2) != 0) {{");
+                        let _ = writeln!(code, "            {expanded}");
+                        let _ = writeln!(code, "        }}");
                     }
                 }
             }
