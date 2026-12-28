@@ -192,6 +192,21 @@ impl<'program> LlvmEmitter<'program> {
             let _ = writeln!(output, "declare ptr @hpl_ui_input_get(i32)");
             let _ = writeln!(output, "declare void @hpl_ui_input_set(i32, ptr)");
             let _ = writeln!(output, "declare i32 @hpl_ui_input_focused(i32)");
+            let _ = writeln!(
+                output,
+                "declare void @hpl_ui_clip_push(i32, i32, i32, i32)"
+            );
+            let _ = writeln!(output, "declare void @hpl_ui_clip_pop()");
+            let _ = writeln!(
+                output,
+                "declare i32 @hpl_ui_scroll_begin(i32, i32, i32, i32, i32, i32)"
+            );
+            let _ = writeln!(
+                output,
+                "declare void @hpl_ui_scroll_end(i32, i32, i32, i32, i32, i32)"
+            );
+            let _ = writeln!(output, "declare i32 @hpl_ui_scroll_get(i32)");
+            let _ = writeln!(output, "declare void @hpl_ui_scroll_set(i32, i32)");
         }
         for declaration in &self.intrinsics {
             let _ = writeln!(output, "{declaration}");

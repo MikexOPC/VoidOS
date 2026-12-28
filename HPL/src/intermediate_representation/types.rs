@@ -115,6 +115,12 @@ pub enum BuiltinFunction {
     UiInputGet,
     UiInputSet,
     UiInputFocused,
+    UiClipPush,
+    UiClipPop,
+    UiScrollBegin,
+    UiScrollEnd,
+    UiScrollGet,
+    UiScrollSet,
     StrLen,
     StrByteAt,
     StrSlice,
@@ -174,6 +180,12 @@ impl BuiltinFunction {
                 | Self::UiInputGet
                 | Self::UiInputSet
                 | Self::UiInputFocused
+                | Self::UiClipPush
+                | Self::UiClipPop
+                | Self::UiScrollBegin
+                | Self::UiScrollEnd
+                | Self::UiScrollGet
+                | Self::UiScrollSet
         )
     }
 

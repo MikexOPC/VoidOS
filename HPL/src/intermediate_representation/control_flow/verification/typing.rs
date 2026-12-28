@@ -478,6 +478,25 @@ fn read_buffer_signature(
             Some((&[INDEX_TYPE, PrimitiveType::String], PrimitiveType::Void))
         }
         BuiltinFunction::UiInputFocused => Some((&[INDEX_TYPE], PrimitiveType::Boolean)),
+        BuiltinFunction::UiClipPush => Some((
+            &[INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE],
+            PrimitiveType::Void,
+        )),
+        BuiltinFunction::UiClipPop => Some((&[], PrimitiveType::Void)),
+        BuiltinFunction::UiScrollBegin => Some((
+            &[
+                INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE,
+            ],
+            INDEX_TYPE,
+        )),
+        BuiltinFunction::UiScrollEnd => Some((
+            &[
+                INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE, INDEX_TYPE,
+            ],
+            PrimitiveType::Void,
+        )),
+        BuiltinFunction::UiScrollGet => Some((&[INDEX_TYPE], INDEX_TYPE)),
+        BuiltinFunction::UiScrollSet => Some((&[INDEX_TYPE, INDEX_TYPE], PrimitiveType::Void)),
         BuiltinFunction::StrLen | BuiltinFunction::SysExec => {
             Some((&[PrimitiveType::String], INDEX_TYPE))
         }

@@ -26,6 +26,7 @@ namespace {
         KEY = 5,
         MOUSE = 6,
         RESIZE = 9,
+        SCROLL = 13,
         FONT_GET = 14,
         FONT_DATA = 15
     };
@@ -59,6 +60,8 @@ namespace {
     int32_t          dirty_y1 = 0;
     constexpr int32_t MAX_TEXT_INPUTS = 32;
     constexpr int32_t TEXT_INPUT_CAP = 256;
+    constexpr int32_t MAX_CLIP_STACK = 16;
+    constexpr int32_t MAX_SCROLL_SLOTS = 32;
 
     int32_t          key_ring[16];
     uint32_t         key_head = 0;
@@ -67,6 +70,10 @@ namespace {
     bool             click_consumed_by_input = false;
     char             input_buf[MAX_TEXT_INPUTS][TEXT_INPUT_CAP];
     int32_t          input_len[MAX_TEXT_INPUTS];
+    int32_t          wheel_delta = 0;
+    int32_t          clip_stack[MAX_CLIP_STACK][4];
+    int32_t          clip_depth = 0;
+    int32_t          scroll_y[MAX_SCROLL_SLOTS];
     uint64_t         btn_seen_mask = 0;
     uint64_t         btn_hover_mask = 0;
     bool             btn_just_drawn = true;
@@ -387,6 +394,9 @@ namespace {
             state.mouse_clicked = inside && down && !state.mouse_down;
             state.mouse_down = down;
         }
+        else if (msg.kind == SCROLL) {
+            wheel_delta += static_cast<int32_t>(msg.width) * 32;
+        }
         else if (msg.kind == RESIZE
             && managed_pixels
             && !resize_surface(msg)
@@ -461,6 +471,8 @@ namespace {
 
     int32_t hpl_ui_frame() {
         click_consumed_by_input = false;
+        clip_depth = 0;
+        wheel_delta = 0;
         HplPlatformEvent event{};
         if (first_frame) {
             first_frame = false;
@@ -525,6 +537,55 @@ namespace {
         btn_just_drawn = true;
     }
 
+    // ====== point_in_clip ======
+
+    static bool point_in_clip(int32_t x, int32_t y) {
+        if (clip_depth <= 0) {
+            return x >= 0 && y >= 0 && x < state.width && y < state.height;
+        }
+        const int32_t *c = clip_stack[clip_depth - 1];
+        return x >= c[0] && y >= c[1] && x < c[2] && y < c[3];
+    }
+
+    // ====== hpl_ui_clip_push ======
+
+    void hpl_ui_clip_push(int32_t x, int32_t y, int32_t w, int32_t h) {
+        if (clip_depth >= MAX_CLIP_STACK) return;
+        int32_t x0 = x < 0 ? 0 : x;
+        int32_t y0 = y < 0 ? 0 : y;
+        int32_t x1 = x + w > state.width ? state.width : x + w;
+        int32_t y1 = y + h > state.height ? state.height : y + h;
+        if (clip_depth > 0) {
+            const int32_t *p = clip_stack[clip_depth - 1];
+            if (x0 < p[0]) x0 = p[0];
+            if (y0 < p[1]) y0 = p[1];
+            if (x1 > p[2]) x1 = p[2];
+            if (y1 > p[3]) y1 = p[3];
+        }
+        if (x1 < x0) x1 = x0;
+        if (y1 < y0) y1 = y0;
+        int32_t *dst = clip_stack[clip_depth++];
+        dst[0] = x0; dst[1] = y0; dst[2] = x1; dst[3] = y1;
+    }
+
+    // ====== hpl_ui_clip_pop ======
+
+    void hpl_ui_clip_pop() {
+        if (clip_depth > 0) --clip_depth;
+    }
+
+    // ====== hpl_ui_scroll_get ======
+
+    int32_t hpl_ui_scroll_get(int32_t id) {
+        return (id >= 0 && id < MAX_SCROLL_SLOTS) ? scroll_y[id] : 0;
+    }
+
+    // ====== hpl_ui_scroll_set ======
+
+    void hpl_ui_scroll_set(int32_t id, int32_t offset) {
+        if (id >= 0 && id < MAX_SCROLL_SLOTS) scroll_y[id] = offset < 0 ? 0 : offset;
+    }
+
     // ====== hpl_ui_rect ======
 
     void hpl_ui_rect(
@@ -542,18 +603,31 @@ namespace {
         ) {
             return;
         }
+        int32_t cx0 = clip_depth > 0 ? clip_stack[clip_depth - 1][0] : 0;
+        int32_t cy0 = clip_depth > 0 ? clip_stack[clip_depth - 1][1] : 0;
+        int32_t cx1 = clip_depth > 0 ? clip_stack[clip_depth - 1][2] : state.width;
+        int32_t cy1 = clip_depth > 0 ? clip_stack[clip_depth - 1][3] : state.height;
+        if (cx0 >= cx1 || cy0 >= cy1) return;
         int32_t half = (width < height ? width : height) / 2;
         radius = bounded(radius, half + 1);
         border = bounded(border, half + 1);
-        voidos::Canvas canvas(*surface);
+        uint32_t stride = surface->stride();
+        voidos::Canvas canvas(
+            surface->pixels() + static_cast<size_t>(cy0) * stride + static_cast<size_t>(cx0),
+            static_cast<uint32_t>(cx1 - cx0),
+            static_cast<uint32_t>(cy1 - cy0),
+            stride
+        );
+        int32_t rx = x - cx0;
+        int32_t ry = y - cy0;
         if (border) {
-            canvas.fill_rounded_rect({x, y, width, height}, radius, voidos::Color(edge | 0xFF000000U));
+            canvas.fill_rounded_rect({rx, ry, width, height}, radius, voidos::Color(edge | 0xFF000000U));
         }
         canvas.fill_rounded_rect(
-            {x + border, y + border, width - 2 * border, height - 2 * border},
+            {rx + border, ry + border, width - 2 * border, height - 2 * border},
             radius > border ? radius - border : 0, voidos::Color(bg | 0xFF000000U)
         );
-        dirty_mark(x, y, width, height);
+        dirty_mark(x > cx0 ? x : cx0, y > cy0 ? y : cy0, width, height);
         btn_just_drawn = true;
     }
 
@@ -564,8 +638,7 @@ namespace {
         uint32_t bg, uint32_t hover, int32_t border, uint32_t edge,
         uint32_t hover_edge, int32_t radius
     ) {
-        bool inside = state.mouse_x >= 0
-            && state.mouse_y >= 0
+        bool inside = point_in_clip(state.mouse_x, state.mouse_y)
             && state.mouse_x >= x
             && state.mouse_y >= y
             && state.mouse_x < static_cast<int64_t>(x) + width
@@ -598,8 +671,7 @@ namespace {
 
     static void blend_pixel(int32_t x, int32_t y, uint32_t rgb, uint32_t alpha, void *user) {
         if (!user
-            || static_cast<uint32_t>(x) >= static_cast<uint32_t>(state.width)
-            || static_cast<uint32_t>(y) >= static_cast<uint32_t>(state.height)
+            || !point_in_clip(x, y)
             || alpha == 0U
             || alpha > 255U
         ) {
@@ -895,6 +967,41 @@ namespace {
             }
         }
         return flags;
+    }
+
+    // ====== hpl_ui_scroll_begin ======
+
+    int32_t hpl_ui_scroll_begin(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t content_h) {
+        int32_t max_scroll = content_h > h ? (content_h - h) : 0;
+        int32_t off = 0;
+        if (id >= 0 && id < MAX_SCROLL_SLOTS) {
+            bool inside = state.mouse_x >= x && state.mouse_x < x + w
+                && state.mouse_y >= y && state.mouse_y < y + h;
+            if (wheel_delta != 0 && inside) {
+                scroll_y[id] -= wheel_delta;
+                wheel_delta = 0;
+            }
+            if (scroll_y[id] < 0) scroll_y[id] = 0;
+            if (scroll_y[id] > max_scroll) scroll_y[id] = max_scroll;
+            off = scroll_y[id];
+        }
+        hpl_ui_clip_push(x, y, w, h);
+        return off;
+    }
+
+    // ====== hpl_ui_scroll_end ======
+
+    void hpl_ui_scroll_end(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t content_h) {
+        hpl_ui_clip_pop();
+        if (content_h <= h || w < 10 || h < 12) return;
+        int32_t max_scroll = content_h - h;
+        int32_t off = (id >= 0 && id < MAX_SCROLL_SLOTS) ? scroll_y[id] : 0;
+        int32_t thumb_h = static_cast<int32_t>((static_cast<int64_t>(h) * h) / content_h);
+        if (thumb_h < 20) thumb_h = 20;
+        if (thumb_h > h) thumb_h = h;
+        int32_t track = h - thumb_h;
+        int32_t thumb_y = y + (max_scroll > 0 ? static_cast<int32_t>((static_cast<int64_t>(off) * track) / max_scroll) : 0);
+        hpl_ui_rect(x + w - 7, thumb_y, 5, thumb_h, 0x94A3B8U, 0, 0x94A3B8U, 2);
     }
 
     // ====== hpl_ui_present ======

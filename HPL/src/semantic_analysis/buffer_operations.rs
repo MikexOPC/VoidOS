@@ -167,6 +167,36 @@ const BUFFER_OPERATIONS: &[BufferOperation] = &[
         result: ExpressionType::Boolean,
     },
     BufferOperation {
+        name: "ui_clip_push",
+        parameters: &[INDEX, INDEX, INDEX, INDEX],
+        result: ExpressionType::Void,
+    },
+    BufferOperation {
+        name: "ui_clip_pop",
+        parameters: &[],
+        result: ExpressionType::Void,
+    },
+    BufferOperation {
+        name: "ui_scroll_begin",
+        parameters: &[INDEX, INDEX, INDEX, INDEX, INDEX, INDEX],
+        result: ExpressionType::Integer(IntegerKind::I32),
+    },
+    BufferOperation {
+        name: "ui_scroll_end",
+        parameters: &[INDEX, INDEX, INDEX, INDEX, INDEX, INDEX],
+        result: ExpressionType::Void,
+    },
+    BufferOperation {
+        name: "ui_scroll_get",
+        parameters: &[INDEX],
+        result: ExpressionType::Integer(IntegerKind::I32),
+    },
+    BufferOperation {
+        name: "ui_scroll_set",
+        parameters: &[INDEX, INDEX],
+        result: ExpressionType::Void,
+    },
+    BufferOperation {
         name: "str_len",
         parameters: &[TEXT],
         result: ExpressionType::Integer(IntegerKind::I32),

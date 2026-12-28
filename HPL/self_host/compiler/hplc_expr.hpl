@@ -354,6 +354,42 @@ public function emit_builtin_call(string name, string source, &list<Token> token
         emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call i32 @hpl_ui_input_focused(i32 ", str_concat(a.val, ")")))));
         return ExprRes(res, "bool");
     }
+    if (name == "ui_clip_push") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ",");
+        ExprRes b = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ",");
+        ExprRes c = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ",");
+        ExprRes d = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        emit(&let lines, str_concat("  call void @hpl_ui_clip_push(i32 ", str_concat(a.val, str_concat(", i32 ", str_concat(b.val, str_concat(", i32 ", str_concat(c.val, str_concat(", i32 ", str_concat(d.val, ")")))))))));
+        return ExprRes("0", "void");
+    }
+    if (name == "ui_clip_pop") {
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        emit(&let lines, "  call void @hpl_ui_clip_pop()");
+        return ExprRes("0", "void");
+    }
+    if (name == "ui_scroll_get") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        string res = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(res, str_concat(" = call i32 @hpl_ui_scroll_get(i32 ", str_concat(a.val, ")")))));
+        return ExprRes(res, "int");
+    }
+    if (name == "ui_scroll_set") {
+        ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ",");
+        ExprRes b = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
+        expect(source, &tokens, &let st, ")");
+        let st.has_ui = 1;
+        emit(&let lines, str_concat("  call void @hpl_ui_scroll_set(i32 ", str_concat(a.val, str_concat(", i32 ", str_concat(b.val, ")")))));
+        return ExprRes("0", "void");
+    }
     if (name == "i32") {
         ExprRes a = emit_expr(source, &tokens, &let st, &let lines, &let globals, &enums, &sfields, &funcs, &locals, depth + 1);
         expect(source, &tokens, &let st, ")");
@@ -435,6 +471,7 @@ public function is_builtin_fn(string name): bool {
     if (name == "buffer_new" || name == "buffer_len" || name == "buffer_get" || name == "buffer_set" || name == "buffer_copy") { return true; }
     if (name == "hpls_color" || name == "hpls_int") { return true; }
     if (name == "ui_poll_key" || name == "ui_input_get" || name == "ui_input_set" || name == "ui_input_focused") { return true; }
+    if (name == "ui_clip_push" || name == "ui_clip_pop" || name == "ui_scroll_get" || name == "ui_scroll_set") { return true; }
     return false;
 }
 

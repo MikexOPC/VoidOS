@@ -1156,6 +1156,68 @@ impl LlvmEmitter<'_> {
                 let _ = writeln!(self.body, "  store i1 {flag}, ptr %t{target}");
                 Ok(())
             }
+            (BuiltinFunction::UiClipPush, [x, y, w, h]) => {
+                let vx = self.load_temp(graph, *x, span)?;
+                let vy = self.load_temp(graph, *y, span)?;
+                let vw = self.load_temp(graph, *w, span)?;
+                let vh = self.load_temp(graph, *h, span)?;
+                let _ = writeln!(
+                    self.body,
+                    "  call void @hpl_ui_clip_push(i32 {vx}, i32 {vy}, i32 {vw}, i32 {vh})"
+                );
+                Ok(())
+            }
+            (BuiltinFunction::UiClipPop, []) => {
+                let _ = writeln!(self.body, "  call void @hpl_ui_clip_pop()");
+                Ok(())
+            }
+            (BuiltinFunction::UiScrollBegin, [id, x, y, w, h, ch]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let vx = self.load_temp(graph, *x, span)?;
+                let vy = self.load_temp(graph, *y, span)?;
+                let vw = self.load_temp(graph, *w, span)?;
+                let vh = self.load_temp(graph, *h, span)?;
+                let vch = self.load_temp(graph, *ch, span)?;
+                let raw = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {raw} = call i32 @hpl_ui_scroll_begin(i32 {vid}, i32 {vx}, i32 {vy}, i32 {vw}, i32 {vh}, i32 {vch})"
+                );
+                let _ = writeln!(self.body, "  store i32 {raw}, ptr %t{target}");
+                Ok(())
+            }
+            (BuiltinFunction::UiScrollEnd, [id, x, y, w, h, ch]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let vx = self.load_temp(graph, *x, span)?;
+                let vy = self.load_temp(graph, *y, span)?;
+                let vw = self.load_temp(graph, *w, span)?;
+                let vh = self.load_temp(graph, *h, span)?;
+                let vch = self.load_temp(graph, *ch, span)?;
+                let _ = writeln!(
+                    self.body,
+                    "  call void @hpl_ui_scroll_end(i32 {vid}, i32 {vx}, i32 {vy}, i32 {vw}, i32 {vh}, i32 {vch})"
+                );
+                Ok(())
+            }
+            (BuiltinFunction::UiScrollGet, [id]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let raw = self.next_value();
+                let _ = writeln!(
+                    self.body,
+                    "  {raw} = call i32 @hpl_ui_scroll_get(i32 {vid})"
+                );
+                let _ = writeln!(self.body, "  store i32 {raw}, ptr %t{target}");
+                Ok(())
+            }
+            (BuiltinFunction::UiScrollSet, [id, off]) => {
+                let vid = self.load_temp(graph, *id, span)?;
+                let voff = self.load_temp(graph, *off, span)?;
+                let _ = writeln!(
+                    self.body,
+                    "  call void @hpl_ui_scroll_set(i32 {vid}, i32 {voff})"
+                );
+                Ok(())
+            }
             (
                 BuiltinFunction::UiAnimInit | BuiltinFunction::UiMaximizedSize,
                 [slot_id, initial_id],

@@ -12,6 +12,7 @@ pub enum UiNodeKind {
     Text,
     Image,
     TextInput,
+    ScrollView,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -375,6 +376,7 @@ impl<'source> WindowParser<'source> {
             "Text" => UiNodeKind::Text,
             "Image" => UiNodeKind::Image,
             "TextInput" => UiNodeKind::TextInput,
+            "ScrollView" => UiNodeKind::ScrollView,
             _ => {
                 return Err(Diagnostic::new(
                     ErrorKind::UiComponent,
@@ -449,7 +451,15 @@ impl<'source> WindowParser<'source> {
             self.skip_trivia();
             if matches!(
                 word.as_str(),
-                "Container" | "Row" | "Column" | "Rectangle" | "Button" | "Text" | "Image" | "TextInput"
+                "Container"
+                    | "Row"
+                    | "Column"
+                    | "Rectangle"
+                    | "Button"
+                    | "Text"
+                    | "Image"
+                    | "TextInput"
+                    | "ScrollView"
             ) && self.peek() != Some(':')
             {
                 self.offset = saved.0;

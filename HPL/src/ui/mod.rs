@@ -102,6 +102,7 @@ struct EmitContext<'reg> {
     next_node_id: usize,
     next_button_id: i32,
     next_input_id: i32,
+    next_scroll_id: i32,
 }
 
 // ====== generate_window_hpl ====== //
@@ -133,6 +134,7 @@ fn generate_window_hpl(
         next_node_id: 1,
         next_button_id: 1,
         next_input_id: 0,
+        next_scroll_id: 0,
     };
     emit_nodes(
         &window.children,
@@ -361,6 +363,70 @@ fn emit_nodes(
                         let _ = writeln!(code, "        }}");
                     }
                 }
+            }
+            UiNodeKind::ScrollView => {
+                let scroll_id = ctx.next_scroll_id;
+                ctx.next_scroll_id += 1;
+                if shadow > 0 {
+                    let _ = writeln!(
+                        code,
+                        "        ui_shadow(_ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, _ui_r_{nid}, {shadow});"
+                    );
+                }
+                if let Some(bg_color) = bg {
+                    let _ = writeln!(
+                        code,
+                        "        ui_rect(_ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, u32({bg_color}), {border}, u32({border_color}), _ui_r_{nid});"
+                    );
+                } else if border > 0 {
+                    let _ = writeln!(
+                        code,
+                        "        ui_rect(_ui_x_{nid}, _ui_y_{nid}, _ui_w_{nid}, _ui_h_{nid}, u32(0x1B1F27), {border}, u32({border_color}), _ui_r_{nid});"
+                    );
+                }
+                let mut content_h: i32 = 0;
+                for (ci, child) in node.children.iter().enumerate() {
+                    if ci > 0 {
+                        content_h += child_gap;
+                    }
+                    content_h += child.resolved_style.height.unwrap_or(32);
+                }
+                let _ = writeln!(code, "        int _ui_sv_x_{nid} = _ui_x_{nid} + {pad};");
+                let _ = writeln!(code, "        int _ui_sv_y_{nid} = _ui_y_{nid} + {pad};");
+                let _ = writeln!(
+                    code,
+                    "        int _ui_sv_w_{nid} = _ui_w_{nid} - {};",
+                    pad * 2
+                );
+                let _ = writeln!(
+                    code,
+                    "        int _ui_sv_h_{nid} = _ui_h_{nid} - {};",
+                    pad * 2
+                );
+                let _ = writeln!(
+                    code,
+                    "        if (_ui_sv_w_{nid} < 0) {{ let _ui_sv_w_{nid} = 0; }}"
+                );
+                let _ = writeln!(
+                    code,
+                    "        if (_ui_sv_h_{nid} < 0) {{ let _ui_sv_h_{nid} = 0; }}"
+                );
+                let _ = writeln!(
+                    code,
+                    "        int _ui_sv_off_{nid} = ui_scroll_begin({scroll_id}, _ui_sv_x_{nid}, _ui_sv_y_{nid}, _ui_sv_w_{nid}, _ui_sv_h_{nid}, {content_h});"
+                );
+                let _ = writeln!(code, "        int _ui_px_{nid} = _ui_sv_x_{nid};");
+                let _ = writeln!(
+                    code,
+                    "        int _ui_py_{nid} = _ui_sv_y_{nid} - _ui_sv_off_{nid};"
+                );
+                let _ = writeln!(code, "        int _ui_pw_{nid} = _ui_sv_w_{nid};");
+                let _ = writeln!(code, "        int _ui_ph_{nid} = {content_h};");
+                emit_nodes(&node.children, nid, (LayoutDirection::Column, child_gap), ctx, code)?;
+                let _ = writeln!(
+                    code,
+                    "        ui_scroll_end({scroll_id}, _ui_sv_x_{nid}, _ui_sv_y_{nid}, _ui_sv_w_{nid}, _ui_sv_h_{nid}, {content_h});"
+                );
             }
             UiNodeKind::Image => {}
         }

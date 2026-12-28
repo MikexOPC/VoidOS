@@ -222,7 +222,7 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
         let rad_v = next_reg(&let st);
         emit(&let lines, str_concat("  ", str_concat(rad_v, str_concat(" = call i32 @hpl_ui_anim_get(i32 ", str_concat(int_to_str(rslot), ")")))));
     }
-    if (u.kind == "Rectangle" || ((u.kind == "Container" || u.kind == "Row" || u.kind == "Column") && has_container_style)) {
+    if (u.kind == "Rectangle" || ((u.kind == "Container" || u.kind == "Row" || u.kind == "Column" || u.kind == "ScrollView") && has_container_style)) {
         if (shadow > 0) {
             string sh_ir = str_concat("  call void @hpl_ui_shadow(i32 ", rx);
             let sh_ir = str_concat(sh_ir, str_concat(", i32 ", ry));
@@ -444,6 +444,27 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
     }
     string cursor = in_y;
     if (is_row == 1) { let cursor = in_x; }
+    string sv_content_h = "0";
+    int sv_slot = u.btn_id - 1;
+    if (sv_slot < 0) { let sv_slot = 0; }
+    if (u.kind == "ScrollView") {
+        string ch1 = next_reg(&let st);
+        string ch2 = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(ch1, str_concat(" = add i32 ", str_concat(fixed_sum, str_concat(", ", int_to_str(total_gap)))))));
+        emit(&let lines, str_concat("  ", str_concat(ch2, str_concat(" = add i32 ", str_concat(ch1, str_concat(", ", int_to_str(flex_count * 32)))))));
+        let sv_content_h = ch2;
+        string sv_off = next_reg(&let st);
+        string sv_ir = str_concat("  ", str_concat(sv_off, str_concat(" = call i32 @hpl_ui_scroll_begin(i32 ", int_to_str(sv_slot))));
+        let sv_ir = str_concat(sv_ir, str_concat(", i32 ", in_x));
+        let sv_ir = str_concat(sv_ir, str_concat(", i32 ", in_y));
+        let sv_ir = str_concat(sv_ir, str_concat(", i32 ", in_w));
+        let sv_ir = str_concat(sv_ir, str_concat(", i32 ", in_h));
+        let sv_ir = str_concat(sv_ir, str_concat(", i32 ", str_concat(sv_content_h, ")")));
+        emit(&let lines, sv_ir);
+        let cursor = next_reg(&let st);
+        emit(&let lines, str_concat("  ", str_concat(cursor, str_concat(" = sub i32 ", str_concat(in_y, str_concat(", ", sv_off))))));
+        let flex_sz = "32";
+    }
     let ci = 0;
     while (ci < n_nodes) {
         UiNode ch = nodes[ci];
@@ -462,6 +483,15 @@ public function void emit_ui_node_ir(int node_idx, string rx, string ry, string 
             let cursor = c2;
         }
         ci++;
+    }
+    if (u.kind == "ScrollView") {
+        string se_ir = str_concat("  call void @hpl_ui_scroll_end(i32 ", int_to_str(sv_slot));
+        let se_ir = str_concat(se_ir, str_concat(", i32 ", in_x));
+        let se_ir = str_concat(se_ir, str_concat(", i32 ", in_y));
+        let se_ir = str_concat(se_ir, str_concat(", i32 ", in_w));
+        let se_ir = str_concat(se_ir, str_concat(", i32 ", in_h));
+        let se_ir = str_concat(se_ir, str_concat(", i32 ", str_concat(sv_content_h, ")")));
+        emit(&let lines, se_ir);
     }
 }
 
@@ -521,7 +551,7 @@ public function void emit_ui_window(string source, &list<Token> tokens, &let Emi
             let has_onkey = 1;
             let onkey_pos = st.pos;
             skip_braces(source, &tokens, &let st);
-        } else if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image" || item == "TextInput") {
+        } else if (item == "Container" || item == "Row" || item == "Column" || item == "Rectangle" || item == "Button" || item == "Text" || item == "Image" || item == "TextInput" || item == "ScrollView") {
             ui_parse_node(item, 0, source, &tokens, &let st, &let nodes);
         } else {
             report_err(source, &tokens, &let st, "E1402 elemento o componente UI non definito");

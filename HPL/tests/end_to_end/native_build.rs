@@ -740,6 +740,51 @@ fn test_ui_text_input_focus_and_on_key() {
     );
 }
 
+// ====== test_ui_scroll_view_and_clipping ====== //
+#[test]
+fn test_ui_scroll_view_and_clipping() {
+    let temp_dir = std::env::temp_dir().join(format!("hpl_ui_c2_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_dir);
+    fs::write(
+        temp_dir.join("c2.hpls"),
+        "window { background: #F5F7FA; }\n#list { width: 200px; height: 100px; padding: 0px; gap: 4px; background: #FFFFFF; border: 1px; border_color: #CBD5E1; }\n#r1 { height: 40px; background: #E2E8F0; }\n#r2 { height: 40px; background: #CBD5E1; }\n#r3 { height: 40px; background: #94A3B8; }\n#r4 { height: 40px; background: #64748B; }\n#r5 { height: 40px; background: #475569; }\n#r6 { height: 40px; background: #334155; }\n",
+    )
+    .expect("scrittura c2.hpls");
+    let main_path = temp_dir.join("c2.hpl");
+    fs::write(
+        &main_path,
+        "#use \"c2.hpls\";\nint main() {\n    int s_wheel = 0;\n    int s_clamped = 0;\n    int pass = 0;\n    window(\"C2\", 240, 140) {\n        ScrollView list {\n            Rectangle r1 {}\n            Rectangle r2 {}\n            Rectangle r3 {}\n            Rectangle r4 {}\n            Rectangle r5 {}\n            Rectangle r6 {}\n        }\n        on_key(k) {\n            if (pass == 0) {\n                let s_wheel = ui_scroll_get(0);\n                ui_scroll_set(0, 999);\n                let pass = 1;\n            } else {\n                let s_clamped = ui_scroll_get(0);\n            }\n        }\n    }\n    ui_clip_push(0, 0, 50, 50);\n    ui_clip_pop();\n    print(\"C2 wheel=%d clamped=%d\\n\", s_wheel, s_clamped);\n    return 0;\n}\n",
+    )
+    .expect("scrittura c2.hpl");
+    let exe_path = temp_exe_path("ui_c2_scroll_view");
+    let built = Command::new(env!("CARGO_BIN_EXE_hplc"))
+        .arg("build")
+        .arg("-o")
+        .arg(&exe_path)
+        .arg(&main_path)
+        .output()
+        .expect("CLI avviabile");
+    let _ = fs::remove_dir_all(&temp_dir);
+    assert!(
+        built.status.success(),
+        "build UI C2 fallita: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new(&exe_path)
+        .env("HPL_UI_HEADLESS_FRAMES", "2")
+        .env("HPL_UI_HEADLESS_SCROLL", "-2")
+        .env("HPL_UI_HEADLESS_KEYS", "a")
+        .output()
+        .expect("exe UI C2 avviabile");
+    let _ = fs::remove_file(&exe_path);
+    assert_eq!(run.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        stdout.contains("C2 wheel=64 clamped=0"),
+        "output C2 inatteso: {stdout}"
+    );
+}
+
 // ====== test_enum_and_when_match_across_engines ====== //
 #[test]
 fn test_enum_and_when_match_across_engines() {

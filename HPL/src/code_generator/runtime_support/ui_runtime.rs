@@ -17,6 +17,8 @@ extern void hpl_trap(void);
 #define HPL_KEY_QUEUE_SIZE 16
 #define HPL_MAX_TEXT_INPUTS 32
 #define HPL_TEXT_INPUT_CAP 256
+#define HPL_MAX_CLIP_STACK 16
+#define HPL_MAX_SCROLL_SLOTS 32
 
 typedef struct {
     int32_t width;
@@ -40,6 +42,10 @@ typedef struct {
     int click_consumed_by_input;
     char input_buf[HPL_MAX_TEXT_INPUTS][HPL_TEXT_INPUT_CAP];
     int32_t input_len[HPL_MAX_TEXT_INPUTS];
+    int32_t wheel_delta;
+    int32_t clip_stack[HPL_MAX_CLIP_STACK][4];
+    int32_t clip_depth;
+    int32_t scroll_y[HPL_MAX_SCROLL_SLOTS];
     uint64_t frame_ms;
     float hover_t[HPL_MAX_BUTTON_HOVER];
 #ifdef _WIN32
@@ -244,6 +250,11 @@ static LRESULT CALLBACK hpl_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         }
         hpl_ui.mouse_down = 0;
         return 0;
+    case WM_MOUSEWHEEL: {
+        int32_t d = (int32_t)(short)HIWORD(wp);
+        hpl_ui.wheel_delta += (d / 120) * 32;
+        return 0;
+    }
     case WM_CHAR:
         if (wp >= 32 && wp <= 126) {
             hpl_ui_push_key((int32_t)wp);
@@ -288,8 +299,66 @@ static uint32_t hpl_ui_lerp_rgb(uint32_t a, uint32_t b, float t) {
     return (r << 16) | (g << 8) | bl;
 }
 
+static int hpl_ui_point_in_clip(int32_t x, int32_t y) {
+    if (hpl_ui.clip_depth <= 0) {
+        return x >= 0 && y >= 0 && x < hpl_ui.width && y < hpl_ui.height;
+    }
+    int32_t *c = hpl_ui.clip_stack[hpl_ui.clip_depth - 1];
+    return x >= c[0] && y >= c[1] && x < c[2] && y < c[3];
+}
+
+static void hpl_ui_apply_gdi_clip(void) {
+#ifdef _WIN32
+    if (!hpl_ui.mem_dc) return;
+    if (hpl_ui.clip_depth <= 0) {
+        SelectClipRgn(hpl_ui.mem_dc, NULL);
+        return;
+    }
+    int32_t *c = hpl_ui.clip_stack[hpl_ui.clip_depth - 1];
+    HRGN rgn = CreateRectRgn(c[0], c[1], c[2], c[3]);
+    SelectClipRgn(hpl_ui.mem_dc, rgn);
+    DeleteObject(rgn);
+#endif
+}
+
+void hpl_ui_clip_push(int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (hpl_ui.clip_depth >= HPL_MAX_CLIP_STACK) return;
+    int32_t x0 = x < 0 ? 0 : x;
+    int32_t y0 = y < 0 ? 0 : y;
+    int32_t x1 = (x + w > hpl_ui.width) ? hpl_ui.width : (x + w);
+    int32_t y1 = (y + h > hpl_ui.height) ? hpl_ui.height : (y + h);
+    if (hpl_ui.clip_depth > 0) {
+        int32_t *p = hpl_ui.clip_stack[hpl_ui.clip_depth - 1];
+        if (x0 < p[0]) x0 = p[0];
+        if (y0 < p[1]) y0 = p[1];
+        if (x1 > p[2]) x1 = p[2];
+        if (y1 > p[3]) y1 = p[3];
+    }
+    if (x1 < x0) x1 = x0;
+    if (y1 < y0) y1 = y0;
+    int32_t *dst = hpl_ui.clip_stack[hpl_ui.clip_depth++];
+    dst[0] = x0; dst[1] = y0; dst[2] = x1; dst[3] = y1;
+    hpl_ui_apply_gdi_clip();
+}
+
+void hpl_ui_clip_pop(void) {
+    if (hpl_ui.clip_depth > 0) {
+        hpl_ui.clip_depth--;
+        hpl_ui_apply_gdi_clip();
+    }
+}
+
+int32_t hpl_ui_scroll_get(int32_t id) {
+    return (id >= 0 && id < HPL_MAX_SCROLL_SLOTS) ? hpl_ui.scroll_y[id] : 0;
+}
+
+void hpl_ui_scroll_set(int32_t id, int32_t offset) {
+    if (id < 0 || id >= HPL_MAX_SCROLL_SLOTS) return;
+    hpl_ui.scroll_y[id] = offset < 0 ? 0 : offset;
+}
+
 static void hpl_ui_blend_pixel(int32_t x, int32_t y, uint32_t rgb, uint32_t alpha) {
-    if (!hpl_ui.pixels || x < 0 || y < 0 || x >= hpl_ui.width || y >= hpl_ui.height) {
+    if (!hpl_ui.pixels || !hpl_ui_point_in_clip(x, y)) {
         return;
     }
     size_t idx = (size_t)y * (size_t)hpl_ui.width + (size_t)x;
@@ -368,6 +437,11 @@ void hpl_ui_open(const char *title, int32_t width, int32_t height) {
         }
     }
 
+    const char *headless_scroll = getenv("HPL_UI_HEADLESS_SCROLL");
+    if (headless_scroll && headless_scroll[0] != '\0') {
+        hpl_ui.wheel_delta = (int32_t)strtol(headless_scroll, NULL, 10) * 32;
+    }
+
     const char *headless = getenv("HPL_UI_HEADLESS_FRAMES");
     if (headless && headless[0] != '\0') {
         hpl_ui.pixels = (uint32_t *)calloc((size_t)width * (size_t)height, sizeof(uint32_t));
@@ -430,11 +504,13 @@ int32_t hpl_ui_frame(void) {
     hpl_ui.mouse_clicked = 0;
     hpl_ui.any_hovered = 0;
     hpl_ui.click_consumed_by_input = 0;
+    hpl_ui.clip_depth = 0;
     if (hpl_ui.headless_remaining > 0) {
         hpl_ui.headless_remaining--;
         hpl_ui.frame_ms += 16u;
         return 1;
     }
+    hpl_ui.wheel_delta = 0;
     if (getenv("HPL_UI_HEADLESS_FRAMES") != NULL) {
         hpl_ui.running = 0;
         return 0;
@@ -537,7 +613,8 @@ int32_t hpl_ui_button(
     uint32_t bg, uint32_t hover_bg, int32_t border, uint32_t border_color,
     uint32_t hover_border_color, int32_t radius
 ) {
-    int inside = hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
+    int inside = hpl_ui_point_in_clip(hpl_ui.mouse_x, hpl_ui.mouse_y)
+              && hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
               && hpl_ui.mouse_y >= y && hpl_ui.mouse_y < y + h;
     float t = 0.0f;
     if (id >= 0 && id < HPL_MAX_BUTTON_HOVER) {
@@ -673,7 +750,8 @@ int32_t hpl_ui_text_input(
     const char *font_name, int32_t font_size, int32_t font_weight
 ) {
     int32_t flags = 0;
-    int inside = hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
+    int inside = hpl_ui_point_in_clip(hpl_ui.mouse_x, hpl_ui.mouse_y)
+              && hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
               && hpl_ui.mouse_y >= y && hpl_ui.mouse_y < y + h;
     if (inside) {
         hpl_ui.any_hovered = 1;
@@ -736,6 +814,37 @@ int32_t hpl_ui_text_input(
         }
     }
     return flags;
+}
+
+int32_t hpl_ui_scroll_begin(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t content_h) {
+    int32_t max_scroll = content_h > h ? (content_h - h) : 0;
+    int32_t off = 0;
+    if (id >= 0 && id < HPL_MAX_SCROLL_SLOTS) {
+        int inside = hpl_ui.mouse_x >= x && hpl_ui.mouse_x < x + w
+                  && hpl_ui.mouse_y >= y && hpl_ui.mouse_y < y + h;
+        if (hpl_ui.wheel_delta != 0 && (inside || hpl_ui.owns_heap_pixels)) {
+            hpl_ui.scroll_y[id] -= hpl_ui.wheel_delta;
+            hpl_ui.wheel_delta = 0;
+        }
+        if (hpl_ui.scroll_y[id] < 0) hpl_ui.scroll_y[id] = 0;
+        if (hpl_ui.scroll_y[id] > max_scroll) hpl_ui.scroll_y[id] = max_scroll;
+        off = hpl_ui.scroll_y[id];
+    }
+    hpl_ui_clip_push(x, y, w, h);
+    return off;
+}
+
+void hpl_ui_scroll_end(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t content_h) {
+    hpl_ui_clip_pop();
+    if (content_h <= h || w < 10 || h < 12) return;
+    int32_t max_scroll = content_h - h;
+    int32_t off = (id >= 0 && id < HPL_MAX_SCROLL_SLOTS) ? hpl_ui.scroll_y[id] : 0;
+    int32_t thumb_h = (int32_t)((int64_t)h * h / content_h);
+    if (thumb_h < 20) thumb_h = 20;
+    if (thumb_h > h) thumb_h = h;
+    int32_t track = h - thumb_h;
+    int32_t thumb_y = y + (max_scroll > 0 ? (int32_t)((int64_t)off * track / max_scroll) : 0);
+    hpl_ui_rect(x + w - 7, thumb_y, 5, thumb_h, 0x94A3B8u, 0, 0x94A3B8u, 2);
 }
 
 void hpl_ui_present(void) {
